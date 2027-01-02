@@ -45,6 +45,14 @@ export const SPLIT_LABELS = {
   test: "Test",
 };
 
+export const CATALOGUE_SOURCE_KIND = Object.freeze({
+  FUTUREAGI: "futureagi",
+  PUBLIC_BENCHMARK: "public_benchmark",
+  OPEN_ENVIRONMENTS: "open_environments",
+  ORGANIZATION: "organization",
+  COMMUNITY: "community",
+});
+
 export const FALLBACK_LABELS = {
   agent_type: {
     voice: "Voice",
@@ -60,9 +68,11 @@ export const FALLBACK_LABELS = {
   },
   split: SPLIT_LABELS,
   source: {
-    futureagi: "Future AGI",
-    public_benchmark: "Public benchmark",
-    open_environments: "Open environments",
+    [CATALOGUE_SOURCE_KIND.FUTUREAGI]: "Future AGI",
+    [CATALOGUE_SOURCE_KIND.PUBLIC_BENCHMARK]: "Public benchmark",
+    [CATALOGUE_SOURCE_KIND.OPEN_ENVIRONMENTS]: "Open environments",
+    [CATALOGUE_SOURCE_KIND.ORGANIZATION]: "Organization",
+    [CATALOGUE_SOURCE_KIND.COMMUNITY]: "Community",
   },
   release: {
     locked: "Locked release",
@@ -179,13 +189,24 @@ export function buildActiveFilterChips(filters, facets = {}) {
   return chips;
 }
 
+const HUB_REF_META_SOURCES = new Set([
+  CATALOGUE_SOURCE_KIND.ORGANIZATION,
+  CATALOGUE_SOURCE_KIND.COMMUNITY,
+]);
+
 /**
- * Formats the card's single-line metadata: tasks, splits, and RL access.
- * Never claims task counts or splits that were not read.
+ * Formats the card's single-line metadata: Hub ref (for Organization/Community
+ * entries), tasks, splits, and RL access. Never claims task counts or splits
+ * that were not read.
  */
 export function formatCardMetaLine(entry) {
   if (!entry) return "";
   const parts = [];
+  const hubRef =
+    typeof entry.hub_ref === "string" ? entry.hub_ref.trim() : "";
+  if (hubRef && HUB_REF_META_SOURCES.has(entry.source_kind)) {
+    parts.push(hubRef);
+  }
   if (
     typeof entry.backed_task_count === "number" &&
     typeof entry.upstream_total_tasks === "number" &&

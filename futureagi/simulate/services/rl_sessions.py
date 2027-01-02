@@ -1397,6 +1397,7 @@ def open_session_for(
     """``open_session`` without a request: ``organization`` and ``api_key`` are the caller's.
     A blind test evaluation opens its trials' sessions with the key that started it, so the
     sweep's key and unlock checks stop them as they stop a trainer's."""
+    from omega_hub.services import blocklist
     from simulate.models import RlTrainingRun
     from simulate.services import rl_corpora
     from simulate.services.rl_training_runs import (
@@ -1411,6 +1412,16 @@ def open_session_for(
         raise _refuse(
             "evaluation_only",
             "This corpus release is evaluation-only and cannot open training sessions.",
+            403,
+        )
+    if any(
+        blocklist.is_blocked(digest=release.digest)
+        for release in (playable.environment_release, playable.suite_release)
+        if release is not None and release.digest
+    ):
+        raise _refuse(
+            "release_digest_blocked",
+            "This release digest is blocked and cannot open a session.",
             403,
         )
     require_chat_environment(playable.lock)

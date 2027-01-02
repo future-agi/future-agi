@@ -105,6 +105,8 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+ENV_PACKAGE_SOURCE = "env_package"
+ENV_PACKAGE_PROOF_ENGINE = "env_package_contrast"
 BENCHMARK_PROOF_ENGINES: frozenset[str] = frozenset(
     {
         "benchmark_grader",
@@ -751,6 +753,39 @@ def _check_entries(suite: dict[str, Any]) -> None:
             )
 
 
+def _has_valid_env_package_contrast_proof(
+    proofs_doc: Mapping[str, Any], suite: Mapping[str, Any]
+) -> bool:
+    parity_proof = proofs_doc.get("parity_proof")
+    if (
+        isinstance(parity_proof, Mapping)
+        and parity_proof.get("engine") == ENV_PACKAGE_PROOF_ENGINE
+    ):
+        fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        return (
+            parity_proof.get("parity_matched") is True
+            and parity_proof.get("known_failure_matched") is True
+            and bool(_DIGEST.fullmatch(fixture_digest))
+        )
+    runtime = proofs_doc.get("runtime")
+    if (
+        isinstance(runtime, Mapping)
+        and runtime.get("engine") == ENV_PACKAGE_PROOF_ENGINE
+    ):
+        proved = runtime.get("scenarios")
+        scenarios = suite.get("scenarios") or []
+        return (
+            isinstance(proved, Mapping)
+            and bool(scenarios)
+            and all(
+                isinstance(proved.get(entry["key"]), Mapping)
+                and proved[entry["key"]].get("holds") is True
+                for entry in scenarios
+            )
+        )
+    return False
+
+
 def _has_bench_world_runtime(
     suite: Mapping[str, Any], environment_manifest: Mapping[str, Any] | None = None
 ) -> bool:
@@ -805,6 +840,7 @@ def _checked_suite(
     suite_dir: Path,
     environment_digest: str,
     *,
+    allow_env_package_proof: bool = False,
     environment_manifest: Mapping[str, Any] | None = None,
     organization: Any = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -843,7 +879,13 @@ def _checked_suite(
 
     _check_entries(suite)
     proofs_doc = _read_object(suite_dir, "proofs.json")
-    is_bench = _has_bench_world_runtime(suite, environment_manifest)
+    is_env_package = (
+        allow_env_package_proof is True and suite.get("source") == ENV_PACKAGE_SOURCE
+    )
+    # Env packages also run on a world runtime but carry their own contrast proof.
+    is_bench = not is_env_package and _has_bench_world_runtime(
+        suite, environment_manifest
+    )
     is_public_benchmark = suite.get("source") == "public_benchmark"
     if is_bench or is_public_benchmark:
         parity_proof = proofs_doc.get("parity_proof") or {}
@@ -867,6 +909,8 @@ def _checked_suite(
                 "suite_runtime_unproved",
                 f"{suite['name']} has no passing benchmark grader parity proof",
             )
+    elif is_env_package and _has_valid_env_package_contrast_proof(proofs_doc, suite):
+        pass
     else:
         runtime = proofs_doc.get("runtime") or {}
         proved = runtime.get("scenarios") or {}
@@ -979,6 +1023,7 @@ def _store_environment(
     environment_dir: Path,
     release: dict[str, Any],
     workspace=None,
+    allow_env_package_proof: bool = False,
 ) -> HarnessEnvironmentRelease:
     """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
     parent = None
@@ -1004,7 +1049,15 @@ def _store_environment(
         object_key=object_key,
         manifest=release,
         tools=_read(environment_dir, "tools.json"),
-        policy=_read(environment_dir, "policy.json"),
+        # An env_package world enforces its own rules; the ALK certifier seals no policy.json.
+        # Only hub certification (allow_env_package_proof) may skip it.
+        policy=(
+            {}
+            if allow_env_package_proof
+            and release.get("source") == ENV_PACKAGE_SOURCE
+            and not (environment_dir / "policy.json").is_file()
+            else _read(environment_dir, "policy.json")
+        ),
     )
 
 
@@ -1023,18 +1076,25 @@ def _shared_with(existing: _Release, workspace) -> _Release:
 
 
 def register_environment_release(
-    environment_dir: Path, *, organization=None
+    environment_dir: Path, *, organization=None, certified_env_package: bool = False
 ) -> HarnessEnvironmentRelease:
     """Store one sealed environment release without a suite.
 
     Recomputes the release digest, verifies every file against `release.json`, resolves an
     extension's parent, uploads its archive, and creates or reuses the
     `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    `certified_env_package` is only for copying an already-certified Hub env_package release,
+    which may have no policy.json.
     """
     environment_dir = Path(environment_dir)
     release = _checked_environment(environment_dir)
     with owned_by_organization(organization), transaction.atomic():
-        return _store_environment(organization, environment_dir, release)
+        return _store_environment(
+            organization,
+            environment_dir,
+            release,
+            allow_env_package_proof=certified_env_package,
+        )
 
 
 def register_release(
@@ -1044,6 +1104,7 @@ def register_release(
     organization=None,
     workspace=None,
     expected_design=None,
+    allow_env_package_proof: bool = False,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
@@ -1053,6 +1114,11 @@ def register_release(
     rows. `workspace` keeps the releases in the workspace that built them; `None` makes them
     organization-wide.
     """
+    if allow_env_package_proof and organization is None:
+        raise _error(
+            "release_invalid",
+            "Environment package releases require an owning organization.",
+        )
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
     import inspect
@@ -1066,6 +1132,7 @@ def register_release(
             release["digest"],
             environment_manifest=release,
             organization=organization,
+            allow_env_package_proof=allow_env_package_proof,
         )
     else:
         suite, personas = _checked_suite(suite_dir, release["digest"])
@@ -1114,7 +1181,11 @@ def register_release(
 
     with owned_by_organization(organization), transaction.atomic():
         environment = _store_environment(
-            organization, environment_dir, release, workspace
+            organization,
+            environment_dir,
+            release,
+            workspace,
+            allow_env_package_proof=allow_env_package_proof,
         )
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment, workspace

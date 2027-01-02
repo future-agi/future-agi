@@ -24,6 +24,7 @@ import {
   useHarnessCatalogue,
   useRecordCatalogueInterest,
 } from "src/api/harness/releases";
+import { ENV_HUB_COMMUNITY_MODERATION_ACTION } from "src/api/env-hub/moderation";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
@@ -35,6 +36,7 @@ import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
 import {
   CATALOGUE_FILTER_SPECS,
   CATALOGUE_SORT_OPTIONS,
+  CATALOGUE_SOURCE_KIND,
   DEFAULT_SORT,
   buildActiveFilterChips,
   clearCatalogueFilters,
@@ -87,7 +89,10 @@ export default function EnvironmentCatalogueView({
   const [drawerState, setDrawerState] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState(null);
+  const [highlightedHubRef, setHighlightedHubRef] = useState(null);
   const [addedBanner, setAddedBanner] = useState(null);
+  const [forkedBanner, setForkedBanner] = useState(null);
+  const [moderatedBanner, setModeratedBanner] = useState(null);
   const cardRefs = useRef(new Map());
   const scrolledHighlightRef = useRef(null);
 
@@ -96,6 +101,8 @@ export default function EnvironmentCatalogueView({
     [data],
   );
   const facets = useMemo(() => data?.facets || {}, [data]);
+  const privateRegistryEnabled = Boolean(data?.features?.private_registry);
+  const communityHubEnabled = Boolean(data?.features?.community_hub);
   const total = typeof data?.total === "number" ? data.total : results.length;
   const filteredTotal =
     typeof data?.filtered_total === "number"
@@ -111,7 +118,10 @@ export default function EnvironmentCatalogueView({
   const updateParams = useCallback(
     (patch) => {
       setHighlightedKey(null);
+      setHighlightedHubRef(null);
       setAddedBanner(null);
+      setForkedBanner(null);
+      setModeratedBanner(null);
       setSearchParams((current) => writeCatalogueParams(current, patch), {
         replace: true,
       });
@@ -133,24 +143,36 @@ export default function EnvironmentCatalogueView({
     return () => clearTimeout(timer);
   }, [searchInput, filters.q, updateParams]);
 
+  const highlightedEntryKey = useMemo(() => {
+    if (highlightedKey) return highlightedKey;
+    if (!highlightedHubRef) return null;
+    return (
+      results.find((entry) => entry.hub_ref === highlightedHubRef)?.entry_key ||
+      null
+    );
+  }, [highlightedKey, highlightedHubRef, results]);
+
   // Scroll the newly highlighted card into view once per highlight.
   useEffect(() => {
-    if (!highlightedKey) {
+    if (!highlightedEntryKey) {
       scrolledHighlightRef.current = null;
       return;
     }
-    if (scrolledHighlightRef.current === highlightedKey) return;
-    const node = cardRefs.current.get(highlightedKey);
+    if (scrolledHighlightRef.current === highlightedEntryKey) return;
+    const node = cardRefs.current.get(highlightedEntryKey);
     if (node) {
       node.scrollIntoView?.({ block: "nearest" });
-      scrolledHighlightRef.current = highlightedKey;
+      scrolledHighlightRef.current = highlightedEntryKey;
     }
-  }, [highlightedKey, results]);
+  }, [highlightedEntryKey, results]);
 
   const handleClearFilters = useCallback(() => {
     setSearchInput("");
     setHighlightedKey(null);
+    setHighlightedHubRef(null);
     setAddedBanner(null);
+    setForkedBanner(null);
+    setModeratedBanner(null);
     setSearchParams((current) => clearCatalogueFilters(current), {
       replace: true,
     });
@@ -200,11 +222,63 @@ export default function EnvironmentCatalogueView({
         { replace: true },
       );
       setHighlightedKey(entry.entry_key);
+      setHighlightedHubRef(null);
       setAddedBanner({ entry, created });
+      setForkedBanner(null);
+      setModeratedBanner(null);
       handleOpenEntry(entry, "world");
     },
     [setSearchParams, handleOpenEntry],
   );
+
+  const handleEntryForked = useCallback((forkResult) => {
+    if (!forkResult) return;
+    setHighlightedKey(null);
+    setHighlightedHubRef(forkResult.ref || null);
+    setAddedBanner(null);
+    setForkedBanner(forkResult);
+    setModeratedBanner(null);
+  }, []);
+
+  const handleEntryModerated = useCallback((moderationResult) => {
+    if (!moderationResult) return;
+    setAddedBanner(null);
+    setForkedBanner(null);
+    setModeratedBanner(moderationResult);
+    if (
+      moderationResult.action ===
+        ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE ||
+      moderationResult.action === ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
+    ) {
+      setDrawerState(null);
+    }
+  }, []);
+
+  const handleViewOrganizationCatalogue = useCallback(
+    (forkResult) => {
+      setDrawerState(null);
+      setSearchInput("");
+      setSearchParams(
+        (current) =>
+          writeCatalogueParams(clearCatalogueFilters(current), {
+            source: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+          }),
+        { replace: true },
+      );
+      scrolledHighlightRef.current = null;
+      setHighlightedKey(null);
+      setHighlightedHubRef(forkResult?.ref || null);
+      setAddedBanner(null);
+      setForkedBanner(forkResult || null);
+      setModeratedBanner(null);
+    },
+    [setSearchParams],
+  );
+
+  const forkedEntry = useMemo(() => {
+    if (!forkedBanner?.ref) return null;
+    return results.find((entry) => entry.hub_ref === forkedBanner.ref) || null;
+  }, [forkedBanner, results]);
 
   const selectedEntry = useMemo(() => {
     if (!drawerState) return null;
@@ -559,6 +633,70 @@ export default function EnvironmentCatalogueView({
             </Alert>
           )}
 
+          {forkedBanner && (
+            <Alert
+              severity="info"
+              closeText="Dismiss"
+              data-testid="catalogue-forked-banner"
+              onClose={() => {
+                setForkedBanner(null);
+                setHighlightedHubRef(null);
+              }}
+              sx={{
+                ...T12,
+                "& .MuiAlert-message": {
+                  flex: 1,
+                  minWidth: 0,
+                  overflowWrap: "anywhere",
+                },
+              }}
+            >
+              <Stack
+                direction={{ xs: "column", sm: "row" }}
+                alignItems={{ xs: "flex-start", sm: "center" }}
+                justifyContent="space-between"
+                spacing={1}
+              >
+                <Box component="span" sx={{ minWidth: 0 }}>
+                  {`Forked copy ${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) is ready in your Organization catalogue.`}
+                </Box>
+                {forkedEntry && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => handleOpenEntry(forkedEntry, "start")}
+                    sx={{
+                      ...OUTLINED_BTN_SX,
+                      borderColor: "divider",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Open forked copy
+                  </Button>
+                )}
+              </Stack>
+            </Alert>
+          )}
+
+          {moderatedBanner && (
+            <Alert
+              severity="info"
+              closeText="Dismiss"
+              data-testid="catalogue-moderated-banner"
+              onClose={() => setModeratedBanner(null)}
+              sx={{ ...T12 }}
+            >
+              {moderatedBanner.action ===
+              ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE
+                ? `${moderatedBanner.ref} was quarantined${moderatedBanner.category ? ` (${moderatedBanner.category})` : ""}.`
+                : moderatedBanner.action ===
+                    ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
+                  ? `${moderatedBanner.ref} was removed${moderatedBanner.category ? ` (${moderatedBanner.category})` : ""}.`
+                  : `${moderatedBanner.ref} was restored to the catalogue.`}
+            </Alert>
+          )}
+
           {isLoading ? (
             <ContentSkeleton variant="panel" label="Loading catalogue" />
           ) : error && !data ? (
@@ -593,7 +731,11 @@ export default function EnvironmentCatalogueView({
                     else cardRefs.current.delete(entry.entry_key);
                   }}
                   entry={entry}
-                  highlighted={entry.entry_key === highlightedKey}
+                  highlighted={
+                    entry.entry_key === highlightedKey ||
+                    (Boolean(highlightedHubRef) &&
+                      entry.hub_ref === highlightedHubRef)
+                  }
                   canEdit={canEdit}
                   isRequesting={requestingKey === entry.entry_key}
                   onOpen={handleOpenEntry}
@@ -634,6 +776,11 @@ export default function EnvironmentCatalogueView({
         requestingKey={requestingKey}
         canEdit={canEdit}
         canPublish={canPublish}
+        privateRegistryEnabled={privateRegistryEnabled}
+        communityHubEnabled={communityHubEnabled}
+        onForked={handleEntryForked}
+        onModerated={handleEntryModerated}
+        onViewOrganizationCatalogue={handleViewOrganizationCatalogue}
       />
 
       <AddOpenEnvironmentDialog

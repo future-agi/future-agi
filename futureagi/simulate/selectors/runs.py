@@ -81,7 +81,20 @@ def user_runs(path: str = "") -> Q:
             }
         )
         & ordinary_simulation_jobs(path)
-        & (no_payload | (~validation_jobs(path) & ~benchmark_worker_jobs(path)))
+        & (
+            no_payload
+            | (
+                ~validation_jobs(path)
+                & ~benchmark_worker_jobs(path)
+                # has_key keeps SQL params scalar; the metadata guard stops NULL dropping rows.
+                & ~Q(
+                    **{
+                        f"{path}payload__metadata__isnull": False,
+                        f"{path}payload__metadata__has_key": "env_hub_job",
+                    }
+                )
+            )
+        )
     )
 
 

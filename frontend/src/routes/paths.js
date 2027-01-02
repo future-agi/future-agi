@@ -139,6 +139,9 @@ export const paths = {
       environments: {
         root: `${ROOTS.DASHBOARD}/simulate/environments`,
         templates: `${ROOTS.DASHBOARD}/simulate/environments/templates`,
+        submissions: `${ROOTS.DASHBOARD}/simulate/environments/submissions`,
+        submission: (id) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/submissions/${encodeURIComponent(id)}`,
         detail: (envId) => `${ROOTS.DASHBOARD}/simulate/environments/${envId}`,
         design: (draftId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,

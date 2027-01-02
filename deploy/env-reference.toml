@@ -1203,6 +1203,30 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); running evaluations on that world are stopped (`release_removed`), while standalone sessions already running finish."
 
     [[part.section.row]]
+    keys = ["ENV_HUB_PUBLIC_API"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` exposes the unauthenticated read-only RL Environment Hub API under `/simulate/api/hub/public/`. `false` leaves those routes returning 404. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["ENV_HUB_PRIVATE_PUBLISH"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables private organization publishing, hosted certification, pull and fork for the RL Environment Hub. `false` leaves its routes returning 404 and hides its UI. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["ENV_HUB_PUBLIC_PUBLISH"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables public community submissions, review and moderation for the RL Environment Hub (requires `ENV_HUB_PRIVATE_PUBLISH=true`). `false` leaves its routes returning 404 and hides its UI. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["ENV_HUB_CERTIFY_TTL_SECONDS"]
+    default = "`1800`"
+    setups = ["S", "D", "H"]
+    text = "Maximum lifetime, in seconds, for a hosted RL Environment Hub package certification sandbox. Zero, a negative number or anything not a whole number stops the backend at startup."
+
+    [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]

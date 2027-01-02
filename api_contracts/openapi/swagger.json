@@ -118757,7 +118757,9 @@
                         "enum": [
                             "futureagi",
                             "public_benchmark",
-                            "open_environments"
+                            "open_environments",
+                            "organization",
+                            "community"
                         ]
                     },
                     {
@@ -120920,6 +120922,866 @@
                 },
                 {
                     "name": "target_path",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/environments/{handle}/{name}/fork/": {
+            "post": {
+                "operationId": "simulate_api_hub_environments_fork_create",
+                "description": "POST /simulate/api/hub/environments/{handle}/{name}/fork/ — idempotent private fork.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForkRequest"
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "Idempotency key for safe fork retries.",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForbiddenError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForkResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/environments/{handle}/{name}/moderate/": {
+            "post": {
+                "operationId": "simulate_api_hub_environments_moderate_create",
+                "description": "POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — yank, unlist, quarantine, remove, restore, report.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubModerateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForbiddenError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubModerationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/environments/{handle}/{name}/pull/": {
+            "post": {
+                "operationId": "simulate_api_hub_environments_pull_create",
+                "description": "POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPullRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPullResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/evidence/": {
+            "post": {
+                "operationId": "simulate_api_hub_evidence_create",
+                "description": "POST /simulate/api/hub/evidence/ — publish, preview, and withdraw Hub evidence.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubEvidenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubEvidenceResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubEvidenceResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/hub/public/environments/": {
+            "get": {
+                "operationId": "simulate_api_hub_public_environments_list",
+                "description": "GET /simulate/api/hub/public/environments/",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "domain",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "modality",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "official",
+                            "verified",
+                            "community"
+                        ]
+                    },
+                    {
+                        "name": "license",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "certified",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "name",
+                            "newest",
+                            "tasks",
+                            "title",
+                            "certified"
+                        ]
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicEnvironmentListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "security": [],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/hub/public/environments/{handle}/{name}/": {
+            "get": {
+                "operationId": "simulate_api_hub_public_environments_read",
+                "description": "GET /simulate/api/hub/public/environments/{handle}/{name}/",
+                "parameters": [
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicEnvironmentDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicNoticeGoneResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "security": [],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/public/environments/{handle}/{name}/replays/": {
+            "get": {
+                "operationId": "simulate_api_hub_public_environments_replays_list",
+                "description": "GET /simulate/api/hub/public/environments/{handle}/{name}/replays/",
+                "parameters": [
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicEnvironmentReplaysResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicNoticeGoneResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "security": [],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/public/environments/{handle}/{name}/tasks/": {
+            "get": {
+                "operationId": "simulate_api_hub_public_environments_tasks_list",
+                "description": "GET /simulate/api/hub/public/environments/{handle}/{name}/tasks/",
+                "parameters": [
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicEnvironmentTasksResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublicNoticeGoneResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "security": [],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "handle",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/publishers/": {
+            "post": {
+                "operationId": "simulate_api_hub_publishers_create",
+                "description": "POST /simulate/api/hub/publishers/ — thin wrapper over `omega_hub.services.publishers.create_publisher`.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublisherClaimRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForbiddenError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubPublisherClaimResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/hub/submissions/": {
+            "post": {
+                "operationId": "simulate_api_hub_submissions_create",
+                "description": "POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "description": "Environment Hub package tar.gz archive.",
+                        "required": true,
+                        "type": "file"
+                    },
+                    {
+                        "name": "visibility",
+                        "in": "formData",
+                        "description": "Submission visibility ('private' or 'public').",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "public",
+                            "private"
+                        ],
+                        "default": "private"
+                    },
+                    {
+                        "name": "ref",
+                        "in": "formData",
+                        "description": "Optional expected package reference (@handle/name@version).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "package_digest",
+                        "in": "formData",
+                        "description": "Optional expected sha256 package digest.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "archive_sha256",
+                        "in": "formData",
+                        "description": "Optional expected sha256 digest of the uploaded archive.",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForbiddenError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubSubmissionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/hub/submissions/{submission_id}/": {
+            "get": {
+                "operationId": "simulate_api_hub_submissions_read",
+                "description": "GET /simulate/api/hub/submissions/{id}/ — publisher-only live submission status.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubSubmissionStatusResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "submission_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/hub/submissions/{submission_id}/review/": {
+            "post": {
+                "operationId": "simulate_api_hub_submissions_review_create",
+                "description": "POST /simulate/api/hub/submissions/{id}/review/ — maintainer approve or reject.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubReviewRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubReviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EnvHubForbiddenError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "submission_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -342712,7 +343574,9 @@
                     "enum": [
                         "futureagi",
                         "public_benchmark",
-                        "open_environments"
+                        "open_environments",
+                        "organization",
+                        "community"
                     ]
                 },
                 "source_label": {
@@ -345880,6 +346744,2398 @@
                 },
                 "repository": {
                     "$ref": "#/definitions/HarnessGitHubPushRepository"
+                }
+            }
+        },
+        "EnvHubForkRequest": {
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "maxLength": 120
+                }
+            }
+        },
+        "EnvHubForbiddenError": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubForkedFrom": {
+            "required": [
+                "ref",
+                "version",
+                "package_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "EnvHubForkDigests": {
+            "required": [
+                "environment_digest",
+                "suite_digest",
+                "public_suite_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_digest": {
+                    "title": "Environment digest",
+                    "type": "string"
+                },
+                "suite_digest": {
+                    "title": "Suite digest",
+                    "type": "string"
+                },
+                "public_suite_digest": {
+                    "title": "Public suite digest",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubForkResponse": {
+            "required": [
+                "created",
+                "entry_id",
+                "version_id",
+                "ref",
+                "handle",
+                "name",
+                "version",
+                "title",
+                "visibility",
+                "parent_version_id",
+                "forked_from",
+                "environment_release_id",
+                "suite_release_id",
+                "public_suite_release_id",
+                "digests"
+            ],
+            "type": "object",
+            "properties": {
+                "created": {
+                    "title": "Created",
+                    "type": "boolean"
+                },
+                "entry_id": {
+                    "title": "Entry id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "private"
+                    ]
+                },
+                "parent_version_id": {
+                    "title": "Parent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "forked_from": {
+                    "$ref": "#/definitions/EnvHubForkedFrom"
+                },
+                "environment_release_id": {
+                    "title": "Environment release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "public_suite_release_id": {
+                    "title": "Public suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "digests": {
+                    "$ref": "#/definitions/EnvHubForkDigests"
+                }
+            }
+        },
+        "EnvHubModerateRequest": {
+            "required": [
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "yank",
+                        "unlist",
+                        "quarantine",
+                        "remove",
+                        "restore",
+                        "report"
+                    ]
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "EnvHubModerationResponse": {
+            "required": [
+                "action",
+                "ref",
+                "handle",
+                "name",
+                "status",
+                "version",
+                "yanked_at",
+                "yanked_reason",
+                "latest_version"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "yank",
+                        "unlist",
+                        "quarantine",
+                        "remove",
+                        "restore",
+                        "report"
+                    ]
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "unlisted",
+                        "quarantined",
+                        "removed"
+                    ]
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_at": {
+                    "title": "Yanked at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_reason": {
+                    "title": "Yanked reason",
+                    "type": "string"
+                },
+                "latest_version": {
+                    "title": "Latest version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "blocked_digests": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EnvHubPullRequest": {
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 32
+                }
+            }
+        },
+        "EnvHubPullUrls": {
+            "required": [
+                "environment",
+                "suite"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "title": "Environment",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "suite": {
+                    "title": "Suite",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EnvHubPullDigests": {
+            "required": [
+                "environment_digest",
+                "suite_digest",
+                "package_digest",
+                "archive_sha256"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_digest": {
+                    "title": "Environment digest",
+                    "type": "string"
+                },
+                "suite_digest": {
+                    "title": "Suite digest",
+                    "type": "string"
+                },
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                },
+                "archive_sha256": {
+                    "title": "Archive sha256",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubPullResponse": {
+            "required": [
+                "ref",
+                "handle",
+                "name",
+                "version",
+                "expires_in",
+                "expires_at",
+                "yanked",
+                "yanked_reason",
+                "warning",
+                "urls",
+                "digests"
+            ],
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "yanked": {
+                    "title": "Yanked",
+                    "type": "boolean"
+                },
+                "yanked_reason": {
+                    "title": "Yanked reason",
+                    "type": "string"
+                },
+                "warning": {
+                    "title": "Warning",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "urls": {
+                    "$ref": "#/definitions/EnvHubPullUrls"
+                },
+                "digests": {
+                    "$ref": "#/definitions/EnvHubPullDigests"
+                }
+            }
+        },
+        "EnvHubEvidenceRequest": {
+            "required": [
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "publish_eval_card",
+                        "withdraw_eval_card",
+                        "preview_replay",
+                        "publish_replay",
+                        "withdraw_replay"
+                    ]
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model_label": {
+                    "title": "Model label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "baseline_card_id": {
+                    "title": "Baseline card id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "authors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "links": {
+                    "title": "Links",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uri",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "card_id": {
+                    "title": "Card id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "media_artifact_id": {
+                    "title": "Media artifact id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "media_key": {
+                    "title": "Media key",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "confirm": {
+                    "title": "Confirm",
+                    "type": "boolean"
+                },
+                "preview_digest": {
+                    "title": "Preview digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "replay_id": {
+                    "title": "Replay id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "EnvHubPublicEvalCard": {
+            "required": [
+                "id",
+                "model_label",
+                "mean",
+                "ci95_low",
+                "ci95_high",
+                "delta",
+                "delta_low",
+                "delta_high",
+                "graded",
+                "planned",
+                "published_at",
+                "document"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model_label": {
+                    "title": "Model label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mean": {
+                    "title": "Mean",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95_low": {
+                    "title": "Ci95 low",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci95_high": {
+                    "title": "Ci95 high",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta_low": {
+                    "title": "Delta low",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta_high": {
+                    "title": "Delta high",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "graded": {
+                    "title": "Graded",
+                    "type": "integer"
+                },
+                "planned": {
+                    "title": "Planned",
+                    "type": "integer"
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "document": {
+                    "title": "Document",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "EnvHubPublicReplay": {
+            "required": [
+                "id",
+                "task_id",
+                "outcome",
+                "reward",
+                "published_at",
+                "document"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reward": {
+                    "title": "Reward",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "document": {
+                    "title": "Document",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "EnvHubEvidenceFinding": {
+            "required": [
+                "path",
+                "rule"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rule": {
+                    "title": "Rule",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EnvHubEvidenceResponse": {
+            "required": [
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "publish_eval_card",
+                        "withdraw_eval_card",
+                        "preview_replay",
+                        "publish_replay",
+                        "withdraw_replay"
+                    ]
+                },
+                "eval_card": {
+                    "$ref": "#/definitions/EnvHubPublicEvalCard"
+                },
+                "card_id": {
+                    "title": "Card id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay": {
+                    "$ref": "#/definitions/EnvHubPublicReplay"
+                },
+                "replay_id": {
+                    "title": "Replay id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "withdrawn_at": {
+                    "title": "Withdrawn at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string"
+                },
+                "reward": {
+                    "title": "Reward",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "preview": {
+                    "title": "Preview",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "preview_digest": {
+                    "title": "Preview digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubEvidenceFinding"
+                    }
+                },
+                "can_publish": {
+                    "title": "Can publish",
+                    "type": "boolean"
+                },
+                "has_media": {
+                    "title": "Has media",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EnvHubCatalogLicense": {
+            "required": [
+                "scope",
+                "spdx",
+                "holder",
+                "source_url",
+                "attribution"
+            ],
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "package",
+                        "data"
+                    ]
+                },
+                "spdx": {
+                    "title": "Spdx",
+                    "type": "string"
+                },
+                "holder": {
+                    "title": "Holder",
+                    "type": "string"
+                },
+                "source_url": {
+                    "title": "Source url",
+                    "type": "string"
+                },
+                "attribution": {
+                    "title": "Attribution",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubCatalogSplitCounts": {
+            "type": "object",
+            "properties": {
+                "train": {
+                    "title": "Train",
+                    "type": "integer"
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer"
+                }
+            }
+        },
+        "EnvHubCatalogCertification": {
+            "required": [
+                "status",
+                "certified_at"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "certifying",
+                        "certified",
+                        "rejected"
+                    ]
+                },
+                "certified_at": {
+                    "title": "Certified at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "EnvHubCatalogWithheld": {
+            "required": [
+                "test_tasks",
+                "kinds"
+            ],
+            "type": "object",
+            "properties": {
+                "test_tasks": {
+                    "title": "Test tasks",
+                    "type": "integer"
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EnvHubCatalogDigests": {
+            "required": [
+                "package_digest",
+                "environment_digest",
+                "suite_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                },
+                "environment_digest": {
+                    "title": "Environment digest",
+                    "type": "string"
+                },
+                "suite_digest": {
+                    "title": "Suite digest",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubPublicTaskCard": {
+            "required": [
+                "id",
+                "title",
+                "split",
+                "instruction",
+                "category",
+                "modalities",
+                "tools"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "enum": [
+                        "train"
+                    ]
+                },
+                "instruction": {
+                    "title": "Instruction",
+                    "type": "string"
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string"
+                },
+                "modalities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EnvHubPublicPreview": {
+            "required": [
+                "tasks"
+            ],
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicTaskCard"
+                    }
+                }
+            }
+        },
+        "EnvHubCatalogLinks": {
+            "required": [
+                "page",
+                "open_in_app"
+            ],
+            "type": "object",
+            "properties": {
+                "page": {
+                    "title": "Page",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "open_in_app": {
+                    "title": "Open in app",
+                    "type": "string"
+                },
+                "upstream": {
+                    "title": "Upstream",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubCatalogEntry": {
+            "required": [
+                "ref",
+                "handle",
+                "name",
+                "ors_name",
+                "title",
+                "summary",
+                "tier",
+                "group",
+                "status",
+                "version",
+                "packaging",
+                "runtime",
+                "domain",
+                "modalities",
+                "licenses",
+                "notice",
+                "hosting",
+                "data_source",
+                "task_count",
+                "upstream_task_count",
+                "split_counts",
+                "certification",
+                "answer_exposure",
+                "withheld",
+                "digests",
+                "forked_from",
+                "preview",
+                "eval_cards",
+                "replays",
+                "links"
+            ],
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ors_name": {
+                    "title": "Ors name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "tier": {
+                    "title": "Tier",
+                    "type": "string",
+                    "enum": [
+                        "official",
+                        "community"
+                    ]
+                },
+                "group": {
+                    "title": "Group",
+                    "type": "string",
+                    "enum": [
+                        "environments",
+                        "benchmark_preview"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "quarantined",
+                        "removed"
+                    ]
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "packaging": {
+                    "title": "Packaging",
+                    "type": "string",
+                    "enum": [
+                        "python_wheel",
+                        "bundle_v2",
+                        "harbor",
+                        "corpus",
+                        "release_pair"
+                    ]
+                },
+                "runtime": {
+                    "title": "Runtime",
+                    "type": "string"
+                },
+                "domain": {
+                    "title": "Domain",
+                    "type": "string"
+                },
+                "modalities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "licenses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubCatalogLicense"
+                    }
+                },
+                "notice": {
+                    "title": "Notice",
+                    "type": "string"
+                },
+                "hosting": {
+                    "title": "Hosting",
+                    "type": "string",
+                    "enum": [
+                        "hosted",
+                        "byo_only"
+                    ]
+                },
+                "data_source": {
+                    "title": "Data source",
+                    "type": "string",
+                    "enum": [
+                        "full",
+                        "reference_tasks"
+                    ]
+                },
+                "task_count": {
+                    "title": "Task count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "upstream_task_count": {
+                    "title": "Upstream task count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "split_counts": {
+                    "$ref": "#/definitions/EnvHubCatalogSplitCounts"
+                },
+                "certification": {
+                    "$ref": "#/definitions/EnvHubCatalogCertification"
+                },
+                "answer_exposure": {
+                    "title": "Answer exposure",
+                    "type": "string",
+                    "enum": [
+                        "withheld",
+                        "public_upstream"
+                    ]
+                },
+                "withheld": {
+                    "$ref": "#/definitions/EnvHubCatalogWithheld"
+                },
+                "digests": {
+                    "$ref": "#/definitions/EnvHubCatalogDigests"
+                },
+                "forked_from": {
+                    "$ref": "#/definitions/EnvHubForkedFrom"
+                },
+                "preview": {
+                    "$ref": "#/definitions/EnvHubPublicPreview"
+                },
+                "eval_cards": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicEvalCard"
+                    }
+                },
+                "replays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicReplay"
+                    }
+                },
+                "links": {
+                    "$ref": "#/definitions/EnvHubCatalogLinks"
+                }
+            }
+        },
+        "EnvHubPublicCatalogFacets": {
+            "required": [
+                "domain",
+                "modality",
+                "source",
+                "license",
+                "certified"
+            ],
+            "type": "object",
+            "properties": {
+                "domain": {
+                    "title": "Domain",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "license": {
+                    "title": "License",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "certified": {
+                    "title": "Certified",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "EnvHubPublicEnvironmentListResponse": {
+            "required": [
+                "schema",
+                "generated_at",
+                "entries",
+                "total",
+                "page",
+                "page_size",
+                "facets"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generated_at": {
+                    "title": "Generated at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubCatalogEntry"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "facets": {
+                    "$ref": "#/definitions/EnvHubPublicCatalogFacets"
+                }
+            }
+        },
+        "EnvHubPublicVersionSummary": {
+            "required": [
+                "version",
+                "published_at",
+                "yanked_at",
+                "yanked_reason",
+                "is_latest",
+                "certification",
+                "digests"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_at": {
+                    "title": "Yanked at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_reason": {
+                    "title": "Yanked reason",
+                    "type": "string"
+                },
+                "is_latest": {
+                    "title": "Is latest",
+                    "type": "boolean"
+                },
+                "certification": {
+                    "$ref": "#/definitions/EnvHubCatalogCertification"
+                },
+                "digests": {
+                    "$ref": "#/definitions/EnvHubCatalogDigests"
+                }
+            }
+        },
+        "EnvHubPublicForkEntry": {
+            "required": [
+                "ref",
+                "handle",
+                "name",
+                "version",
+                "title",
+                "package_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubPublicForkGraph": {
+            "required": [
+                "parent",
+                "forks"
+            ],
+            "type": "object",
+            "properties": {
+                "parent": {
+                    "$ref": "#/definitions/EnvHubForkedFrom"
+                },
+                "forks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicForkEntry"
+                    }
+                }
+            }
+        },
+        "EnvHubPublicEnvironmentDetailResponse": {
+            "required": [
+                "schema",
+                "entry",
+                "versions",
+                "fork_graph",
+                "eval_cards"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "entry": {
+                    "$ref": "#/definitions/EnvHubCatalogEntry"
+                },
+                "versions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicVersionSummary"
+                    }
+                },
+                "fork_graph": {
+                    "$ref": "#/definitions/EnvHubPublicForkGraph"
+                },
+                "eval_cards": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicEvalCard"
+                    }
+                }
+            }
+        },
+        "EnvHubPublicNoticeGoneResponse": {
+            "required": [
+                "schema",
+                "status",
+                "category",
+                "ref",
+                "handle",
+                "name",
+                "notice"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "unlisted",
+                        "quarantined",
+                        "removed"
+                    ]
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "notice": {
+                    "$ref": "#/definitions/EnvHubCatalogEntry"
+                }
+            }
+        },
+        "EnvHubPublicEnvironmentReplaysResponse": {
+            "required": [
+                "schema",
+                "ref",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "replay": {
+                    "$ref": "#/definitions/EnvHubPublicReplay"
+                },
+                "replays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicReplay"
+                    }
+                }
+            }
+        },
+        "EnvHubPublicWithheldSummary": {
+            "required": [
+                "test_tasks",
+                "kinds",
+                "answer_exposure"
+            ],
+            "type": "object",
+            "properties": {
+                "test_tasks": {
+                    "title": "Test tasks",
+                    "type": "integer"
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "answer_exposure": {
+                    "title": "Answer exposure",
+                    "type": "string",
+                    "enum": [
+                        "withheld",
+                        "public_upstream"
+                    ]
+                }
+            }
+        },
+        "EnvHubPublicEnvironmentTasksResponse": {
+            "required": [
+                "schema",
+                "ref",
+                "version",
+                "tasks",
+                "withheld"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicTaskCard"
+                    }
+                },
+                "withheld": {
+                    "$ref": "#/definitions/EnvHubPublicWithheldSummary"
+                }
+            }
+        },
+        "EnvHubPublisherClaimRequest": {
+            "required": [
+                "handle",
+                "display_name"
+            ],
+            "type": "object",
+            "properties": {
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "organization"
+                    ],
+                    "default": "organization"
+                }
+            }
+        },
+        "EnvHubPublisherClaimResponse": {
+            "required": [
+                "id",
+                "handle",
+                "display_name",
+                "kind",
+                "tier",
+                "organization_id",
+                "public_profile_notice"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "organization"
+                    ]
+                },
+                "tier": {
+                    "title": "Tier",
+                    "type": "string",
+                    "enum": [
+                        "official",
+                        "verified",
+                        "community"
+                    ]
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "public_profile_notice": {
+                    "title": "Public profile notice",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EnvHubStaticCheck": {
+            "required": [
+                "id",
+                "status",
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EnvHubSubmissionResponse": {
+            "required": [
+                "id",
+                "ref",
+                "handle",
+                "name",
+                "version",
+                "visibility",
+                "packaging_kind",
+                "runtime_kind",
+                "package_digest",
+                "archive_sha256",
+                "certification_status",
+                "parent_version_id",
+                "checks",
+                "stripped_files",
+                "warnings",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "private"
+                    ]
+                },
+                "packaging_kind": {
+                    "title": "Packaging kind",
+                    "type": "string",
+                    "enum": [
+                        "python_wheel",
+                        "bundle_v2",
+                        "harbor",
+                        "corpus",
+                        "release_pair"
+                    ]
+                },
+                "runtime_kind": {
+                    "title": "Runtime kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "archive_sha256": {
+                    "title": "Archive sha256",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "certification_status": {
+                    "title": "Certification status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "certifying",
+                        "certified",
+                        "rejected"
+                    ]
+                },
+                "parent_version_id": {
+                    "title": "Parent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubStaticCheck"
+                    }
+                },
+                "stripped_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "EnvHubSubmissionDigests": {
+            "required": [
+                "package_digest",
+                "archive_sha256",
+                "environment_digest",
+                "suite_digest",
+                "public_suite_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                },
+                "archive_sha256": {
+                    "title": "Archive sha256",
+                    "type": "string"
+                },
+                "environment_digest": {
+                    "title": "Environment digest",
+                    "type": "string"
+                },
+                "suite_digest": {
+                    "title": "Suite digest",
+                    "type": "string"
+                },
+                "public_suite_digest": {
+                    "title": "Public suite digest",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubSubmissionSample": {
+            "required": [
+                "checked",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "checked": {
+                    "title": "Checked",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EnvHubSubmissionCheck": {
+            "required": [
+                "id",
+                "group",
+                "label",
+                "status",
+                "code",
+                "detail",
+                "reason",
+                "fix",
+                "checked",
+                "total",
+                "not_checked_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "group": {
+                    "title": "Group",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "certification"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "passed",
+                        "failed",
+                        "not_checked"
+                    ]
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "fix": {
+                    "title": "Fix",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "checked": {
+                    "title": "Checked",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "not_checked_count": {
+                    "title": "Not checked count",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EnvHubSubmissionFailure": {
+            "required": [
+                "code",
+                "reason",
+                "fix"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "fix": {
+                    "title": "Fix",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "EnvHubFeatureFlags": {
+            "required": [
+                "private_registry",
+                "community_hub"
+            ],
+            "type": "object",
+            "properties": {
+                "private_registry": {
+                    "title": "Private registry",
+                    "type": "boolean"
+                },
+                "community_hub": {
+                    "title": "Community hub",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EnvHubSubmissionStatusResponse": {
+            "required": [
+                "id",
+                "ref",
+                "handle",
+                "name",
+                "title",
+                "summary",
+                "version",
+                "visibility",
+                "entry_status",
+                "packaging_kind",
+                "runtime_kind",
+                "certification_status",
+                "certified_at",
+                "published_at",
+                "yanked_at",
+                "yanked_reason",
+                "created_at",
+                "review_status",
+                "reviewed_at",
+                "review_note",
+                "can_review",
+                "can_moderate",
+                "moderation_category",
+                "license_spdx",
+                "license_notice",
+                "data_licenses",
+                "answer_exposure",
+                "parent_version_id",
+                "digests",
+                "sample",
+                "static_checks",
+                "certification_checks",
+                "checks",
+                "failure",
+                "stripped_files",
+                "warnings",
+                "features"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "private"
+                    ]
+                },
+                "entry_status": {
+                    "title": "Entry status",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "unlisted",
+                        "quarantined",
+                        "removed"
+                    ]
+                },
+                "packaging_kind": {
+                    "title": "Packaging kind",
+                    "type": "string",
+                    "enum": [
+                        "python_wheel",
+                        "bundle_v2",
+                        "harbor",
+                        "corpus",
+                        "release_pair"
+                    ]
+                },
+                "runtime_kind": {
+                    "title": "Runtime kind",
+                    "type": "string"
+                },
+                "certification_status": {
+                    "title": "Certification status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "certifying",
+                        "certified",
+                        "rejected"
+                    ]
+                },
+                "certified_at": {
+                    "title": "Certified at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_at": {
+                    "title": "Yanked at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "yanked_reason": {
+                    "title": "Yanked reason",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "review_status": {
+                    "title": "Review status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "approved",
+                        "rejected"
+                    ]
+                },
+                "reviewed_at": {
+                    "title": "Reviewed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "review_note": {
+                    "title": "Review note",
+                    "type": "string"
+                },
+                "can_review": {
+                    "title": "Can review",
+                    "type": "boolean"
+                },
+                "can_moderate": {
+                    "title": "Can moderate",
+                    "type": "boolean"
+                },
+                "moderation_category": {
+                    "title": "Moderation category",
+                    "type": "string"
+                },
+                "license_spdx": {
+                    "title": "License spdx",
+                    "type": "string"
+                },
+                "license_notice": {
+                    "title": "License notice",
+                    "type": "string"
+                },
+                "data_licenses": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "answer_exposure": {
+                    "title": "Answer exposure",
+                    "type": "string",
+                    "enum": [
+                        "withheld",
+                        "public_upstream"
+                    ]
+                },
+                "parent_version_id": {
+                    "title": "Parent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "digests": {
+                    "$ref": "#/definitions/EnvHubSubmissionDigests"
+                },
+                "sample": {
+                    "$ref": "#/definitions/EnvHubSubmissionSample"
+                },
+                "static_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubSubmissionCheck"
+                    }
+                },
+                "certification_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubSubmissionCheck"
+                    }
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubSubmissionCheck"
+                    }
+                },
+                "failure": {
+                    "$ref": "#/definitions/EnvHubSubmissionFailure"
+                },
+                "stripped_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "features": {
+                    "$ref": "#/definitions/EnvHubFeatureFlags"
+                }
+            }
+        },
+        "EnvHubReviewRequest": {
+            "required": [
+                "decision"
+            ],
+            "type": "object",
+            "properties": {
+                "decision": {
+                    "title": "Decision",
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "reject"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "EnvHubReviewResponse": {
+            "required": [
+                "id",
+                "ref",
+                "handle",
+                "name",
+                "version",
+                "decision",
+                "review_status",
+                "reviewed_at",
+                "review_note",
+                "published_at",
+                "entry_status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "handle": {
+                    "title": "Handle",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "decision": {
+                    "title": "Decision",
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "reject"
+                    ]
+                },
+                "review_status": {
+                    "title": "Review status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "approved",
+                        "rejected"
+                    ]
+                },
+                "reviewed_at": {
+                    "title": "Reviewed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "review_note": {
+                    "title": "Review note",
+                    "type": "string"
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "entry_status": {
+                    "title": "Entry status",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "unlisted",
+                        "quarantined",
+                        "removed"
+                    ]
                 }
             }
         },

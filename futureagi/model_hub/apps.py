@@ -58,6 +58,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_ready_roster",
         # RL billing lane preflight: reads settings and writes nothing.
         "rl_billing_preflight",
+        # Hosted-run settings check: reads settings and the environment, writes nothing.
+        "check_hosted_runs",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
         # Dedicated single-slot worker for the opt-in Vapi recording backfill

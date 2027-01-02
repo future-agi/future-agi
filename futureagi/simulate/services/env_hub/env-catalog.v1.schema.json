@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "futureagi.env-catalog.v1",
+  "title": "Future AGI RL Environment Hub: public catalogue (version 1)",
+  "description": "The only public shape. Produced by the Platform serializer (simulate/serializers/env_hub.py); read by the site build, the live page and the tests. Every object is closed: a new field is private until it is added here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "entries"],
+  "properties": {
+    "schema": { "const": "futureagi.env-catalog.v1" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref", "handle", "name", "ors_name", "title", "summary", "tier", "group", "status", "version", "packaging", "runtime",
+        "domain", "modalities", "licenses", "notice", "hosting", "data_source", "task_count", "split_counts",
+        "certification", "answer_exposure", "withheld", "digests", "forked_from", "preview", "eval_cards", "replays", "links"
+      ],
+      "properties": {
+        "ref": { "type": "string", "pattern": "^@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,63}$" },
+        "handle": { "type": "string" },
+        "name": { "type": "string" },
+        "ors_name": { "type": ["string", "null"], "minLength": 1, "description": "Environment name trainers pass to ORS, e.g. retail@retail_base. Null when no trainer can use it. Not the Hub ref (master XE-24, E-2 F-7)." },
+        "title": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "tier": { "enum": ["official", "community"] },
+        "group": {
+          "description": "`environments` are in the headline count. `benchmark_preview` is the separate group 'Benchmark adapters (preview)' (decision D4).",
+          "enum": ["environments", "benchmark_preview"]
+        },
+        "status": {
+          "description": "A quarantined or removed entry keeps its page as a notice: every other content field is emptied by the serializer.",
+          "enum": ["listed", "quarantined", "removed"]
+        },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "packaging": { "enum": ["python_wheel", "bundle_v2", "harbor", "corpus", "release_pair"] },
+        "runtime": { "type": "string" },
+        "domain": { "type": "string" },
+        "modalities": { "type": "array", "items": { "type": "string" } },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scope", "spdx", "holder", "source_url", "attribution"],
+            "properties": {
+              "scope": { "enum": ["package", "data"] },
+              "spdx": { "type": "string" },
+              "holder": { "type": "string" },
+              "source_url": { "type": "string" },
+              "attribution": { "type": "string" }
+            }
+          }
+        },
+        "notice": { "type": "string" },
+        "hosting": { "enum": ["hosted", "byo_only"] },
+        "data_source": {
+          "description": "`reference_tasks` = only our hand-written tasks are included; the upstream dataset is not (decision D4). Read from the sealed suite, never typed by hand.",
+          "enum": ["full", "reference_tasks"]
+        },
+        "task_count": { "type": ["integer", "null"], "minimum": 0 },
+        "upstream_task_count": { "type": ["integer", "null"], "minimum": 0 },
+        "split_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "train": { "type": "integer", "minimum": 0 }, "test": { "type": "integer", "minimum": 0 } }
+        },
+        "certification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "certified_at"],
+          "properties": {
+            "status": { "enum": ["none", "pending", "certifying", "certified", "rejected"] },
+            "certified_at": { "type": ["string", "null"], "format": "date-time" }
+          }
+        },
+        "answer_exposure": { "enum": ["withheld", "public_upstream"] },
+        "withheld": {
+          "description": "Counts and kinds only. Never a path, id, title or text.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["test_tasks", "kinds"],
+          "properties": {
+            "test_tasks": { "type": "integer", "minimum": 0 },
+            "kinds": { "type": "array", "items": { "enum": ["held-out tasks", "verifier code", "reference solutions"] } }
+          }
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["package_digest", "environment_digest", "suite_digest"],
+          "properties": {
+            "package_digest": { "type": "string" },
+            "environment_digest": { "type": "string" },
+            "suite_digest": { "type": "string" }
+          }
+        },
+        "forked_from": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["ref", "version", "package_digest"],
+          "properties": {
+            "ref": { "type": "string" },
+            "version": { "type": "string" },
+            "package_digest": { "type": "string" }
+          }
+        },
+        "preview": {
+          "description": "Train split only; at most 100 tasks and 256 KiB. Present on the detail response; the list response carries an empty `tasks` array.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tasks"],
+          "properties": {
+            "tasks": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "title", "split", "instruction", "category", "modalities", "tools"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string" },
+                  "split": { "const": "train" },
+                  "instruction": { "type": "string", "maxLength": 8000 },
+                  "category": { "type": "string" },
+                  "modalities": { "type": "array", "items": { "type": "string" } },
+                  "tools": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        "eval_cards": { "type": "array", "items": { "type": "object" } },
+        "replays": { "type": "array", "items": { "type": "object" } },
+        "links": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["page", "open_in_app"],
+          "properties": {
+            "page": { "type": "string" },
+            "open_in_app": { "type": "string" },
+            "upstream": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -236,9 +236,12 @@ export default function UseTab({
             )}
           </Stack>
           <Stack
-            direction="row"
-            alignItems="center"
+            data-testid="ready-use-footer"
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "stretch", sm: "center" }}
+            justifyContent={{ sm: "space-between" }}
             spacing={1.5}
+            useFlexGap
             sx={cardFooterSx}
           >
             <SuiteChoice
@@ -247,13 +250,27 @@ export default function UseTab({
               disabled={submitting}
               onChange={setSuiteId}
             />
-            <Box flex={1} />
-            <StartButtons
-              lockedBenchmark={lockedBenchmark}
-              waiting={!fit || !counted || Boolean(block) || submitting}
-              rules={rules}
-              onStart={start}
-            />
+            <Stack
+              data-testid="ready-use-footer-actions"
+              direction={{ xs: "column", sm: "row" }}
+              spacing={1}
+              alignItems={{ xs: "stretch", sm: "center" }}
+              useFlexGap
+              sx={{
+                flexShrink: { sm: 0 },
+                "& > span": {
+                  display: "flex",
+                  width: { xs: "100%", sm: "auto" },
+                },
+              }}
+            >
+              <StartButtons
+                lockedBenchmark={lockedBenchmark}
+                waiting={!fit || !counted || Boolean(block) || submitting}
+                rules={rules}
+                onStart={start}
+              />
+            </Stack>
           </Stack>
         </StartCard>
       </Box>

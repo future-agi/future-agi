@@ -466,6 +466,10 @@ const SimulatePrebuiltEnvironments = lazyWithRetry(
 const SimulateEnvironmentDesign = lazyWithRetry(
   () => import("src/pages/dashboard/simulate/environments/design"),
 );
+const SimulateEnvHubSubmissionStatus = lazyWithRetry(
+  () =>
+    import("src/sections/simulate/environments/hub/SubmissionStatusPage"),
+);
 const SimulateEnvironmentWorkspace = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/EnvironmentWorkspace"),
@@ -2181,6 +2185,10 @@ export const dashboardRoutes = (
         {
           path: "environments/design/:draftId",
           element: <SimulateEnvironmentDesign />,
+        },
+        {
+          path: "environments/submissions/:id",
+          element: <SimulateEnvHubSubmissionStatus />,
         },
         {
           path: "environments/:envId",

@@ -385,6 +385,7 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "change scenarios",
     "change the tool call evaluation",
     "check an environment setup",
+    "claim a publisher namespace",
     "create a test run",
     "delete agents",
     "delete a report on calls",
@@ -392,6 +393,9 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "discard environment drafts",
     "dismiss a rebuild prompt",
     "extend a build",
+    # Environment Hub routes sit behind feature flags; test_env_hub_* cover their refusals.
+    "fork an environment",
+    "moderate an environment",
     "preview a report on calls",
     "price a report on calls",
     "restore an agent version",
@@ -399,6 +403,7 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "run evaluations",
     "save a report on calls",
     "save environment drafts",
+    "submit an environment package",
     "upload agent code",
 }
 
@@ -578,6 +583,10 @@ def test_every_labelled_simulation_write_declares_the_viewer_refusal():
 
 
 def test_no_simulation_write_skips_the_viewer_check():
+    from simulate.views.env_hub import (
+        EnvHubEnvironmentPullView,
+        EnvHubSubmissionReviewView,
+    )
     from simulate.views.harness_environment import HarnessEnvironmentViewSet
 
     # The selection report accepts read filters in a POST body. Both router
@@ -587,10 +596,14 @@ def test_no_simulation_write_skips_the_viewer_check():
         HarnessEnvironmentViewSet,
         HarnessEnvironmentViewSet.select_capabilities,
     )
+    # Hub pull only signs download URLs; hub review is gated on the hub
+    # maintainer role, which no workspace role grants or takes away.
+    hub_views = (EnvHubEnvironmentPullView, EnvHubSubmissionReviewView)
     skipped = [
         f"{method.upper()} {route}"
         for route, method, view_cls, handler in _simulation_write_handlers()
         if not _signs_in_without_a_workspace(view_cls)
+        and view_cls not in hub_views
         and (
             getattr(view_cls, "workspace_write_exempt", False)
             or (

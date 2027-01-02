@@ -60,6 +60,8 @@ RAW_ERROR_DEBT_BY_FILE = {
     Path("futureagi/simulate/services/harness_provider.py"): 52,
     Path("futureagi/simulate/views/harness_environment.py"): 18,
     Path("futureagi/simulate/views/harness_job.py"): 9,
+    # Hub evidence refusals answer the hub CLI in its {error: {code, message, details}} shape.
+    Path("futureagi/simulate/views/env_hub.py"): 3,
     Path("futureagi/simulate/views/hosted_harness.py"): 1,
     Path("futureagi/simulate/views/preview_pagination.py"): 1,
     Path("futureagi/tracer/views/annotation.py"): 1,

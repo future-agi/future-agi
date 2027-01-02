@@ -142,9 +142,239 @@ def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
     )
 
 
+def _find_community_fork_lineage(
+    playable: rl_sessions.Playable,
+    lock: HarnessLockedVersion,
+) -> tuple[Any, list[Any]] | None:
+    env_release = playable.environment_release
+    suite_release = playable.suite_release
+    if env_release is None or suite_release is None:
+        return None
+
+    from simulate.models.env_hub import EnvHubVersion, EnvHubVisibility
+    from simulate.selectors.env_hub import (
+        is_official_hub_version,
+        private_workspace_scope_q,
+    )
+
+    organization = lock.environment.organization
+    workspace = lock.environment.workspace
+    scope_q = private_workspace_scope_q(organization, workspace, prefix="entry__")
+    fork_candidates = (
+        EnvHubVersion.no_workspace_objects.select_related(
+            "entry",
+            "entry__publisher",
+            "environment_release",
+            "suite_release",
+            "public_suite_release",
+        )
+        .filter(
+            scope_q,
+            deleted=False,
+            entry__deleted=False,
+            entry__visibility=EnvHubVisibility.PRIVATE,
+            parent_version__isnull=False,
+        )
+        .filter(
+            Q(environment_release=env_release)
+            | Q(environment_digest=env_release.digest)
+        )
+        .filter(
+            Q(suite_release=suite_release)
+            | Q(public_suite_release=suite_release)
+            | Q(suite_digest=suite_release.digest)
+        )
+        .order_by("-published_at", "-created_at", "-id")
+    )
+
+    for fork_version in fork_candidates:
+        lineage: list[Any] = [fork_version]
+        seen: set[Any] = {fork_version.id}
+        parent_id = fork_version.parent_version_id
+        while parent_id is not None and parent_id not in seen and len(seen) <= 16:
+            seen.add(parent_id)
+            candidate = (
+                EnvHubVersion._base_manager.select_related(
+                    "entry",
+                    "entry__publisher",
+                    "environment_release",
+                    "suite_release",
+                    "suite_release__environment",
+                    "public_suite_release",
+                )
+                .filter(id=parent_id)
+                .first()
+            )
+            if candidate is None:
+                break
+            lineage.append(candidate)
+            if (
+                candidate.entry_id is not None
+                and candidate.entry.visibility == EnvHubVisibility.PUBLIC
+            ):
+                if is_official_hub_version(candidate):
+                    break
+                return candidate, lineage
+            parent_id = candidate.parent_version_id
+    return None
+
+
+def _has_blocked_hub_digest(
+    versions: list[Any],
+    playable: rl_sessions.Playable,
+) -> bool:
+    from omega_hub.services import blocklist
+
+    digests: list[str] = []
+    for version in versions:
+        for raw in (
+            version.package_digest,
+            version.archive_sha256,
+            version.environment_digest,
+            version.suite_digest,
+        ):
+            if raw:
+                digests.append(str(raw))
+        for release in (
+            version.environment_release if version.environment_release_id else None,
+            version.suite_release if version.suite_release_id else None,
+            version.public_suite_release if version.public_suite_release_id else None,
+        ):
+            if release is not None and release.digest:
+                digests.append(str(release.digest))
+    for release in (playable.environment_release, playable.suite_release):
+        if release is not None and release.digest:
+            digests.append(str(release.digest))
+
+    for bare_hex in dict.fromkeys(raw.removeprefix("sha256:") for raw in digests):
+        if blocklist.is_blocked(
+            digest=f"sha256:{bare_hex}",
+            bundle_sha256=bare_hex,
+        ):
+            return True
+    return False
+
+
+def _community_fork_policy_target(
+    playable: rl_sessions.Playable,
+    lock: HarnessLockedVersion,
+) -> _Target | None:
+    if not getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False):
+        return None
+    resolved = _find_community_fork_lineage(playable, lock)
+    if resolved is None:
+        return None
+
+    from simulate.models.env_hub import EnvHubEntryStatus
+    from simulate.selectors.env_hub import public_versions
+
+    source_version, lineage = resolved
+    fork_entry = lineage[0].entry
+    if fork_entry.status == EnvHubEntryStatus.QUARANTINED:
+        raise _refuse(
+            "community_source_quarantined",
+            "This environment is quarantined and cannot be evaluated.",
+            410,
+        )
+    if fork_entry.status == EnvHubEntryStatus.REMOVED:
+        raise _refuse(
+            "community_source_removed",
+            "This environment has been removed and cannot be evaluated.",
+            410,
+        )
+
+    source_entry = source_version.entry
+    source_publisher = source_entry.publisher
+    if source_entry.status == EnvHubEntryStatus.QUARANTINED:
+        raise _refuse(
+            "community_source_quarantined",
+            "This community environment is quarantined and cannot be evaluated.",
+            410,
+        )
+    if (
+        source_entry.status == EnvHubEntryStatus.REMOVED
+        or source_entry.deleted
+        or source_version.deleted
+    ):
+        raise _refuse(
+            "community_source_removed",
+            "This community environment has been removed and cannot be evaluated.",
+            410,
+        )
+    if (
+        source_publisher is None
+        or source_publisher.deleted
+        or source_publisher.is_suspended
+        or source_publisher.is_erased
+    ):
+        raise _refuse(
+            "community_source_unavailable",
+            "This community environment's publisher is no longer active.",
+            410,
+        )
+
+    live_source = public_versions().filter(id=source_version.id).first()
+    if live_source is None:
+        raise _refuse(
+            "community_source_unavailable",
+            "This community environment is not available for blind evaluation.",
+            410,
+        )
+
+    if _has_blocked_hub_digest(lineage, playable):
+        raise _refuse(
+            "release_digest_blocked",
+            "This release digest is blocked and cannot be evaluated.",
+            403,
+        )
+
+    rl_sessions.require_chat_environment(lock)
+    source_env = live_source.environment_release
+    source_suite = live_source.suite_release
+    if (
+        live_source.byo_only
+        or source_env is None
+        or source_env.deleted
+        or source_suite is None
+        or source_suite.deleted
+        or source_suite.environment_id != source_env.id
+    ):
+        raise _refuse(
+            "community_source_unavailable",
+            "This community environment's sealed releases are unavailable for evaluation.",
+            410,
+        )
+
+    source_playable = rl_sessions.Playable.of_release(source_suite)
+    test_keys = source_playable.test_tasks()
+    if not test_keys:
+        raise _refuse(
+            "evaluation_no_test_tasks",
+            "This community environment's sealed suite has no test tasks to evaluate on.",
+            409,
+        )
+
+    return _Target(
+        env_name=playable.public_name,
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        lock=None,
+        target_key=f"release:{source_suite.id}",
+        test_keys=test_keys,
+        release=dict(source_playable.release_record),
+        environment_release=source_playable.environment_release,
+        suite_release=source_playable.suite_release,
+        unserved=frozenset(source_playable.unserved),
+    )
+
+
 def _policy_target(request, env_name: str | None) -> _Target:
     playable = rl_sessions.resolve_playable(request, env_name)
     lock = playable.lock
+    if lock is not None:
+        community_target = _community_fork_policy_target(playable, lock)
+        if community_target is not None:
+            return community_target
     if lock is not None and not settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY:
         raise _refuse(
             "evaluation_mode_unavailable",

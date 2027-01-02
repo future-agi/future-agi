@@ -835,6 +835,26 @@ import type {
   EndpointCreateRequestApi,
   EndpointUpdateRequestApi,
   EnterpriseHeartbeatResponseApi,
+  EnvHubEvidenceRequestApi,
+  EnvHubEvidenceResponseApi,
+  EnvHubForbiddenErrorApi,
+  EnvHubForkRequestApi,
+  EnvHubForkResponseApi,
+  EnvHubModerateRequestApi,
+  EnvHubModerationResponseApi,
+  EnvHubPublicEnvironmentDetailResponseApi,
+  EnvHubPublicEnvironmentListResponseApi,
+  EnvHubPublicEnvironmentReplaysResponseApi,
+  EnvHubPublicEnvironmentTasksResponseApi,
+  EnvHubPublicNoticeGoneResponseApi,
+  EnvHubPublisherClaimRequestApi,
+  EnvHubPublisherClaimResponseApi,
+  EnvHubPullRequestApi,
+  EnvHubPullResponseApi,
+  EnvHubReviewRequestApi,
+  EnvHubReviewResponseApi,
+  EnvHubSubmissionResponseApi,
+  EnvHubSubmissionStatusResponseApi,
   ErrorFeedIssuesResponseApi,
   ErrorFeedSituationsResponseApi,
   ErrorResponseApi,
@@ -2435,6 +2455,11 @@ import type {
   SimulateApiHarnessReleasesCatalogueParams,
   SimulateApiHarnessReleasesPublishingInstallsParams,
   SimulateApiHarnessReleasesPublishingVersionsParams,
+  SimulateApiHubPublicEnvironmentsListParams,
+  SimulateApiHubPublicEnvironmentsReadParams,
+  SimulateApiHubPublicEnvironmentsReplaysListParams,
+  SimulateApiHubPublicEnvironmentsTasksListParams,
+  SimulateApiHubSubmissionsCreateBody,
   SimulateApiLivekitWebhookCreateBody,
   SimulateApiPersonasFieldOptions200,
   SimulateApiPersonasFieldOptionsParams,
@@ -133923,6 +133948,925 @@ export const simulateApiHarnessIngressDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse200 = {
+  data: EnvHubForkResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse201 = {
+  data: EnvHubForkResponseApi;
+  status: 201;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse403 = {
+  data: EnvHubForbiddenErrorApi;
+  status: 403;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse410 = {
+  data: ApiTextErrorResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 404 | 409 | 410>;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponseSuccess = (
+  | simulateApiHubEnvironmentsForkCreateResponse200
+  | simulateApiHubEnvironmentsForkCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiHubEnvironmentsForkCreateResponseError = (
+  | simulateApiHubEnvironmentsForkCreateResponse400
+  | simulateApiHubEnvironmentsForkCreateResponse403
+  | simulateApiHubEnvironmentsForkCreateResponse404
+  | simulateApiHubEnvironmentsForkCreateResponse409
+  | simulateApiHubEnvironmentsForkCreateResponse410
+  | simulateApiHubEnvironmentsForkCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubEnvironmentsForkCreateResponse =
+  | simulateApiHubEnvironmentsForkCreateResponseSuccess
+  | simulateApiHubEnvironmentsForkCreateResponseError;
+
+export const getSimulateApiHubEnvironmentsForkCreateUrl = (
+  handle: string,
+  name: string,
+) => {
+  return `/simulate/api/hub/environments/${handle}/${name}/fork/`;
+};
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/fork/ — idempotent private fork.
+ */
+export const simulateApiHubEnvironmentsForkCreate = async (
+  handle: string,
+  name: string,
+  envHubForkRequestApi: EnvHubForkRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEnvironmentsForkCreateResponse> => {
+  return apiMutator<simulateApiHubEnvironmentsForkCreateResponse>(
+    getSimulateApiHubEnvironmentsForkCreateUrl(handle, name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubForkRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse200 = {
+  data: EnvHubModerationResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse403 = {
+  data: EnvHubForbiddenErrorApi;
+  status: 403;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 429>;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponseSuccess =
+  simulateApiHubEnvironmentsModerateCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubEnvironmentsModerateCreateResponseError = (
+  | simulateApiHubEnvironmentsModerateCreateResponse400
+  | simulateApiHubEnvironmentsModerateCreateResponse403
+  | simulateApiHubEnvironmentsModerateCreateResponse404
+  | simulateApiHubEnvironmentsModerateCreateResponse409
+  | simulateApiHubEnvironmentsModerateCreateResponse429
+  | simulateApiHubEnvironmentsModerateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubEnvironmentsModerateCreateResponse =
+  | simulateApiHubEnvironmentsModerateCreateResponseSuccess
+  | simulateApiHubEnvironmentsModerateCreateResponseError;
+
+export const getSimulateApiHubEnvironmentsModerateCreateUrl = (
+  handle: string,
+  name: string,
+) => {
+  return `/simulate/api/hub/environments/${handle}/${name}/moderate/`;
+};
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/moderate/ — yank, unlist, quarantine, remove, restore, report.
+ */
+export const simulateApiHubEnvironmentsModerateCreate = async (
+  handle: string,
+  name: string,
+  envHubModerateRequestApi: EnvHubModerateRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEnvironmentsModerateCreateResponse> => {
+  return apiMutator<simulateApiHubEnvironmentsModerateCreateResponse>(
+    getSimulateApiHubEnvironmentsModerateCreateUrl(handle, name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubModerateRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse200 = {
+  data: EnvHubPullResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse410 = {
+  data: ApiTextErrorResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 410>;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponseSuccess =
+  simulateApiHubEnvironmentsPullCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubEnvironmentsPullCreateResponseError = (
+  | simulateApiHubEnvironmentsPullCreateResponse400
+  | simulateApiHubEnvironmentsPullCreateResponse404
+  | simulateApiHubEnvironmentsPullCreateResponse409
+  | simulateApiHubEnvironmentsPullCreateResponse410
+  | simulateApiHubEnvironmentsPullCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubEnvironmentsPullCreateResponse =
+  | simulateApiHubEnvironmentsPullCreateResponseSuccess
+  | simulateApiHubEnvironmentsPullCreateResponseError;
+
+export const getSimulateApiHubEnvironmentsPullCreateUrl = (
+  handle: string,
+  name: string,
+) => {
+  return `/simulate/api/hub/environments/${handle}/${name}/pull/`;
+};
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs.
+ */
+export const simulateApiHubEnvironmentsPullCreate = async (
+  handle: string,
+  name: string,
+  envHubPullRequestApi: EnvHubPullRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEnvironmentsPullCreateResponse> => {
+  return apiMutator<simulateApiHubEnvironmentsPullCreateResponse>(
+    getSimulateApiHubEnvironmentsPullCreateUrl(handle, name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubPullRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubEvidenceCreateResponse200 = {
+  data: EnvHubEvidenceResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEvidenceCreateResponse201 = {
+  data: EnvHubEvidenceResponseApi;
+  status: 201;
+};
+
+export type simulateApiHubEvidenceCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201>;
+};
+
+export type simulateApiHubEvidenceCreateResponseSuccess = (
+  | simulateApiHubEvidenceCreateResponse200
+  | simulateApiHubEvidenceCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiHubEvidenceCreateResponseError =
+  simulateApiHubEvidenceCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHubEvidenceCreateResponse =
+  | simulateApiHubEvidenceCreateResponseSuccess
+  | simulateApiHubEvidenceCreateResponseError;
+
+export const getSimulateApiHubEvidenceCreateUrl = () => {
+  return `/simulate/api/hub/evidence/`;
+};
+
+/**
+ * POST /simulate/api/hub/evidence/ — publish, preview, and withdraw Hub evidence.
+ */
+export const simulateApiHubEvidenceCreate = async (
+  envHubEvidenceRequestApi: EnvHubEvidenceRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEvidenceCreateResponse> => {
+  return apiMutator<simulateApiHubEvidenceCreateResponse>(
+    getSimulateApiHubEvidenceCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubEvidenceRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubPublicEnvironmentsListResponse200 = {
+  data: EnvHubPublicEnvironmentListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubPublicEnvironmentsListResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubPublicEnvironmentsListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubPublicEnvironmentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type simulateApiHubPublicEnvironmentsListResponseSuccess =
+  simulateApiHubPublicEnvironmentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubPublicEnvironmentsListResponseError = (
+  | simulateApiHubPublicEnvironmentsListResponse400
+  | simulateApiHubPublicEnvironmentsListResponse404
+  | simulateApiHubPublicEnvironmentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublicEnvironmentsListResponse =
+  | simulateApiHubPublicEnvironmentsListResponseSuccess
+  | simulateApiHubPublicEnvironmentsListResponseError;
+
+export const getSimulateApiHubPublicEnvironmentsListUrl = (
+  params?: SimulateApiHubPublicEnvironmentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/hub/public/environments/?${stringifiedParams}`
+    : `/simulate/api/hub/public/environments/`;
+};
+
+/**
+ * GET /simulate/api/hub/public/environments/
+ */
+export const simulateApiHubPublicEnvironmentsList = async (
+  params?: SimulateApiHubPublicEnvironmentsListParams,
+  options?: RequestInit,
+): Promise<simulateApiHubPublicEnvironmentsListResponse> => {
+  return apiMutator<simulateApiHubPublicEnvironmentsListResponse>(
+    getSimulateApiHubPublicEnvironmentsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponse200 = {
+  data: EnvHubPublicEnvironmentDetailResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponse410 = {
+  data: EnvHubPublicNoticeGoneResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 410>;
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponseSuccess =
+  simulateApiHubPublicEnvironmentsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubPublicEnvironmentsReadResponseError = (
+  | simulateApiHubPublicEnvironmentsReadResponse404
+  | simulateApiHubPublicEnvironmentsReadResponse410
+  | simulateApiHubPublicEnvironmentsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublicEnvironmentsReadResponse =
+  | simulateApiHubPublicEnvironmentsReadResponseSuccess
+  | simulateApiHubPublicEnvironmentsReadResponseError;
+
+export const getSimulateApiHubPublicEnvironmentsReadUrl = (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/hub/public/environments/${handle}/${name}/?${stringifiedParams}`
+    : `/simulate/api/hub/public/environments/${handle}/${name}/`;
+};
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/
+ */
+export const simulateApiHubPublicEnvironmentsRead = async (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsReadParams,
+  options?: RequestInit,
+): Promise<simulateApiHubPublicEnvironmentsReadResponse> => {
+  return apiMutator<simulateApiHubPublicEnvironmentsReadResponse>(
+    getSimulateApiHubPublicEnvironmentsReadUrl(handle, name, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponse200 = {
+  data: EnvHubPublicEnvironmentReplaysResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponse410 = {
+  data: EnvHubPublicNoticeGoneResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 410>;
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponseSuccess =
+  simulateApiHubPublicEnvironmentsReplaysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubPublicEnvironmentsReplaysListResponseError = (
+  | simulateApiHubPublicEnvironmentsReplaysListResponse404
+  | simulateApiHubPublicEnvironmentsReplaysListResponse410
+  | simulateApiHubPublicEnvironmentsReplaysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublicEnvironmentsReplaysListResponse =
+  | simulateApiHubPublicEnvironmentsReplaysListResponseSuccess
+  | simulateApiHubPublicEnvironmentsReplaysListResponseError;
+
+export const getSimulateApiHubPublicEnvironmentsReplaysListUrl = (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsReplaysListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/hub/public/environments/${handle}/${name}/replays/?${stringifiedParams}`
+    : `/simulate/api/hub/public/environments/${handle}/${name}/replays/`;
+};
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/replays/
+ */
+export const simulateApiHubPublicEnvironmentsReplaysList = async (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsReplaysListParams,
+  options?: RequestInit,
+): Promise<simulateApiHubPublicEnvironmentsReplaysListResponse> => {
+  return apiMutator<simulateApiHubPublicEnvironmentsReplaysListResponse>(
+    getSimulateApiHubPublicEnvironmentsReplaysListUrl(handle, name, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponse200 = {
+  data: EnvHubPublicEnvironmentTasksResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponse410 = {
+  data: EnvHubPublicNoticeGoneResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 410>;
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponseSuccess =
+  simulateApiHubPublicEnvironmentsTasksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubPublicEnvironmentsTasksListResponseError = (
+  | simulateApiHubPublicEnvironmentsTasksListResponse404
+  | simulateApiHubPublicEnvironmentsTasksListResponse410
+  | simulateApiHubPublicEnvironmentsTasksListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublicEnvironmentsTasksListResponse =
+  | simulateApiHubPublicEnvironmentsTasksListResponseSuccess
+  | simulateApiHubPublicEnvironmentsTasksListResponseError;
+
+export const getSimulateApiHubPublicEnvironmentsTasksListUrl = (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsTasksListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/hub/public/environments/${handle}/${name}/tasks/?${stringifiedParams}`
+    : `/simulate/api/hub/public/environments/${handle}/${name}/tasks/`;
+};
+
+/**
+ * GET /simulate/api/hub/public/environments/{handle}/{name}/tasks/
+ */
+export const simulateApiHubPublicEnvironmentsTasksList = async (
+  handle: string,
+  name: string,
+  params?: SimulateApiHubPublicEnvironmentsTasksListParams,
+  options?: RequestInit,
+): Promise<simulateApiHubPublicEnvironmentsTasksListResponse> => {
+  return apiMutator<simulateApiHubPublicEnvironmentsTasksListResponse>(
+    getSimulateApiHubPublicEnvironmentsTasksListUrl(handle, name, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubPublishersCreateResponse201 = {
+  data: EnvHubPublisherClaimResponseApi;
+  status: 201;
+};
+
+export type simulateApiHubPublishersCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubPublishersCreateResponse403 = {
+  data: EnvHubForbiddenErrorApi;
+  status: 403;
+};
+
+export type simulateApiHubPublishersCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubPublishersCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubPublishersCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHubPublishersCreateResponseSuccess =
+  simulateApiHubPublishersCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubPublishersCreateResponseError = (
+  | simulateApiHubPublishersCreateResponse400
+  | simulateApiHubPublishersCreateResponse403
+  | simulateApiHubPublishersCreateResponse404
+  | simulateApiHubPublishersCreateResponse409
+  | simulateApiHubPublishersCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubPublishersCreateResponse =
+  | simulateApiHubPublishersCreateResponseSuccess
+  | simulateApiHubPublishersCreateResponseError;
+
+export const getSimulateApiHubPublishersCreateUrl = () => {
+  return `/simulate/api/hub/publishers/`;
+};
+
+/**
+ * POST /simulate/api/hub/publishers/ — thin wrapper over `omega_hub.services.publishers.create_publisher`.
+ */
+export const simulateApiHubPublishersCreate = async (
+  envHubPublisherClaimRequestApi: EnvHubPublisherClaimRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubPublishersCreateResponse> => {
+  return apiMutator<simulateApiHubPublishersCreateResponse>(
+    getSimulateApiHubPublishersCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubPublisherClaimRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubSubmissionsCreateResponse202 = {
+  data: EnvHubSubmissionResponseApi;
+  status: 202;
+};
+
+export type simulateApiHubSubmissionsCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubSubmissionsCreateResponse403 = {
+  data: EnvHubForbiddenErrorApi;
+  status: 403;
+};
+
+export type simulateApiHubSubmissionsCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubSubmissionsCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubSubmissionsCreateResponse413 = {
+  data: ApiTextErrorResponseApi;
+  status: 413;
+};
+
+export type simulateApiHubSubmissionsCreateResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHubSubmissionsCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
+export type simulateApiHubSubmissionsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    202 | 400 | 403 | 404 | 409 | 413 | 422 | 429
+  >;
+};
+
+export type simulateApiHubSubmissionsCreateResponseSuccess =
+  simulateApiHubSubmissionsCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubSubmissionsCreateResponseError = (
+  | simulateApiHubSubmissionsCreateResponse400
+  | simulateApiHubSubmissionsCreateResponse403
+  | simulateApiHubSubmissionsCreateResponse404
+  | simulateApiHubSubmissionsCreateResponse409
+  | simulateApiHubSubmissionsCreateResponse413
+  | simulateApiHubSubmissionsCreateResponse422
+  | simulateApiHubSubmissionsCreateResponse429
+  | simulateApiHubSubmissionsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubSubmissionsCreateResponse =
+  | simulateApiHubSubmissionsCreateResponseSuccess
+  | simulateApiHubSubmissionsCreateResponseError;
+
+export const getSimulateApiHubSubmissionsCreateUrl = () => {
+  return `/simulate/api/hub/submissions/`;
+};
+
+/**
+ * POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`.
+ */
+export const simulateApiHubSubmissionsCreate = async (
+  simulateApiHubSubmissionsCreateBody?: SimulateApiHubSubmissionsCreateBody,
+  options?: RequestInit,
+): Promise<simulateApiHubSubmissionsCreateResponse> => {
+  const formData = new FormData();
+  if (simulateApiHubSubmissionsCreateBody?.file !== undefined) {
+    formData.append(`file`, simulateApiHubSubmissionsCreateBody.file);
+  }
+  if (simulateApiHubSubmissionsCreateBody?.visibility !== undefined) {
+    formData.append(
+      `visibility`,
+      simulateApiHubSubmissionsCreateBody.visibility,
+    );
+  }
+  if (simulateApiHubSubmissionsCreateBody?.ref !== undefined) {
+    formData.append(`ref`, simulateApiHubSubmissionsCreateBody.ref);
+  }
+  if (simulateApiHubSubmissionsCreateBody?.package_digest !== undefined) {
+    formData.append(
+      `package_digest`,
+      simulateApiHubSubmissionsCreateBody.package_digest,
+    );
+  }
+  if (simulateApiHubSubmissionsCreateBody?.archive_sha256 !== undefined) {
+    formData.append(
+      `archive_sha256`,
+      simulateApiHubSubmissionsCreateBody.archive_sha256,
+    );
+  }
+
+  return apiMutator<simulateApiHubSubmissionsCreateResponse>(
+    getSimulateApiHubSubmissionsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
+    },
+  );
+};
+
+export type simulateApiHubSubmissionsReadResponse200 = {
+  data: EnvHubSubmissionStatusResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubSubmissionsReadResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiHubSubmissionsReadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubSubmissionsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+};
+
+export type simulateApiHubSubmissionsReadResponseSuccess =
+  simulateApiHubSubmissionsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubSubmissionsReadResponseError = (
+  | simulateApiHubSubmissionsReadResponse403
+  | simulateApiHubSubmissionsReadResponse404
+  | simulateApiHubSubmissionsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubSubmissionsReadResponse =
+  | simulateApiHubSubmissionsReadResponseSuccess
+  | simulateApiHubSubmissionsReadResponseError;
+
+export const getSimulateApiHubSubmissionsReadUrl = (submissionId: string) => {
+  return `/simulate/api/hub/submissions/${submissionId}/`;
+};
+
+/**
+ * GET /simulate/api/hub/submissions/{id}/ — publisher-only live submission status.
+ */
+export const simulateApiHubSubmissionsRead = async (
+  submissionId: string,
+  options?: RequestInit,
+): Promise<simulateApiHubSubmissionsReadResponse> => {
+  return apiMutator<simulateApiHubSubmissionsReadResponse>(
+    getSimulateApiHubSubmissionsReadUrl(submissionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse200 = {
+  data: EnvHubReviewResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse403 = {
+  data: EnvHubForbiddenErrorApi;
+  status: 403;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponseSuccess =
+  simulateApiHubSubmissionsReviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubSubmissionsReviewCreateResponseError = (
+  | simulateApiHubSubmissionsReviewCreateResponse400
+  | simulateApiHubSubmissionsReviewCreateResponse403
+  | simulateApiHubSubmissionsReviewCreateResponse404
+  | simulateApiHubSubmissionsReviewCreateResponse409
+  | simulateApiHubSubmissionsReviewCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubSubmissionsReviewCreateResponse =
+  | simulateApiHubSubmissionsReviewCreateResponseSuccess
+  | simulateApiHubSubmissionsReviewCreateResponseError;
+
+export const getSimulateApiHubSubmissionsReviewCreateUrl = (
+  submissionId: string,
+) => {
+  return `/simulate/api/hub/submissions/${submissionId}/review/`;
+};
+
+/**
+ * POST /simulate/api/hub/submissions/{id}/review/ — maintainer approve or reject.
+ */
+export const simulateApiHubSubmissionsReviewCreate = async (
+  submissionId: string,
+  envHubReviewRequestApi: EnvHubReviewRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubSubmissionsReviewCreateResponse> => {
+  return apiMutator<simulateApiHubSubmissionsReviewCreateResponse>(
+    getSimulateApiHubSubmissionsReviewCreateUrl(submissionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubReviewRequestApi),
     },
   );
 };

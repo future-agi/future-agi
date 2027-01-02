@@ -159,6 +159,7 @@ def enabled(job: HostedHarnessJob) -> bool:
         or metadata.get("adaptation")
         or metadata.get("customization")
         or metadata.get("benchmark_job")
+        or metadata.get("env_hub_job")
         or metadata.get("release_run")
     ):
         return False
@@ -199,6 +200,7 @@ def is_build_turn(job: HostedHarnessJob) -> bool:
         metadata.get("simulation_only")
         or metadata.get("release_run")
         or metadata.get("benchmark_job")
+        or metadata.get("env_hub_job")
     ):
         return False
     if job.state == HostedHarnessJob.State.PARKED:

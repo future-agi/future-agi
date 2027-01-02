@@ -62475,6 +62475,8 @@ export const HarnessCatalogueEntryApiSourceKind = {
   futureagi: "futureagi",
   public_benchmark: "public_benchmark",
   open_environments: "open_environments",
+  organization: "organization",
+  community: "community",
 } as const;
 
 export type HarnessCatalogueEntryApiAgentType =
@@ -63944,6 +63946,970 @@ export interface HarnessGitHubPushApi {
   ref: string;
   deleted?: boolean;
   repository: HarnessGitHubPushRepositoryApi;
+}
+
+export interface EnvHubForkRequestApi {
+  /** @maxLength 32 */
+  version?: string;
+  /** @maxLength 40 */
+  handle?: string;
+  /** @maxLength 40 */
+  name?: string;
+  /** @maxLength 120 */
+  title?: string;
+}
+
+export type EnvHubForkResponseApiVisibility =
+  (typeof EnvHubForkResponseApiVisibility)[keyof typeof EnvHubForkResponseApiVisibility];
+
+export const EnvHubForkResponseApiVisibility = {
+  public: "public",
+  private: "private",
+} as const;
+
+export interface EnvHubForkedFromApi {
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  version: string;
+  package_digest: string;
+}
+
+export interface EnvHubForkDigestsApi {
+  environment_digest: string;
+  suite_digest: string;
+  public_suite_digest: string;
+}
+
+export interface EnvHubForkResponseApi {
+  created: boolean;
+  entry_id: string;
+  version_id: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  title: string;
+  visibility: EnvHubForkResponseApiVisibility;
+  parent_version_id: string;
+  forked_from: EnvHubForkedFromApi;
+  environment_release_id: string;
+  suite_release_id: string;
+  public_suite_release_id: string;
+  digests: EnvHubForkDigestsApi;
+}
+
+export type EnvHubForbiddenErrorApiType =
+  (typeof EnvHubForbiddenErrorApiType)[keyof typeof EnvHubForbiddenErrorApiType];
+
+export const EnvHubForbiddenErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type EnvHubForbiddenErrorApiDetails = { [key: string]: string[] };
+
+export interface EnvHubForbiddenErrorApi {
+  status?: boolean;
+  type?: EnvHubForbiddenErrorApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: EnvHubForbiddenErrorApiDetails;
+  action?: string;
+}
+
+export type EnvHubModerateRequestApiAction =
+  (typeof EnvHubModerateRequestApiAction)[keyof typeof EnvHubModerateRequestApiAction];
+
+export const EnvHubModerateRequestApiAction = {
+  yank: "yank",
+  unlist: "unlist",
+  quarantine: "quarantine",
+  remove: "remove",
+  restore: "restore",
+  report: "report",
+} as const;
+
+export interface EnvHubModerateRequestApi {
+  action: EnvHubModerateRequestApiAction;
+  /** @maxLength 32 */
+  version?: string;
+  /** @maxLength 64 */
+  category?: string;
+  /** @maxLength 2000 */
+  note?: string;
+  /** @maxLength 2000 */
+  reason?: string;
+}
+
+export type EnvHubModerationResponseApiAction =
+  (typeof EnvHubModerationResponseApiAction)[keyof typeof EnvHubModerationResponseApiAction];
+
+export const EnvHubModerationResponseApiAction = {
+  yank: "yank",
+  unlist: "unlist",
+  quarantine: "quarantine",
+  remove: "remove",
+  restore: "restore",
+  report: "report",
+} as const;
+
+export type EnvHubModerationResponseApiStatus =
+  (typeof EnvHubModerationResponseApiStatus)[keyof typeof EnvHubModerationResponseApiStatus];
+
+export const EnvHubModerationResponseApiStatus = {
+  listed: "listed",
+  unlisted: "unlisted",
+  quarantined: "quarantined",
+  removed: "removed",
+} as const;
+
+export interface EnvHubModerationResponseApi {
+  action: EnvHubModerationResponseApiAction;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  status: EnvHubModerationResponseApiStatus;
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  yanked_at: string;
+  yanked_reason: string;
+  /** @minLength 1 */
+  latest_version: string;
+  category?: string;
+  blocked_digests?: string[];
+}
+
+export interface EnvHubPullRequestApi {
+  /** @maxLength 32 */
+  version?: string;
+}
+
+export interface EnvHubPullUrlsApi {
+  /** @minLength 1 */
+  environment: string;
+  /** @minLength 1 */
+  suite: string;
+}
+
+export interface EnvHubPullDigestsApi {
+  environment_digest: string;
+  suite_digest: string;
+  package_digest: string;
+  archive_sha256: string;
+}
+
+export interface EnvHubPullResponseApi {
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  expires_in: number;
+  /** @minLength 1 */
+  expires_at: string;
+  yanked: boolean;
+  yanked_reason: string;
+  warning: string;
+  urls: EnvHubPullUrlsApi;
+  digests: EnvHubPullDigestsApi;
+}
+
+export type EnvHubEvidenceRequestApiAction =
+  (typeof EnvHubEvidenceRequestApiAction)[keyof typeof EnvHubEvidenceRequestApiAction];
+
+export const EnvHubEvidenceRequestApiAction = {
+  publish_eval_card: "publish_eval_card",
+  withdraw_eval_card: "withdraw_eval_card",
+  preview_replay: "preview_replay",
+  publish_replay: "publish_replay",
+  withdraw_replay: "withdraw_replay",
+} as const;
+
+export type EnvHubEvidenceRequestApiLinks = { [key: string]: string };
+
+export interface EnvHubEvidenceRequestApi {
+  action: EnvHubEvidenceRequestApiAction;
+  version_id?: string;
+  evaluation_id?: string;
+  /** @minLength 1 */
+  model_label?: string;
+  baseline_card_id?: string;
+  authors?: string[];
+  links?: EnvHubEvidenceRequestApiLinks;
+  card_id?: string;
+  session_id?: string;
+  media_artifact_id?: string;
+  /** @minLength 1 */
+  media_key?: string;
+  confirm?: boolean;
+  /** @minLength 1 */
+  preview_digest?: string;
+  replay_id?: string;
+}
+
+export type EnvHubEvidenceResponseApiAction =
+  (typeof EnvHubEvidenceResponseApiAction)[keyof typeof EnvHubEvidenceResponseApiAction];
+
+export const EnvHubEvidenceResponseApiAction = {
+  publish_eval_card: "publish_eval_card",
+  withdraw_eval_card: "withdraw_eval_card",
+  preview_replay: "preview_replay",
+  publish_replay: "publish_replay",
+  withdraw_replay: "withdraw_replay",
+} as const;
+
+export type EnvHubEvidenceResponseApiPreview = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type EnvHubPublicEvalCardApiDocument = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface EnvHubPublicEvalCardApi {
+  id: string;
+  /** @minLength 1 */
+  model_label: string;
+  mean: number;
+  ci95_low: number;
+  ci95_high: number;
+  delta: number;
+  delta_low: number;
+  delta_high: number;
+  graded: number;
+  planned: number;
+  /** @minLength 1 */
+  published_at: string;
+  document: EnvHubPublicEvalCardApiDocument;
+}
+
+export type EnvHubPublicReplayApiDocument = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface EnvHubPublicReplayApi {
+  id: string;
+  /** @minLength 1 */
+  task_id: string;
+  /** @minLength 1 */
+  outcome: string;
+  reward: number;
+  /** @minLength 1 */
+  published_at: string;
+  document: EnvHubPublicReplayApiDocument;
+}
+
+export interface EnvHubEvidenceFindingApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  rule: string;
+}
+
+export interface EnvHubEvidenceResponseApi {
+  action: EnvHubEvidenceResponseApiAction;
+  eval_card?: EnvHubPublicEvalCardApi;
+  card_id?: string;
+  replay?: EnvHubPublicReplayApi;
+  replay_id?: string;
+  /** @minLength 1 */
+  withdrawn_at?: string;
+  version_id?: string;
+  session_id?: string;
+  /** @minLength 1 */
+  task_id?: string;
+  outcome?: string;
+  reward?: number;
+  preview?: EnvHubEvidenceResponseApiPreview;
+  /** @minLength 1 */
+  preview_digest?: string;
+  findings?: EnvHubEvidenceFindingApi[];
+  can_publish?: boolean;
+  has_media?: boolean;
+}
+
+export type EnvHubCatalogEntryApiTier =
+  (typeof EnvHubCatalogEntryApiTier)[keyof typeof EnvHubCatalogEntryApiTier];
+
+export const EnvHubCatalogEntryApiTier = {
+  official: "official",
+  community: "community",
+} as const;
+
+export type EnvHubCatalogEntryApiGroup =
+  (typeof EnvHubCatalogEntryApiGroup)[keyof typeof EnvHubCatalogEntryApiGroup];
+
+export const EnvHubCatalogEntryApiGroup = {
+  environments: "environments",
+  benchmark_preview: "benchmark_preview",
+} as const;
+
+export type EnvHubCatalogEntryApiStatus =
+  (typeof EnvHubCatalogEntryApiStatus)[keyof typeof EnvHubCatalogEntryApiStatus];
+
+export const EnvHubCatalogEntryApiStatus = {
+  listed: "listed",
+  quarantined: "quarantined",
+  removed: "removed",
+} as const;
+
+export type EnvHubCatalogEntryApiPackaging =
+  (typeof EnvHubCatalogEntryApiPackaging)[keyof typeof EnvHubCatalogEntryApiPackaging];
+
+export const EnvHubCatalogEntryApiPackaging = {
+  python_wheel: "python_wheel",
+  bundle_v2: "bundle_v2",
+  harbor: "harbor",
+  corpus: "corpus",
+  release_pair: "release_pair",
+} as const;
+
+export type EnvHubCatalogLicenseApiScope =
+  (typeof EnvHubCatalogLicenseApiScope)[keyof typeof EnvHubCatalogLicenseApiScope];
+
+export const EnvHubCatalogLicenseApiScope = {
+  package: "package",
+  data: "data",
+} as const;
+
+export interface EnvHubCatalogLicenseApi {
+  scope: EnvHubCatalogLicenseApiScope;
+  spdx: string;
+  holder: string;
+  source_url: string;
+  attribution: string;
+}
+
+export type EnvHubCatalogEntryApiHosting =
+  (typeof EnvHubCatalogEntryApiHosting)[keyof typeof EnvHubCatalogEntryApiHosting];
+
+export const EnvHubCatalogEntryApiHosting = {
+  hosted: "hosted",
+  byo_only: "byo_only",
+} as const;
+
+export type EnvHubCatalogEntryApiDataSource =
+  (typeof EnvHubCatalogEntryApiDataSource)[keyof typeof EnvHubCatalogEntryApiDataSource];
+
+export const EnvHubCatalogEntryApiDataSource = {
+  full: "full",
+  reference_tasks: "reference_tasks",
+} as const;
+
+export interface EnvHubCatalogSplitCountsApi {
+  train?: number;
+  test?: number;
+}
+
+export type EnvHubCatalogCertificationApiStatus =
+  (typeof EnvHubCatalogCertificationApiStatus)[keyof typeof EnvHubCatalogCertificationApiStatus];
+
+export const EnvHubCatalogCertificationApiStatus = {
+  none: "none",
+  pending: "pending",
+  certifying: "certifying",
+  certified: "certified",
+  rejected: "rejected",
+} as const;
+
+export interface EnvHubCatalogCertificationApi {
+  status: EnvHubCatalogCertificationApiStatus;
+  /** @minLength 1 */
+  certified_at: string;
+}
+
+export type EnvHubCatalogEntryApiAnswerExposure =
+  (typeof EnvHubCatalogEntryApiAnswerExposure)[keyof typeof EnvHubCatalogEntryApiAnswerExposure];
+
+export const EnvHubCatalogEntryApiAnswerExposure = {
+  withheld: "withheld",
+  public_upstream: "public_upstream",
+} as const;
+
+export interface EnvHubCatalogWithheldApi {
+  test_tasks: number;
+  kinds: string[];
+}
+
+export interface EnvHubCatalogDigestsApi {
+  package_digest: string;
+  environment_digest: string;
+  suite_digest: string;
+}
+
+export type EnvHubPublicTaskCardApiSplit =
+  (typeof EnvHubPublicTaskCardApiSplit)[keyof typeof EnvHubPublicTaskCardApiSplit];
+
+export const EnvHubPublicTaskCardApiSplit = {
+  train: "train",
+} as const;
+
+export interface EnvHubPublicTaskCardApi {
+  /** @minLength 1 */
+  id: string;
+  title: string;
+  split: EnvHubPublicTaskCardApiSplit;
+  instruction: string;
+  category: string;
+  modalities: string[];
+  tools: string[];
+}
+
+export interface EnvHubPublicPreviewApi {
+  tasks: EnvHubPublicTaskCardApi[];
+}
+
+export interface EnvHubCatalogLinksApi {
+  /** @minLength 1 */
+  page: string;
+  open_in_app: string;
+  upstream?: string;
+}
+
+export interface EnvHubCatalogEntryApi {
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  ors_name: string;
+  title: string;
+  summary: string;
+  tier: EnvHubCatalogEntryApiTier;
+  group: EnvHubCatalogEntryApiGroup;
+  status: EnvHubCatalogEntryApiStatus;
+  /** @minLength 1 */
+  version: string;
+  packaging: EnvHubCatalogEntryApiPackaging;
+  runtime: string;
+  domain: string;
+  modalities: string[];
+  licenses: EnvHubCatalogLicenseApi[];
+  notice: string;
+  hosting: EnvHubCatalogEntryApiHosting;
+  data_source: EnvHubCatalogEntryApiDataSource;
+  task_count: number;
+  upstream_task_count: number;
+  split_counts: EnvHubCatalogSplitCountsApi;
+  certification: EnvHubCatalogCertificationApi;
+  answer_exposure: EnvHubCatalogEntryApiAnswerExposure;
+  withheld: EnvHubCatalogWithheldApi;
+  digests: EnvHubCatalogDigestsApi;
+  forked_from: EnvHubForkedFromApi;
+  preview: EnvHubPublicPreviewApi;
+  eval_cards: EnvHubPublicEvalCardApi[];
+  replays: EnvHubPublicReplayApi[];
+  links: EnvHubCatalogLinksApi;
+}
+
+export type EnvHubPublicCatalogFacetsApiDomain = { [key: string]: number };
+
+export type EnvHubPublicCatalogFacetsApiModality = { [key: string]: number };
+
+export type EnvHubPublicCatalogFacetsApiSource = { [key: string]: number };
+
+export type EnvHubPublicCatalogFacetsApiLicense = { [key: string]: number };
+
+export type EnvHubPublicCatalogFacetsApiCertified = { [key: string]: number };
+
+export interface EnvHubPublicCatalogFacetsApi {
+  domain: EnvHubPublicCatalogFacetsApiDomain;
+  modality: EnvHubPublicCatalogFacetsApiModality;
+  source: EnvHubPublicCatalogFacetsApiSource;
+  license: EnvHubPublicCatalogFacetsApiLicense;
+  certified: EnvHubPublicCatalogFacetsApiCertified;
+}
+
+export interface EnvHubPublicEnvironmentListResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  /** @minLength 1 */
+  generated_at: string;
+  entries: EnvHubCatalogEntryApi[];
+  total: number;
+  page: number;
+  page_size: number;
+  facets: EnvHubPublicCatalogFacetsApi;
+}
+
+export interface EnvHubPublicVersionSummaryApi {
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  published_at: string;
+  /** @minLength 1 */
+  yanked_at: string;
+  yanked_reason: string;
+  is_latest: boolean;
+  certification: EnvHubCatalogCertificationApi;
+  digests: EnvHubCatalogDigestsApi;
+}
+
+export interface EnvHubPublicForkEntryApi {
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  title: string;
+  package_digest: string;
+}
+
+export interface EnvHubPublicForkGraphApi {
+  parent: EnvHubForkedFromApi;
+  forks: EnvHubPublicForkEntryApi[];
+}
+
+export interface EnvHubPublicEnvironmentDetailResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  entry: EnvHubCatalogEntryApi;
+  versions: EnvHubPublicVersionSummaryApi[];
+  fork_graph: EnvHubPublicForkGraphApi;
+  eval_cards: EnvHubPublicEvalCardApi[];
+}
+
+export type EnvHubPublicNoticeGoneResponseApiStatus =
+  (typeof EnvHubPublicNoticeGoneResponseApiStatus)[keyof typeof EnvHubPublicNoticeGoneResponseApiStatus];
+
+export const EnvHubPublicNoticeGoneResponseApiStatus = {
+  listed: "listed",
+  unlisted: "unlisted",
+  quarantined: "quarantined",
+  removed: "removed",
+} as const;
+
+export interface EnvHubPublicNoticeGoneResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  status: EnvHubPublicNoticeGoneResponseApiStatus;
+  /** @minLength 1 */
+  category: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  notice: EnvHubCatalogEntryApi;
+}
+
+export interface EnvHubPublicEnvironmentReplaysResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  version: string;
+  replay?: EnvHubPublicReplayApi;
+  replays?: EnvHubPublicReplayApi[];
+}
+
+export type EnvHubPublicWithheldSummaryApiAnswerExposure =
+  (typeof EnvHubPublicWithheldSummaryApiAnswerExposure)[keyof typeof EnvHubPublicWithheldSummaryApiAnswerExposure];
+
+export const EnvHubPublicWithheldSummaryApiAnswerExposure = {
+  withheld: "withheld",
+  public_upstream: "public_upstream",
+} as const;
+
+export interface EnvHubPublicWithheldSummaryApi {
+  test_tasks: number;
+  kinds: string[];
+  answer_exposure: EnvHubPublicWithheldSummaryApiAnswerExposure;
+}
+
+export interface EnvHubPublicEnvironmentTasksResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  version: string;
+  tasks: EnvHubPublicTaskCardApi[];
+  withheld: EnvHubPublicWithheldSummaryApi;
+}
+
+export type EnvHubPublisherClaimRequestApiKind =
+  (typeof EnvHubPublisherClaimRequestApiKind)[keyof typeof EnvHubPublisherClaimRequestApiKind];
+
+export const EnvHubPublisherClaimRequestApiKind = {
+  organization: "organization",
+} as const;
+
+export interface EnvHubPublisherClaimRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  handle: string;
+  /**
+   * @minLength 1
+   * @maxLength 60
+   */
+  display_name: string;
+  kind?: EnvHubPublisherClaimRequestApiKind;
+}
+
+export type EnvHubPublisherClaimResponseApiKind =
+  (typeof EnvHubPublisherClaimResponseApiKind)[keyof typeof EnvHubPublisherClaimResponseApiKind];
+
+export const EnvHubPublisherClaimResponseApiKind = {
+  user: "user",
+  organization: "organization",
+} as const;
+
+export type EnvHubPublisherClaimResponseApiTier =
+  (typeof EnvHubPublisherClaimResponseApiTier)[keyof typeof EnvHubPublisherClaimResponseApiTier];
+
+export const EnvHubPublisherClaimResponseApiTier = {
+  official: "official",
+  verified: "verified",
+  community: "community",
+} as const;
+
+export interface EnvHubPublisherClaimResponseApi {
+  id: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  display_name: string;
+  kind: EnvHubPublisherClaimResponseApiKind;
+  tier: EnvHubPublisherClaimResponseApiTier;
+  organization_id: string;
+  /** @minLength 1 */
+  public_profile_notice: string;
+}
+
+export type EnvHubSubmissionResponseApiVisibility =
+  (typeof EnvHubSubmissionResponseApiVisibility)[keyof typeof EnvHubSubmissionResponseApiVisibility];
+
+export const EnvHubSubmissionResponseApiVisibility = {
+  public: "public",
+  private: "private",
+} as const;
+
+export type EnvHubSubmissionResponseApiPackagingKind =
+  (typeof EnvHubSubmissionResponseApiPackagingKind)[keyof typeof EnvHubSubmissionResponseApiPackagingKind];
+
+export const EnvHubSubmissionResponseApiPackagingKind = {
+  python_wheel: "python_wheel",
+  bundle_v2: "bundle_v2",
+  harbor: "harbor",
+  corpus: "corpus",
+  release_pair: "release_pair",
+} as const;
+
+export type EnvHubSubmissionResponseApiCertificationStatus =
+  (typeof EnvHubSubmissionResponseApiCertificationStatus)[keyof typeof EnvHubSubmissionResponseApiCertificationStatus];
+
+export const EnvHubSubmissionResponseApiCertificationStatus = {
+  none: "none",
+  pending: "pending",
+  certifying: "certifying",
+  certified: "certified",
+  rejected: "rejected",
+} as const;
+
+export interface EnvHubStaticCheckApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  detail: string;
+}
+
+export interface EnvHubSubmissionResponseApi {
+  id: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  visibility: EnvHubSubmissionResponseApiVisibility;
+  packaging_kind: EnvHubSubmissionResponseApiPackagingKind;
+  /** @minLength 1 */
+  runtime_kind: string;
+  /** @minLength 1 */
+  package_digest: string;
+  /** @minLength 1 */
+  archive_sha256: string;
+  certification_status: EnvHubSubmissionResponseApiCertificationStatus;
+  parent_version_id: string;
+  checks: EnvHubStaticCheckApi[];
+  stripped_files: string[];
+  warnings: string[];
+  /** @minLength 1 */
+  created_at: string;
+}
+
+export type EnvHubSubmissionStatusResponseApiVisibility =
+  (typeof EnvHubSubmissionStatusResponseApiVisibility)[keyof typeof EnvHubSubmissionStatusResponseApiVisibility];
+
+export const EnvHubSubmissionStatusResponseApiVisibility = {
+  public: "public",
+  private: "private",
+} as const;
+
+export type EnvHubSubmissionStatusResponseApiEntryStatus =
+  (typeof EnvHubSubmissionStatusResponseApiEntryStatus)[keyof typeof EnvHubSubmissionStatusResponseApiEntryStatus];
+
+export const EnvHubSubmissionStatusResponseApiEntryStatus = {
+  listed: "listed",
+  unlisted: "unlisted",
+  quarantined: "quarantined",
+  removed: "removed",
+} as const;
+
+export type EnvHubSubmissionStatusResponseApiPackagingKind =
+  (typeof EnvHubSubmissionStatusResponseApiPackagingKind)[keyof typeof EnvHubSubmissionStatusResponseApiPackagingKind];
+
+export const EnvHubSubmissionStatusResponseApiPackagingKind = {
+  python_wheel: "python_wheel",
+  bundle_v2: "bundle_v2",
+  harbor: "harbor",
+  corpus: "corpus",
+  release_pair: "release_pair",
+} as const;
+
+export type EnvHubSubmissionStatusResponseApiCertificationStatus =
+  (typeof EnvHubSubmissionStatusResponseApiCertificationStatus)[keyof typeof EnvHubSubmissionStatusResponseApiCertificationStatus];
+
+export const EnvHubSubmissionStatusResponseApiCertificationStatus = {
+  none: "none",
+  pending: "pending",
+  certifying: "certifying",
+  certified: "certified",
+  rejected: "rejected",
+} as const;
+
+export type EnvHubSubmissionStatusResponseApiReviewStatus =
+  (typeof EnvHubSubmissionStatusResponseApiReviewStatus)[keyof typeof EnvHubSubmissionStatusResponseApiReviewStatus];
+
+export const EnvHubSubmissionStatusResponseApiReviewStatus = {
+  none: "none",
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export type EnvHubSubmissionStatusResponseApiDataLicensesItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type EnvHubSubmissionStatusResponseApiAnswerExposure =
+  (typeof EnvHubSubmissionStatusResponseApiAnswerExposure)[keyof typeof EnvHubSubmissionStatusResponseApiAnswerExposure];
+
+export const EnvHubSubmissionStatusResponseApiAnswerExposure = {
+  withheld: "withheld",
+  public_upstream: "public_upstream",
+} as const;
+
+export interface EnvHubSubmissionDigestsApi {
+  package_digest: string;
+  archive_sha256: string;
+  environment_digest: string;
+  suite_digest: string;
+  public_suite_digest: string;
+}
+
+export interface EnvHubSubmissionSampleApi {
+  checked: number;
+  total: number;
+}
+
+export type EnvHubSubmissionCheckApiGroup =
+  (typeof EnvHubSubmissionCheckApiGroup)[keyof typeof EnvHubSubmissionCheckApiGroup];
+
+export const EnvHubSubmissionCheckApiGroup = {
+  static: "static",
+  certification: "certification",
+} as const;
+
+export type EnvHubSubmissionCheckApiStatus =
+  (typeof EnvHubSubmissionCheckApiStatus)[keyof typeof EnvHubSubmissionCheckApiStatus];
+
+export const EnvHubSubmissionCheckApiStatus = {
+  waiting: "waiting",
+  passed: "passed",
+  failed: "failed",
+  not_checked: "not_checked",
+} as const;
+
+export interface EnvHubSubmissionCheckApi {
+  /** @minLength 1 */
+  id: string;
+  group: EnvHubSubmissionCheckApiGroup;
+  /** @minLength 1 */
+  label: string;
+  status: EnvHubSubmissionCheckApiStatus;
+  code: string;
+  detail: string;
+  reason: string;
+  fix: string;
+  checked: number;
+  total: number;
+  not_checked_count: number;
+}
+
+export interface EnvHubSubmissionFailureApi {
+  code: string;
+  reason: string;
+  fix: string;
+}
+
+export interface EnvHubFeatureFlagsApi {
+  private_registry: boolean;
+  community_hub: boolean;
+}
+
+export interface EnvHubSubmissionStatusResponseApi {
+  id: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  title: string;
+  summary: string;
+  /** @minLength 1 */
+  version: string;
+  visibility: EnvHubSubmissionStatusResponseApiVisibility;
+  entry_status: EnvHubSubmissionStatusResponseApiEntryStatus;
+  packaging_kind: EnvHubSubmissionStatusResponseApiPackagingKind;
+  runtime_kind: string;
+  certification_status: EnvHubSubmissionStatusResponseApiCertificationStatus;
+  /** @minLength 1 */
+  certified_at: string;
+  /** @minLength 1 */
+  published_at: string;
+  /** @minLength 1 */
+  yanked_at: string;
+  yanked_reason: string;
+  /** @minLength 1 */
+  created_at: string;
+  review_status: EnvHubSubmissionStatusResponseApiReviewStatus;
+  /** @minLength 1 */
+  reviewed_at: string;
+  review_note: string;
+  can_review: boolean;
+  can_moderate: boolean;
+  moderation_category: string;
+  license_spdx: string;
+  license_notice: string;
+  data_licenses: EnvHubSubmissionStatusResponseApiDataLicensesItem[];
+  answer_exposure: EnvHubSubmissionStatusResponseApiAnswerExposure;
+  parent_version_id: string;
+  digests: EnvHubSubmissionDigestsApi;
+  sample: EnvHubSubmissionSampleApi;
+  static_checks: EnvHubSubmissionCheckApi[];
+  certification_checks: EnvHubSubmissionCheckApi[];
+  checks: EnvHubSubmissionCheckApi[];
+  failure: EnvHubSubmissionFailureApi;
+  stripped_files: string[];
+  warnings: string[];
+  features: EnvHubFeatureFlagsApi;
+}
+
+export type EnvHubReviewRequestApiDecision =
+  (typeof EnvHubReviewRequestApiDecision)[keyof typeof EnvHubReviewRequestApiDecision];
+
+export const EnvHubReviewRequestApiDecision = {
+  approve: "approve",
+  reject: "reject",
+} as const;
+
+export interface EnvHubReviewRequestApi {
+  decision: EnvHubReviewRequestApiDecision;
+  /** @maxLength 2000 */
+  note?: string;
+}
+
+export type EnvHubReviewResponseApiDecision =
+  (typeof EnvHubReviewResponseApiDecision)[keyof typeof EnvHubReviewResponseApiDecision];
+
+export const EnvHubReviewResponseApiDecision = {
+  approve: "approve",
+  reject: "reject",
+} as const;
+
+export type EnvHubReviewResponseApiReviewStatus =
+  (typeof EnvHubReviewResponseApiReviewStatus)[keyof typeof EnvHubReviewResponseApiReviewStatus];
+
+export const EnvHubReviewResponseApiReviewStatus = {
+  none: "none",
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export type EnvHubReviewResponseApiEntryStatus =
+  (typeof EnvHubReviewResponseApiEntryStatus)[keyof typeof EnvHubReviewResponseApiEntryStatus];
+
+export const EnvHubReviewResponseApiEntryStatus = {
+  listed: "listed",
+  unlisted: "unlisted",
+  quarantined: "quarantined",
+  removed: "removed",
+} as const;
+
+export interface EnvHubReviewResponseApi {
+  id: string;
+  /** @minLength 1 */
+  ref: string;
+  /** @minLength 1 */
+  handle: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  decision: EnvHubReviewResponseApiDecision;
+  review_status: EnvHubReviewResponseApiReviewStatus;
+  /** @minLength 1 */
+  reviewed_at: string;
+  review_note: string;
+  /** @minLength 1 */
+  published_at: string;
+  entry_status: EnvHubReviewResponseApiEntryStatus;
 }
 
 export type LiveKitCallConfigResponseApiCallMetadata = {
@@ -108525,6 +109491,8 @@ export const SimulateApiHarnessReleasesCatalogueSource = {
   futureagi: "futureagi",
   public_benchmark: "public_benchmark",
   open_environments: "open_environments",
+  organization: "organization",
+  community: "community",
 } as const;
 
 export type SimulateApiHarnessReleasesCatalogueRelease =
@@ -108583,6 +109551,75 @@ export type SimulateApiHarnessConversationsSessionStoreParams = {
    * @maxLength 512
    */
   subpath?: string;
+};
+
+export type SimulateApiHubPublicEnvironmentsListParams = {
+  q?: string;
+  domain?: string;
+  modality?: string;
+  source?: SimulateApiHubPublicEnvironmentsListSource;
+  license?: string;
+  certified?: boolean;
+  sort?: SimulateApiHubPublicEnvironmentsListSort;
+  page?: number;
+  page_size?: number;
+};
+
+export type SimulateApiHubPublicEnvironmentsListSource =
+  (typeof SimulateApiHubPublicEnvironmentsListSource)[keyof typeof SimulateApiHubPublicEnvironmentsListSource];
+
+export const SimulateApiHubPublicEnvironmentsListSource = {
+  official: "official",
+  verified: "verified",
+  community: "community",
+} as const;
+
+export type SimulateApiHubPublicEnvironmentsListSort =
+  (typeof SimulateApiHubPublicEnvironmentsListSort)[keyof typeof SimulateApiHubPublicEnvironmentsListSort];
+
+export const SimulateApiHubPublicEnvironmentsListSort = {
+  name: "name",
+  newest: "newest",
+  tasks: "tasks",
+  title: "title",
+  certified: "certified",
+} as const;
+
+export type SimulateApiHubPublicEnvironmentsReadParams = {
+  version?: string;
+};
+
+export type SimulateApiHubPublicEnvironmentsReplaysListParams = {
+  version?: string;
+  id?: string;
+};
+
+export type SimulateApiHubPublicEnvironmentsTasksListParams = {
+  version?: string;
+};
+
+/**
+ * Submission visibility ('private' or 'public').
+ */
+export type SimulateApiHubSubmissionsCreateBodyVisibility =
+  (typeof SimulateApiHubSubmissionsCreateBodyVisibility)[keyof typeof SimulateApiHubSubmissionsCreateBodyVisibility];
+
+export const SimulateApiHubSubmissionsCreateBodyVisibility = {
+  public: "public",
+  private: "private",
+} as const;
+
+export type SimulateApiHubSubmissionsCreateBody = {
+  /** Environment Hub package tar.gz archive. */
+  file: Blob;
+  /** Submission visibility ('private' or 'public'). */
+  visibility?: SimulateApiHubSubmissionsCreateBodyVisibility;
+  /** Optional expected package reference (@handle/name@version). */
+  ref?: string;
+  /** Optional expected sha256 package digest. */
+  package_digest?: string;
+  /** Optional expected sha256 digest of the uploaded archive. */
+  archive_sha256?: string;
 };
 
 /**

@@ -72,6 +72,10 @@ services:
       # at boot. Workers and peerdb-init must agree.
       - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - CH25_EVAL_LOGGER_TABLE=${CH25_EVAL_LOGGER_TABLE:-tracer_eval_logger}
+      - ENV_HUB_PUBLIC_API=${ENV_HUB_PUBLIC_API:-false}
+      - ENV_HUB_PRIVATE_PUBLISH=${ENV_HUB_PRIVATE_PUBLISH:-false}
+      - ENV_HUB_PUBLIC_PUBLISH=${ENV_HUB_PUBLIC_PUBLISH:-false}
+      - ENV_HUB_CERTIFY_TTL_SECONDS=${ENV_HUB_CERTIFY_TTL_SECONDS:-1800}
       # Read replica: uncomment to test read/write split locally (points to same DB).
       # Both PGBOUNCER_READ_HOST and READ_REPLICA_OPT_IN must be set for any
       # routing to happen. See .env.example for the feature keys and for the

@@ -3,7 +3,7 @@
 # native-S3 double and play them back through the https app origin below.
 x-e2e-attachments-env: &e2e-attachments-env
   FI_ATTACHMENTS_ENABLED: "true"
-  FI_ATTACHMENTS_MEDIA_ORIGIN: https://localhost:23443
+  FI_ATTACHMENTS_MEDIA_ORIGIN: https://localhost:${E2E_ATTACHMENTS_PORT:-23443}
   FI_ATTACHMENTS_STORAGE_REGION: us-east-1
   FI_ATTACHMENTS_QUARANTINE_BUCKET: e2e-attachments-quarantine
   FI_ATTACHMENTS_SERVING_BUCKET: e2e-attachments-serving
@@ -186,7 +186,7 @@ services:
       # Synthetic slot pinned from api_contracts/host-update/fixtures.json.
       FI_HOST_UPDATE_STATUS_SLOT: "0123456789abcdef0123456789abcdef"
       REQUESTS_CA_BUNDLE: /run/google-fixture-tls/ca.pem
-      BASE_URL: http://localhost:8100
+      BASE_URL: http://localhost:${BACKEND_PORT:-8100}
       # DATA-E2E-007 serves the UI on app.localhost, a non-local origin for AG Grid;
       # trust it so sign-in keeps its refresh cookie (accounts/middleware/refresh_cookie.py).
       EXTRA_CSRF_ORIGINS: http://app.localhost:${FRONTEND_PORT:-3100}
@@ -215,8 +215,8 @@ services:
       WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_CLIENT_ID: e2e-client
       SLACK_CLIENT_SECRET: e2e-secret
-      SLACK_OAUTH_AUTHORIZE_URL: http://localhost:28081/oauth/v2/authorize
-      SLACK_REDIRECT_URI: http://localhost:8100/integrations/slack/callback/
+      SLACK_OAUTH_AUTHORIZE_URL: http://localhost:${E2E_MOCK_SLACK_PORT:-28081}/oauth/v2/authorize
+      SLACK_REDIRECT_URI: http://localhost:${BACKEND_PORT:-8100}/integrations/slack/callback/
       SLACK_API_URL: http://mock-slack:8080/api
       # Simulate cutoff (#3502): every org a run signs up is after it; lib/existing-customer.ts dates one before it.
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
@@ -229,6 +229,13 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      ENV_HUB_PUBLIC_API: ${ENV_HUB_PUBLIC_API:-false}
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
+      ENV_HUB_PUBLIC_PUBLISH: ${ENV_HUB_PUBLIC_PUBLISH:-false}
+      ENV_HUB_E2E_MANUAL_CERTIFY: ${ENV_HUB_E2E_MANUAL_CERTIFY:-false}
+      OMEGA_HUB_MAINTAINER_ORG_ID: ${OMEGA_HUB_MAINTAINER_ORG_ID:-}
+      ALK_E2B_TEMPLATE_REFERENCE: e2e-alk-hosted
+      ALK_E2B_TEMPLATE_BUILD_ID: e2e-build-1
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
@@ -293,6 +300,9 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
+      ENV_HUB_PUBLIC_PUBLISH: ${ENV_HUB_PUBLIC_PUBLISH:-false}
+      ENV_HUB_E2E_MANUAL_CERTIFY: ${ENV_HUB_E2E_MANUAL_CERTIFY:-false}
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -420,6 +430,9 @@ services:
       # Readings, scans and the scenario writer run on this queue; their sandbox reaches
       # models through the platform's endpoint, so it needs the backend's public base URL.
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
+      ENV_HUB_PUBLIC_PUBLISH: ${ENV_HUB_PUBLIC_PUBLISH:-false}
+      ENV_HUB_E2E_MANUAL_CERTIFY: ${ENV_HUB_E2E_MANUAL_CERTIFY:-false}
   worker-reading:
     extends:
       file: ./docker-compose.distributed.yml
@@ -434,6 +447,9 @@ services:
       HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      ENV_HUB_PRIVATE_PUBLISH: ${ENV_HUB_PRIVATE_PUBLISH:-false}
+      ENV_HUB_PUBLIC_PUBLISH: ${ENV_HUB_PUBLIC_PUBLISH:-false}
+      ENV_HUB_E2E_MANUAL_CERTIFY: ${ENV_HUB_E2E_MANUAL_CERTIFY:-false}
       # The reading sandbox's model endpoint is under the backend's public base URL.
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       # The run token's one model: one the e2e gateway serves (gateway.e2e.yaml, on mock-llm).
@@ -474,7 +490,7 @@ services:
     volumes:
       - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
     ports:
-      - "127.0.0.1:28084:8080"
+      - "127.0.0.1:${E2E_MOCK_DAYTONA_PORT:-28084}:8080"
     restart: "no"
   worker-sql-workbench:
     networks: !override [default, link-public]
@@ -560,7 +576,7 @@ services:
     volumes:
       - ./e2e/stack/attachments/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "127.0.0.1:23443:23443"
+      - "127.0.0.1:${E2E_ATTACHMENTS_PORT:-23443}:23443"
     depends_on:
       - frontend
       - backend
@@ -601,7 +617,7 @@ services:
     volumes:
       - ./e2e/stack/mock-slack/server.mjs:/srv/server.mjs:ro
     ports:
-      - "127.0.0.1:28081:8080"
+      - "127.0.0.1:${E2E_MOCK_SLACK_PORT:-28081}:8080"
     restart: "no"
   # Literal values, not ${...} defaults: a value exported in the caller's shell
   # takes precedence over the env file, and these services must keep sending
@@ -639,10 +655,10 @@ services:
       link-public: {}
       link-private: {}
     extra_hosts:
-      - "allowed.example:11.23.0.10"
-      - "worker-allowed.example:11.23.0.11"
-      - "denied.example:11.23.0.10"
-      - "private.example:172.30.91.10"
+      - "allowed.example:${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.10"
+      - "worker-allowed.example:${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.11"
+      - "denied.example:${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.10"
+      - "private.example:${E2E_LINK_PRIVATE_PREFIX:-172.30.91}.10"
     restart: "no"
   link-canary:
     image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
@@ -650,7 +666,7 @@ services:
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
-      - "127.0.0.1:28082:80"
+      - "127.0.0.1:${E2E_LINK_CANARY_PORT:-28082}:80"
     healthcheck: &link-canary-health
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health"]
       interval: 5s
@@ -661,9 +677,9 @@ services:
       # makes outbound requests; the executor stays on internal networks only.
       default: {}
       link-public:
-        ipv4_address: 11.23.0.10
+        ipv4_address: ${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.10
       link-private:
-        ipv4_address: 172.30.91.10
+        ipv4_address: ${E2E_LINK_PRIVATE_PREFIX:-172.30.91}.10
     restart: "no"
 
   # Separate listeners identify browser versus Temporal regressions; both
@@ -674,12 +690,12 @@ services:
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
-      - "127.0.0.1:28083:80"
+      - "127.0.0.1:${E2E_LINK_WORKER_CANARY_PORT:-28083}:80"
     healthcheck: *link-canary-health
     networks:
       default: {}
       link-public:
-        ipv4_address: 11.23.0.11
+        ipv4_address: ${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.11
     restart: "no"
 
   mock-google:
@@ -696,7 +712,7 @@ services:
       - ./e2e/stack/mock-google/server.py:/srv/server.py:ro
       - google-fixture-tls:/tls
     ports:
-      - "127.0.0.1:28443:28443"
+      - "127.0.0.1:${E2E_MOCK_GOOGLE_PORT:-28443}:28443"
     healthcheck:
       test:
         [
@@ -734,11 +750,11 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 11.23.0.0/24
+        - subnet: ${E2E_LINK_PUBLIC_PREFIX:-11.23.0}.0/24
   link-private:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.91.0/24
+        - subnet: ${E2E_LINK_PRIVATE_PREFIX:-172.30.91}.0/24
 volumes:
   google-fixture-tls:

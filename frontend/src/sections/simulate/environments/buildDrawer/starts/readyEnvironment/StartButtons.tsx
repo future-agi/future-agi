@@ -1,4 +1,4 @@
-import { Button, Tooltip } from "@mui/material";
+import { Box, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ViewerLock from "../../../components/ViewerLock";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
@@ -14,6 +14,13 @@ interface StartButtonsProps {
   rules: ReturnType<typeof runRulesOf>;
   onStart: (mode: StartMode) => void;
 }
+
+const wrapperSx = { display: "flex", width: { xs: "100%", sm: "auto" } };
+const buttonSx = {
+  ...BTN_SX,
+  whiteSpace: "nowrap",
+  width: { xs: "100%", sm: "auto" },
+};
 
 /** Adapt the environment to the agent first, or run the measurable cases straight away. */
 export default function StartButtons({
@@ -34,18 +41,18 @@ export default function StartButtons({
               : ""
           }
         >
-          <span>
+          <Box component="span" sx={wrapperSx}>
             <Button
               variant="outlined"
               size="small"
               color="inherit"
               disabled={waiting || !canEdit || rules.noAgentTools}
               onClick={() => onStart("review")}
-              sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
+              sx={buttonSx}
             >
               {lockedBenchmark ? "Connect agent" : "Adapt to my agent"}
             </Button>
-          </span>
+          </Box>
         </Tooltip>
       </ViewerLock>
       <ViewerLock
@@ -53,7 +60,7 @@ export default function StartButtons({
         title={WORKSPACE_COPY.viewer[canEdit ? "run" : "create"]}
       >
         <Tooltip arrow title={canEdit && canRun ? rules.runTip : ""}>
-          <span>
+          <Box component="span" sx={wrapperSx}>
             <Button
               variant="contained"
               size="small"
@@ -61,11 +68,11 @@ export default function StartButtons({
               disabled={waiting || rules.cannotRun || !canEdit || !canRun}
               onClick={() => onStart("run")}
               startIcon={<Iconify icon="solar:play-bold" width={13} />}
-              sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
+              sx={buttonSx}
             >
               {rules.runLabel}
             </Button>
-          </span>
+          </Box>
         </Tooltip>
       </ViewerLock>
     </>

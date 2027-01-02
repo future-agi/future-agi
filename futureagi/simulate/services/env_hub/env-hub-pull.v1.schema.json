@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "futureagi.env-hub-pull.v1",
+  "title": "Future AGI RL Environment Hub: pull response (version 1)",
+  "description": "Response shape returned by POST /simulate/api/hub/environments/{handle}/{name}/pull/. Produced by Platform serialize_pull_result and consumed by ALK pull and fork flows. Every object is closed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ref",
+    "handle",
+    "name",
+    "version",
+    "expires_in",
+    "expires_at",
+    "yanked",
+    "yanked_reason",
+    "warning",
+    "urls",
+    "digests"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string",
+      "pattern": "^@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "handle": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "expires_in": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "yanked": {
+      "type": "boolean"
+    },
+    "yanked_reason": {
+      "type": "string"
+    },
+    "warning": {
+      "type": ["string", "null"]
+    },
+    "urls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "suite"],
+      "properties": {
+        "environment": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1
+        },
+        "suite": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1
+        }
+      }
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment_digest",
+        "suite_digest",
+        "package_digest",
+        "archive_sha256"
+      ],
+      "properties": {
+        "environment_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "suite_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "package_digest": {
+          "type": "string",
+          "pattern": "^(|sha256:[0-9a-f]{64})$"
+        },
+        "archive_sha256": {
+          "type": "string",
+          "pattern": "^(|sha256:[0-9a-f]{64})$"
+        }
+      }
+    }
+  }
+}

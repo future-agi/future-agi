@@ -22,6 +22,20 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.env_hub import (
+    EnvHubEnvironmentForkView,
+    EnvHubEnvironmentModerateView,
+    EnvHubEnvironmentPullView,
+    EnvHubEvidenceView,
+    EnvHubPublicEnvironmentDetailView,
+    EnvHubPublicEnvironmentListView,
+    EnvHubPublicEnvironmentReplaysView,
+    EnvHubPublicEnvironmentTasksView,
+    EnvHubPublisherClaimView,
+    EnvHubSubmissionDetailView,
+    EnvHubSubmissionReviewView,
+    EnvHubSubmissionView,
+)
 from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
 from simulate.views.harness_quality_review import (
     HarnessScenarioQualityReviewBulkView,
@@ -1360,5 +1374,73 @@ urlpatterns += [
         _RELEASE_PUBLISHING + "installs/",
         HarnessReleasePublishingViewSet.as_view({"get": "installs"}),
         name="harness-release-installs",
+    ),
+]
+
+_ENV_HUB = "api/hub/"
+urlpatterns += [
+    path(
+        _ENV_HUB + "submissions/",
+        EnvHubSubmissionView.as_view(),
+        name="env-hub-submissions",
+    ),
+    path(
+        _ENV_HUB + "submissions/<uuid:submission_id>/",
+        EnvHubSubmissionDetailView.as_view(),
+        name="env-hub-submission-detail",
+    ),
+    path(
+        _ENV_HUB + "submissions/<uuid:submission_id>/review/",
+        EnvHubSubmissionReviewView.as_view(),
+        name="env-hub-submission-review",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/pull/",
+        EnvHubEnvironmentPullView.as_view(),
+        name="env-hub-environment-pull",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/fork/",
+        EnvHubEnvironmentForkView.as_view(),
+        name="env-hub-environment-fork",
+    ),
+    path(
+        _ENV_HUB + "environments/<str:handle>/<str:name>/moderate/",
+        EnvHubEnvironmentModerateView.as_view(),
+        name="env-hub-environment-moderate",
+    ),
+    path(
+        _ENV_HUB + "publishers/",
+        EnvHubPublisherClaimView.as_view(),
+        name="env-hub-publishers",
+    ),
+]
+
+_ENV_HUB_PUBLIC = "api/hub/public/"
+urlpatterns += [
+    path(
+        _ENV_HUB_PUBLIC + "environments/",
+        EnvHubPublicEnvironmentListView.as_view(),
+        name="env-hub-public-environments",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/",
+        EnvHubPublicEnvironmentDetailView.as_view(),
+        name="env-hub-public-environment-detail",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/tasks/",
+        EnvHubPublicEnvironmentTasksView.as_view(),
+        name="env-hub-public-environment-tasks",
+    ),
+    path(
+        _ENV_HUB_PUBLIC + "environments/<str:handle>/<str:name>/replays/",
+        EnvHubPublicEnvironmentReplaysView.as_view(),
+        name="env-hub-public-environment-replays",
+    ),
+    path(
+        "api/hub/evidence/",
+        EnvHubEvidenceView.as_view(),
+        name="env-hub-evidence",
     ),
 ]

@@ -21,7 +21,7 @@ export default function SuiteChoice({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
     <>
-      <Typography sx={{ ...T12, color: "text.secondary" }}>
+      <Typography sx={{ ...T12, color: "text.secondary", minWidth: 0 }}>
         <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
           {caseCountOf(world, suite)}
         </Box>

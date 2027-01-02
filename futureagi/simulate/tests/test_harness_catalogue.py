@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import json
+import re
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from django.db import connection
@@ -17,9 +21,13 @@ from accounts.models import Organization
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
 from accounts.tests.test_rbac_regressions import _member_client
+from omega_hub.models import Publisher
+from omega_hub.services.refs import semver_key
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    EnvHubEntry,
+    EnvHubVersion,
     HarnessAgentBinding,
     HarnessCatalogueExternalEntry,
     HarnessCatalogueInterest,
@@ -30,12 +38,27 @@ from simulate.models import (
     RlCatalogEntry,
     RlSession,
 )
+from simulate.models.env_hub import (
+    EnvHubAnswerExposure,
+    EnvHubEntryStatus,
+    EnvHubPackaging,
+    EnvHubVisibility,
+)
+from simulate.selectors.env_hub import public_versions
 from simulate.serializers.harness_release import (
     HarnessCatalogueAddLinkResponseSerializer,
     HarnessCatalogueInterestResponseSerializer,
     HarnessCatalogueListResponseSerializer,
 )
 from simulate.services import harness_catalogue, rl_sessions
+from simulate.services.env_hub import publishing as env_hub_publishing
+from simulate.services.env_hub.publishing import (
+    OFFICIAL_MANIFEST_PATH,
+    OFFICIAL_PUBLISHER_HANDLE,
+    ensure_official_publisher,
+    official_hub_name,
+    seed_official,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -121,41 +144,43 @@ def _create_release(
     split_counts: dict | None = None,
     scenario_count: int | None = 8,
     version: str | None = None,
+    include_catalogue: bool = True,
     parent: HarnessEnvironmentRelease | None = None,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease | None]:
     env_digest = _digest(
         f"env:{getattr(organization, 'id', 'system')}:{name}:{uuid.uuid4()}"
     )
-    catalogue_meta: dict = {
-        "title": title or name.replace("_", " ").title(),
-        "summary": summary,
-        "channel": channel,
-        "records": {"customers": 10},
-        "apps": [],
-        "example_requests": ["Help me with my account"],
-    }
-    if agent_type is not None:
-        catalogue_meta["agent_type"] = agent_type
-    if task_type is not None:
-        catalogue_meta["task_type"] = task_type
-    if category is not None:
-        catalogue_meta["category"] = category
-    if source_kind is not None:
-        catalogue_meta["source_kind"] = source_kind
-    if source_host is not None:
-        catalogue_meta["source_host"] = source_host
-    if source_url is not None:
-        catalogue_meta["source_url"] = source_url
-    if support_status is not None:
-        catalogue_meta["support_status"] = support_status
-    if support_note is not None:
-        catalogue_meta["support_note"] = support_note
-    if release_status is not None:
-        catalogue_meta["release_status"] = release_status
-    if split_counts is not None:
-        catalogue_meta["split_counts"] = split_counts
-
-    metadata: dict = {"catalogue": catalogue_meta}
+    metadata: dict = {}
+    if include_catalogue:
+        catalogue_meta: dict = {
+            "title": title or name.replace("_", " ").title(),
+            "summary": summary,
+            "channel": channel,
+            "records": {"customers": 10},
+            "apps": [],
+            "example_requests": ["Help me with my account"],
+        }
+        if agent_type is not None:
+            catalogue_meta["agent_type"] = agent_type
+        if task_type is not None:
+            catalogue_meta["task_type"] = task_type
+        if category is not None:
+            catalogue_meta["category"] = category
+        if source_kind is not None:
+            catalogue_meta["source_kind"] = source_kind
+        if source_host is not None:
+            catalogue_meta["source_host"] = source_host
+        if source_url is not None:
+            catalogue_meta["source_url"] = source_url
+        if support_status is not None:
+            catalogue_meta["support_status"] = support_status
+        if support_note is not None:
+            catalogue_meta["support_note"] = support_note
+        if release_status is not None:
+            catalogue_meta["release_status"] = release_status
+        if split_counts is not None:
+            catalogue_meta["split_counts"] = split_counts
+        metadata["catalogue"] = catalogue_meta
     if version is not None:
         metadata["version"] = version
 
@@ -247,9 +272,91 @@ def _create_binding(
     )
 
 
+def _create_hub_version(
+    *,
+    publisher: Publisher,
+    entry_name: str,
+    domain: str,
+    modalities: list[str],
+    title: str | None = None,
+    summary: str = "",
+    environment_release: HarnessEnvironmentRelease | None = None,
+    suite_release: HarnessSuiteRelease | None = None,
+    environment_digest: str | None = None,
+    version: str = "1.0.0",
+    visibility: str = EnvHubVisibility.PUBLIC,
+    entry_status: str = EnvHubEntryStatus.LISTED,
+    owner_org: Organization | None = None,
+    published: bool = True,
+    yanked: bool = False,
+    license_spdx: str = "Apache-2.0",
+    license_notice: str = "Copyright Future AGI. Licensed under Apache-2.0.",
+) -> EnvHubVersion:
+    now = timezone.now()
+    resolved_title = (
+        title if title is not None else entry_name.replace("-", " ").title()
+    )
+    entry, _ = EnvHubEntry.no_workspace_objects.get_or_create(
+        publisher=publisher,
+        name=entry_name,
+        defaults={
+            "visibility": visibility,
+            "owner_org": owner_org,
+            "title": resolved_title,
+            "summary": summary,
+            "status": entry_status,
+        },
+    )
+    if entry.status != entry_status:
+        entry.status = entry_status
+        entry.save(update_fields=["status", "updated_at"])
+
+    resolved_digest = (
+        environment_digest
+        if environment_digest is not None
+        else (environment_release.digest if environment_release is not None else "")
+    )
+    hub_version = EnvHubVersion.no_workspace_objects.create(
+        entry=entry,
+        version=version,
+        semver_key=semver_key(version),
+        packaging_kind=EnvHubPackaging.RELEASE_PAIR,
+        runtime_kind="postgres_world",
+        license_spdx=license_spdx,
+        license_notice=license_notice,
+        data_licenses=[],
+        commercial_safe=True,
+        byo_only=False,
+        domain=domain,
+        modalities=modalities,
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        environment_release=environment_release,
+        suite_release=suite_release,
+        environment_digest=resolved_digest,
+        suite_digest=suite_release.digest if suite_release is not None else "",
+        published_at=now if published else None,
+        yanked_at=now if yanked else None,
+    )
+    if published and not yanked:
+        entry.latest_version = hub_version
+        entry.save(update_fields=["latest_version", "updated_at"])
+    return hub_version
+
+
+def _write_confirmed_ready_manifest(tmp_path: Path) -> Path:
+    document = json.loads(OFFICIAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    for entry in document["entries"]:
+        if entry["source_kind"] == "ready_environment":
+            entry["confirmed_by"] = "Jane Doe"
+            entry["confirmed_on"] = "2026-12-20"
+    manifest_path = tmp_path / "env_hub_official_ready_confirmed.json"
+    manifest_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    return manifest_path
+
+
 def _seed_catalogue_releases():
     """Register real releases spanning all three sources, support states, and split metadata."""
-    banking, _ = _create_release(
+    banking, banking_base = _create_release(
         "banking",
         title="Retail Banking",
         summary="Verify account ownership and process card disputes",
@@ -259,6 +366,14 @@ def _seed_catalogue_releases():
     )
     # Extra custom suite must NOT be added into tasks_count (base suite is authoritative).
     _create_suite(banking, name="banking_custom", scenario_count=4, origin="custom")
+    _create_hub_version(
+        publisher=ensure_official_publisher(),
+        entry_name="banking",
+        domain="banking",
+        modalities=["text", "tools"],
+        environment_release=banking,
+        suite_release=banking_base,
+    )
 
     flight_desk, _ = _create_release(
         "flight_change_desk",
@@ -384,6 +499,11 @@ class TestCatalogueListingAndFilters:
         assert banking["task_type"] == "transactions_billing"
         assert banking["category"] == "banking"
         assert banking["agent_type"] == "chat"
+        assert banking["license_spdx"] == "Apache-2.0"
+        assert (
+            banking["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
         assert banking["tasks_count"] == 10
         assert banking["splits"] == []
         assert banking["split_counts"] == {}
@@ -402,6 +522,8 @@ class TestCatalogueListingAndFilters:
         assert flight["split_counts"] == {"train": 160, "validation": 20, "test": 40}
         assert flight["rl_access"] == "rl_ready"
         assert flight["tasks_count"] == 220
+        assert flight["license_spdx"] is None
+        assert flight["license_notice"] == ""
 
         # Public benchmark ready vs checks_pending
         tau = by_key["public_benchmark:tau_bench_retail"]
@@ -629,6 +751,8 @@ class TestAddOpenEnvironmentLink:
         assert entry["agent_type"] is None
         assert entry["task_type"] is None
         assert entry["category"] is None
+        assert entry["license_spdx"] is None
+        assert entry["license_notice"] == ""
         assert entry["rl_access"] == "not_runnable"
         assert entry["release_version"] is None
         assert entry["release_status"] == "unreleased"
@@ -668,15 +792,21 @@ class TestAddOpenEnvironmentLink:
         assert or_entry["can_run"] is False
         assert or_entry["tasks_count"] is None
         assert or_entry["splits"] == []
+        assert or_entry["license_spdx"] is None
+        assert or_entry["license_notice"] == ""
 
         # Both entries show up in GET catalogue
         listing = client.get(CATALOGUE_URL, {"source": "open_environments"})
         assert listing.status_code == status.HTTP_200_OK
+        assert HarnessCatalogueListResponseSerializer(data=listing.data).is_valid()
         keys = {item["entry_key"] for item in listing.data["results"]}
         assert keys == {
             "ext:github/example-org/sample-env",
             "ext:openreward/environments/billing-desk",
         }
+        for listed_external in listing.data["results"]:
+            assert listed_external["license_spdx"] is None
+            assert listed_external["license_notice"] == ""
 
     @pytest.mark.parametrize(
         "bad_url",
@@ -969,6 +1099,1157 @@ class TestCatalogueQueryMatching:
         assert harness_catalogue._matches_query(external_entry, "my sim") is True
         assert harness_catalogue._matches_query(external_entry, "github") is True
         assert harness_catalogue._matches_query(external_entry, "ext") is False
+
+
+SQL_WRITE_PATTERN = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP)\b",
+    re.IGNORECASE,
+)
+
+# Pinned pre-deletion parity table for the nine Future AGI ready environments.
+EXPECTED_READY_PARITY: dict[str, dict[str, str]] = {
+    "banking": {
+        "hub_name": "banking",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "transactions_billing",
+        "task_type_label": "Transactions & billing",
+        "category": "banking",
+        "category_label": "Banking",
+    },
+    "clinic_scheduling": {
+        "hub_name": "clinic-scheduling",
+        "agent_type": "voice",
+        "agent_type_label": "Voice",
+        "task_type": "scheduling",
+        "task_type_label": "Scheduling",
+        "category": "healthcare",
+        "category_label": "Healthcare",
+    },
+    "hr": {
+        "hub_name": "hr-operations",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "hr_it_ops",
+        "task_type_label": "HR & IT operations",
+        "category": "hr",
+        "category_label": "HR",
+    },
+    "internal_it": {
+        "hub_name": "internal-it",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "hr_it_ops",
+        "task_type_label": "HR & IT operations",
+        "category": "it_ops",
+        "category_label": "IT operations",
+    },
+    "internal_knowledge": {
+        "hub_name": "internal-knowledge",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "knowledge_search",
+        "task_type_label": "Knowledge search",
+        "category": "knowledge",
+        "category_label": "Knowledge",
+    },
+    "retail": {
+        "hub_name": "retail",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "customer_support",
+        "task_type_label": "Customer support",
+        "category": "retail",
+        "category_label": "Retail",
+    },
+    "saas_subscriptions": {
+        "hub_name": "saas-subscriptions",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "transactions_billing",
+        "task_type_label": "Transactions & billing",
+        "category": "saas",
+        "category_label": "SaaS",
+    },
+    "sales_intake": {
+        "hub_name": "sales-intake",
+        "agent_type": "chat",
+        "agent_type_label": "Chat",
+        "task_type": "sales_crm",
+        "task_type_label": "Sales & CRM",
+        "category": "sales",
+        "category_label": "Sales",
+    },
+    "service_scheduling": {
+        "hub_name": "service-scheduling",
+        "agent_type": "voice",
+        "agent_type_label": "Voice",
+        "task_type": "scheduling",
+        "task_type_label": "Scheduling",
+        "category": "general",
+        "category_label": "General",
+    },
+}
+
+
+def _forbid_official_manifest_read(*_args, **_kwargs):
+    raise AssertionError("harness_catalogue must not read env_hub_official.json")
+
+
+def _assert_hub_queries_only_read_published_public_versions(
+    captured_queries: list[dict[str, str]],
+    *,
+    expected_hub_query_count: int = 1,
+) -> None:
+    hub_queries: list[str] = []
+    for query in captured_queries:
+        sql = query["sql"]
+        sql_lower = sql.lower()
+        assert not SQL_WRITE_PATTERN.search(sql), (
+            f"list_catalogue executed write SQL: {sql}"
+        )
+        if "simulate_env_hub_version" in sql_lower:
+            hub_queries.append(sql)
+            assert "preview" not in sql_lower, (
+                f"Hub query selected deferred preview column: {sql}"
+            )
+            assert "certification_report" not in sql_lower, (
+                f"Hub query selected deferred certification_report column: {sql}"
+            )
+            assert '"published_at" is not null' in sql_lower, (
+                f"Hub query did not require published_at IS NOT NULL: {sql}"
+            )
+            assert '"published_at" is null' not in sql_lower, (
+                f"Hub query unexpectedly read unpublished rows: {sql}"
+            )
+            assert "'public'" in sql_lower, (
+                f"Hub query did not filter PUBLIC visibility: {sql}"
+            )
+            assert "'listed'" in sql_lower, (
+                f"Hub query did not filter LISTED status: {sql}"
+            )
+    assert len(hub_queries) == expected_hub_query_count
+
+
+@pytest.mark.django_db
+class TestCatalogueHubMetadataAndParity:
+    def test_known_ready_metadata_constant_is_deleted(self):
+        assert not hasattr(harness_catalogue, "KNOWN_READY_METADATA")
+        assert not hasattr(harness_catalogue, "load_official_manifest")
+        assert not hasattr(harness_catalogue, "_official_catalogue_by_hub_name")
+
+    def test_harness_catalogue_reads_hub_strictly_through_public_versions(self):
+        source = Path(harness_catalogue.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        direct_hub_model_attrs = [
+            f"{node.value.id}.{node.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in {"EnvHubVersion", "EnvHubEntry"}
+        ]
+        assert direct_hub_model_attrs == []
+
+        calls_public_versions = any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "public_versions"
+            for node in ast.walk(tree)
+        )
+        assert calls_public_versions is True
+        assert not hasattr(harness_catalogue, "Publisher")
+        assert not hasattr(harness_catalogue, "EnvHubEntryStatus")
+        assert not hasattr(harness_catalogue, "EnvHubVisibility")
+
+    def test_nine_ready_entries_parity_matches_pre_deletion_contract(
+        self, organization, workspace, tmp_path, monkeypatch
+    ):
+        client = _member_client(organization, workspace)
+        confirmed_manifest = _write_confirmed_ready_manifest(tmp_path)
+
+        created_releases: dict[str, HarnessEnvironmentRelease] = {}
+        for index, release_name in enumerate(EXPECTED_READY_PARITY, start=1):
+            environment, _ = _create_release(
+                release_name,
+                scenario_count=10 + index,
+                version="1.0.0",
+                include_catalogue=False,
+            )
+            created_releases[release_name] = environment
+
+        seed_result = seed_official(manifest_path=confirmed_manifest)
+        assert len(seed_result.published) == 9
+        assert set(seed_result.published) == {
+            expected["hub_name"] for expected in EXPECTED_READY_PARITY.values()
+        }
+
+        monkeypatch.setattr(
+            env_hub_publishing,
+            "load_official_manifest",
+            _forbid_official_manifest_read,
+        )
+
+        published_by_name = {
+            version.entry.name: version
+            for version in public_versions().filter(
+                entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE
+            )
+        }
+        assert len(published_by_name) == 9
+        for release_name, expected in EXPECTED_READY_PARITY.items():
+            hub_row = published_by_name[expected["hub_name"]]
+            assert official_hub_name(release_name) == expected["hub_name"]
+            assert hub_row.license_spdx == "Apache-2.0"
+            assert hub_row.environment_release_id == created_releases[release_name].id
+
+        with CaptureQueriesContext(connection) as service_capture:
+            service_payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        _assert_hub_queries_only_read_published_public_versions(
+            service_capture.captured_queries, expected_hub_query_count=1
+        )
+        api_response = client.get(CATALOGUE_URL)
+        assert api_response.status_code == status.HTTP_200_OK, api_response.data
+        serializer = HarnessCatalogueListResponseSerializer(data=api_response.data)
+        assert serializer.is_valid(), serializer.errors
+
+        assert service_payload["total"] == 9
+        assert api_response.data["total"] == 9
+        assert api_response.data["filtered_total"] == 9
+
+        for payload in (service_payload, api_response.data):
+            by_key = {item["entry_key"]: item for item in payload["results"]}
+            assert set(by_key) == {
+                f"futureagi:{release_name}" for release_name in EXPECTED_READY_PARITY
+            }
+            for release_name, expected in EXPECTED_READY_PARITY.items():
+                entry = by_key[f"futureagi:{release_name}"]
+                hub_row = published_by_name[expected["hub_name"]]
+                assert entry["id"] == str(created_releases[release_name].id)
+                assert entry["source_kind"] == "futureagi"
+                assert entry["source_label"] == "Future AGI"
+                assert entry["source_host"] == "Future AGI"
+                assert entry["agent_type"] == expected["agent_type"]
+                assert entry["agent_type_label"] == expected["agent_type_label"]
+                assert entry["task_type"] == expected["task_type"]
+                assert entry["task_type_label"] == expected["task_type_label"]
+                assert entry["category"] == expected["category"]
+                assert entry["category_label"] == expected["category_label"]
+                assert entry["license_spdx"] == "Apache-2.0"
+                assert entry["license_notice"] == hub_row.license_notice
+                assert entry["license_notice"] != ""
+                assert entry["support_status"] == "ready_to_run"
+                assert entry["can_run"] is True
+                assert entry["release_status"] == "locked"
+                assert entry["system"] is True
+
+        facets = {
+            facet_key: {opt["value"]: opt["count"] for opt in options}
+            for facet_key, options in api_response.data["facets"].items()
+        }
+        assert facets["agent_type"] == {"voice": 2, "chat": 7}
+        assert facets["task_type"] == {
+            "customer_support": 1,
+            "scheduling": 2,
+            "transactions_billing": 2,
+            "knowledge_search": 1,
+            "hr_it_ops": 2,
+            "sales_crm": 1,
+        }
+        assert facets["category"] == {
+            "banking": 1,
+            "healthcare": 1,
+            "retail": 1,
+            "hr": 1,
+            "it_ops": 1,
+            "sales": 1,
+            "saas": 1,
+            "knowledge": 1,
+            "general": 1,
+        }
+
+        voice_resp = client.get(CATALOGUE_URL, {"agent_type": "voice"})
+        assert {item["entry_key"] for item in voice_resp.data["results"]} == {
+            "futureagi:clinic_scheduling",
+            "futureagi:service_scheduling",
+        }
+        hr_it_resp = client.get(CATALOGUE_URL, {"task_type": "hr_it_ops"})
+        assert {item["entry_key"] for item in hr_it_resp.data["results"]} == {
+            "futureagi:hr",
+            "futureagi:internal_it",
+        }
+        retail_resp = client.get(CATALOGUE_URL, {"category": "retail"})
+        assert [item["entry_key"] for item in retail_resp.data["results"]] == [
+            "futureagi:retail"
+        ]
+
+    def test_unpublished_official_seeded_rows_are_strictly_excluded_from_catalogue(
+        self, organization, workspace, monkeypatch
+    ):
+        client = _member_client(organization, workspace)
+        created_releases: dict[str, HarnessEnvironmentRelease] = {}
+
+        for index, release_name in enumerate(EXPECTED_READY_PARITY, start=1):
+            environment, _ = _create_release(
+                release_name,
+                scenario_count=10 + index,
+                version="1.0.0",
+                include_catalogue=False,
+            )
+            created_releases[release_name] = environment
+
+        seed_result = seed_official()
+        assert seed_result.published == []
+        assert public_versions().count() == 0
+        assert (
+            EnvHubVersion.no_workspace_objects.filter(
+                published_at__isnull=True,
+                entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
+                entry__name__in=[
+                    expected["hub_name"] for expected in EXPECTED_READY_PARITY.values()
+                ],
+            ).count()
+            == 9
+        )
+
+        monkeypatch.setattr(
+            env_hub_publishing,
+            "load_official_manifest",
+            _forbid_official_manifest_read,
+        )
+
+        with CaptureQueriesContext(connection) as nine_capture:
+            service_payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+
+        _assert_hub_queries_only_read_published_public_versions(
+            nine_capture.captured_queries, expected_hub_query_count=1
+        )
+
+        api_response = client.get(CATALOGUE_URL)
+        assert api_response.status_code == status.HTTP_200_OK, api_response.data
+        serializer = HarnessCatalogueListResponseSerializer(data=api_response.data)
+        assert serializer.is_valid(), serializer.errors
+
+        assert service_payload["total"] == 9
+        assert api_response.data["total"] == 9
+        assert api_response.data["filtered_total"] == 9
+
+        for payload in (service_payload, api_response.data):
+            by_key = {item["entry_key"]: item for item in payload["results"]}
+            assert set(by_key) == {
+                f"futureagi:{release_name}" for release_name in EXPECTED_READY_PARITY
+            }
+            for release_name in EXPECTED_READY_PARITY:
+                entry = by_key[f"futureagi:{release_name}"]
+                assert entry["id"] == str(created_releases[release_name].id)
+                assert entry["agent_type"] == "chat"
+                assert entry["task_type"] is None
+                assert entry["category"] == "general"
+                assert entry["license_spdx"] is None
+                assert entry["license_notice"] == ""
+                assert entry["support_status"] == "ready_to_run"
+                assert entry["can_run"] is True
+                assert entry["system"] is True
+
+    def test_published_official_version_strictly_wins_over_higher_semver_unpublished_official(
+        self, organization, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            env_hub_publishing,
+            "load_official_manifest",
+            _forbid_official_manifest_read,
+        )
+        official_pub = ensure_official_publisher()
+
+        banking_env, banking_suite = _create_release(
+            "banking", scenario_count=6, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="banking",
+            domain="banking",
+            modalities=["text", "tools"],
+            environment_release=banking_env,
+            suite_release=banking_suite,
+            version="1.0.0",
+            published=True,
+            license_spdx="Apache-2.0",
+            license_notice="Published banking Apache-2.0 notice.",
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="banking",
+            domain="healthcare",
+            modalities=["audio", "text"],
+            environment_release=banking_env,
+            suite_release=banking_suite,
+            version="2.0.0",
+            published=False,
+            license_spdx="MIT",
+            license_notice="UNPUBLISHED_BANKING_NOTICE",
+        )
+
+        harness_catalogue.list_catalogue(organization, workspace, workspace.created_by)
+        with CaptureQueriesContext(connection) as published_only_capture:
+            published_only = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        _assert_hub_queries_only_read_published_public_versions(
+            published_only_capture.captured_queries, expected_hub_query_count=1
+        )
+        banking_item = published_only["results"][0]
+        assert banking_item["agent_type"] == "chat"
+        assert banking_item["task_type"] == "transactions_billing"
+        assert banking_item["category"] == "banking"
+        assert banking_item["license_spdx"] == "Apache-2.0"
+        assert banking_item["license_notice"] == "Published banking Apache-2.0 notice."
+
+        retail_env, retail_suite = _create_release(
+            "retail", scenario_count=6, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="retail",
+            domain="retail",
+            modalities=["text", "tools"],
+            environment_release=None,
+            suite_release=None,
+            environment_digest="",
+            version="1.0.0",
+            published=True,
+            license_spdx="Apache-2.0",
+            license_notice="Published retail Apache-2.0 notice.",
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="retail",
+            domain="healthcare",
+            modalities=["audio", "text"],
+            environment_release=retail_env,
+            suite_release=retail_suite,
+            version="2.0.0",
+            published=False,
+            license_spdx="MIT",
+            license_notice="UNPUBLISHED_RETAIL_NOTICE",
+        )
+
+        clinic_env, clinic_suite = _create_release(
+            "clinic_scheduling", scenario_count=6, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="clinic-scheduling",
+            domain="healthcare",
+            modalities=["audio", "text", "tools"],
+            environment_release=clinic_env,
+            suite_release=clinic_suite,
+            version="1.0.0",
+            published=False,
+            license_spdx="Apache-2.0",
+            license_notice="UNPUBLISHED_CLINIC_NOTICE",
+        )
+
+        with CaptureQueriesContext(connection) as mixed_capture:
+            mixed_payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        _assert_hub_queries_only_read_published_public_versions(
+            mixed_capture.captured_queries, expected_hub_query_count=1
+        )
+        by_key = {item["entry_key"]: item for item in mixed_payload["results"]}
+
+        assert by_key["futureagi:banking"]["agent_type"] == "chat"
+        assert by_key["futureagi:banking"]["task_type"] == "transactions_billing"
+        assert by_key["futureagi:banking"]["category"] == "banking"
+        assert by_key["futureagi:banking"]["license_spdx"] == "Apache-2.0"
+        assert (
+            by_key["futureagi:banking"]["license_notice"]
+            == "Published banking Apache-2.0 notice."
+        )
+
+        assert by_key["futureagi:retail"]["agent_type"] == "chat"
+        assert by_key["futureagi:retail"]["task_type"] == "customer_support"
+        assert by_key["futureagi:retail"]["category"] == "retail"
+        assert by_key["futureagi:retail"]["license_spdx"] == "Apache-2.0"
+        assert (
+            by_key["futureagi:retail"]["license_notice"]
+            == "Published retail Apache-2.0 notice."
+        )
+
+        assert by_key["futureagi:clinic_scheduling"]["agent_type"] == "chat"
+        assert by_key["futureagi:clinic_scheduling"]["task_type"] is None
+        assert by_key["futureagi:clinic_scheduling"]["category"] == "general"
+        assert by_key["futureagi:clinic_scheduling"]["license_spdx"] is None
+        assert by_key["futureagi:clinic_scheduling"]["license_notice"] == ""
+
+    def test_serialize_release_entry_reads_live_hub_row_and_has_no_static_fallback(
+        self, organization, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            env_hub_publishing,
+            "load_official_manifest",
+            _forbid_official_manifest_read,
+        )
+        retail_env, retail_suite = _create_release(
+            "retail", scenario_count=6, include_catalogue=False
+        )
+
+        without_hub = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )
+        entry_without_hub = without_hub["results"][0]
+        assert entry_without_hub["entry_key"] == "futureagi:retail"
+        assert entry_without_hub["agent_type"] == "chat"
+        assert entry_without_hub["task_type"] is None
+        assert entry_without_hub["category"] == "general"
+        assert entry_without_hub["license_spdx"] is None
+        assert entry_without_hub["license_notice"] == ""
+
+        hub_version = _create_hub_version(
+            publisher=ensure_official_publisher(),
+            entry_name="retail",
+            domain="healthcare",
+            modalities=["audio", "text", "tools"],
+            environment_release=retail_env,
+            suite_release=retail_suite,
+        )
+        with_hub = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )
+        entry_with_hub = with_hub["results"][0]
+        assert entry_with_hub["agent_type"] == "voice"
+        assert entry_with_hub["task_type"] == "scheduling"
+        assert entry_with_hub["category"] == "healthcare"
+        assert entry_with_hub["license_spdx"] == "Apache-2.0"
+        assert (
+            entry_with_hub["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
+
+        hub_version.domain = "sales"
+        hub_version.modalities = ["text", "coding"]
+        hub_version.license_spdx = "MIT"
+        hub_version.license_notice = "Copyright Retail Example. Licensed under MIT."
+        hub_version.save(
+            update_fields=[
+                "domain",
+                "modalities",
+                "license_spdx",
+                "license_notice",
+                "updated_at",
+            ]
+        )
+
+        sales_coding = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert sales_coding["agent_type"] == "coding"
+        assert sales_coding["task_type"] == "sales_crm"
+        assert sales_coding["category"] == "sales"
+        assert sales_coding["license_spdx"] == "MIT"
+        assert (
+            sales_coding["license_notice"]
+            == "Copyright Retail Example. Licensed under MIT."
+        )
+
+        hub_version.license_notice = ""
+        hub_version.save(update_fields=["license_notice", "updated_at"])
+        empty_notice = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert empty_notice["license_spdx"] == "MIT"
+        assert empty_notice["license_notice"] == ""
+
+        hub_version.domain = "travel"
+        hub_version.save(update_fields=["domain", "updated_at"])
+
+        travel_coding = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert travel_coding["agent_type"] == "coding"
+        assert travel_coding["task_type"] == "coding_terminal"
+        assert travel_coding["category"] == "travel"
+
+        hub_version.modalities = ["text", "tools"]
+        hub_version.save(update_fields=["modalities", "updated_at"])
+        hub_version.entry.title = "Travel Appointment Desk"
+        hub_version.entry.save(update_fields=["title", "updated_at"])
+
+        travel_scheduling = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert travel_scheduling["agent_type"] == "chat"
+        assert travel_scheduling["task_type"] == "scheduling"
+        assert travel_scheduling["category"] == "travel"
+
+        hub_version.entry.title = "Travel Desk"
+        hub_version.entry.save(update_fields=["title", "updated_at"])
+
+        travel_plain = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )["results"][0]
+        assert travel_plain["agent_type"] == "chat"
+        assert travel_plain["task_type"] is None
+        assert travel_plain["category"] == "travel"
+
+    def test_community_published_hub_version_drives_catalogue_metadata(
+        self, organization, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            env_hub_publishing,
+            "load_official_manifest",
+            _forbid_official_manifest_read,
+        )
+        community_publisher = Publisher.objects.create(
+            handle="acme-labs",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=organization,
+            display_name="Acme Labs",
+            tier=Publisher.Tier.COMMUNITY,
+        )
+
+        claims_env, claims_suite = _create_release(
+            "acme_claims",
+            organization=organization,
+            scenario_count=5,
+            include_catalogue=False,
+        )
+        _create_hub_version(
+            publisher=community_publisher,
+            entry_name="acme-claims",
+            domain="insurance",
+            modalities=["audio", "text"],
+            title="Claims Triage",
+            summary="Auto policy claims intake",
+            environment_release=claims_env,
+            suite_release=claims_suite,
+            license_spdx="MIT",
+            license_notice="Copyright Acme Labs. Licensed under MIT.",
+        )
+
+        freight_env, freight_suite = _create_release(
+            "acme_freight",
+            organization=organization,
+            scenario_count=5,
+            include_catalogue=False,
+        )
+        _create_hub_version(
+            publisher=community_publisher,
+            entry_name="acme-freight",
+            domain="logistics",
+            modalities=["text", "tools"],
+            title="Freight Desk",
+            summary="Warehouse shipment dispatch",
+            environment_release=freight_env,
+            suite_release=freight_suite,
+            license_spdx="BSD-3-Clause",
+            license_notice="",
+        )
+
+        legal_env, legal_suite = _create_release(
+            "acme_legal_consult",
+            organization=organization,
+            scenario_count=5,
+            include_catalogue=False,
+        )
+        _create_hub_version(
+            publisher=community_publisher,
+            entry_name="acme-legal-consult",
+            domain="legal",
+            modalities=["text", "tools"],
+            title="Client Desk",
+            summary="Manage consultation scheduling requests",
+            environment_release=legal_env,
+            suite_release=legal_suite,
+        )
+
+        software_env, software_suite = _create_release(
+            "acme_repo_helper",
+            organization=organization,
+            scenario_count=5,
+            include_catalogue=False,
+        )
+        _create_hub_version(
+            publisher=community_publisher,
+            entry_name="acme-repo-helper",
+            domain="software",
+            modalities=["text", "tools"],
+            title="Repo Helper",
+            summary="Triage issues",
+            environment_release=software_env,
+            suite_release=software_suite,
+        )
+
+        edu_env, edu_suite = _create_release(
+            "acme_study_guide",
+            organization=organization,
+            scenario_count=5,
+            task_type="knowledge_search",
+            include_catalogue=True,
+        )
+        _create_hub_version(
+            publisher=community_publisher,
+            entry_name="acme-study-guide",
+            domain="education",
+            modalities=["text", "tools"],
+            title="Study Guide",
+            summary="Review course material",
+            environment_release=edu_env,
+            suite_release=edu_suite,
+        )
+
+        payload = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )
+        by_id = {item["id"]: item for item in payload["results"]}
+
+        claims_item = by_id[str(claims_env.id)]
+        assert claims_item["agent_type"] == "voice"
+        assert claims_item["task_type"] == "claims_intake"
+        assert claims_item["category"] == "insurance"
+        assert claims_item["license_spdx"] == "MIT"
+        assert (
+            claims_item["license_notice"] == "Copyright Acme Labs. Licensed under MIT."
+        )
+
+        freight_item = by_id[str(freight_env.id)]
+        assert freight_item["agent_type"] == "chat"
+        assert freight_item["task_type"] == "operations_logistics"
+        assert freight_item["category"] == "logistics"
+        assert freight_item["license_spdx"] == "BSD-3-Clause"
+        assert freight_item["license_notice"] == ""
+
+        legal_item = by_id[str(legal_env.id)]
+        assert legal_item["agent_type"] == "chat"
+        assert legal_item["task_type"] == "scheduling"
+        assert legal_item["category"] == "legal"
+
+        software_item = by_id[str(software_env.id)]
+        assert software_item["agent_type"] == "chat"
+        assert software_item["task_type"] == "coding_terminal"
+        assert software_item["category"] == "software"
+
+        edu_item = by_id[str(edu_env.id)]
+        assert edu_item["agent_type"] == "chat"
+        assert edu_item["task_type"] == "knowledge_search"
+        assert edu_item["category"] == "education"
+
+    def test_hub_lookup_respects_public_versions_and_blocks_community_hijack(
+        self, organization, workspace
+    ):
+        official_pub = ensure_official_publisher()
+        other_org = Organization.objects.create(name="Private Hub Org")
+        suspended_pub = Publisher.objects.create(
+            handle="suspended-pub",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=other_org,
+            display_name="Suspended",
+            tier=Publisher.Tier.COMMUNITY,
+            suspended_at=timezone.now(),
+        )
+        erased_pub = Publisher.objects.create(
+            handle="erased-pub",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=None,
+            owner_user=None,
+            display_name="Erased",
+            tier=Publisher.Tier.COMMUNITY,
+            erased_at=timezone.now(),
+        )
+        community_pub = Publisher.objects.create(
+            handle="community-forker",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=other_org,
+            display_name="Community Forker",
+            tier=Publisher.Tier.COMMUNITY,
+        )
+
+        # Unpublished community rows must stay strictly excluded for both system and org releases.
+        unpublished_community_sys_env, unpublished_community_sys_suite = (
+            _create_release("banking", scenario_count=5, include_catalogue=False)
+        )
+        _create_hub_version(
+            publisher=community_pub,
+            entry_name="community-banking",
+            domain="healthcare",
+            modalities=["audio"],
+            environment_release=unpublished_community_sys_env,
+            suite_release=unpublished_community_sys_suite,
+            published=False,
+        )
+        unpublished_community_org_env, unpublished_community_org_suite = (
+            _create_release(
+                "org_unpublished_community",
+                organization=organization,
+                scenario_count=5,
+                include_catalogue=False,
+            )
+        )
+        _create_hub_version(
+            publisher=community_pub,
+            entry_name="org-unpublished-community",
+            domain="healthcare",
+            modalities=["audio"],
+            environment_release=unpublished_community_org_env,
+            suite_release=unpublished_community_org_suite,
+            published=False,
+        )
+
+        # Yanked, removed, quarantined, unlisted, suspended, erased, and private
+        # official/community rows must all be excluded.
+        yanked_env, yanked_suite = _create_release(
+            "clinic_scheduling", scenario_count=5, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="clinic-scheduling",
+            domain="healthcare",
+            modalities=["audio"],
+            environment_release=yanked_env,
+            suite_release=yanked_suite,
+            version="1.0.0",
+            published=True,
+            yanked=True,
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="clinic-scheduling",
+            domain="healthcare",
+            modalities=["audio"],
+            environment_release=yanked_env,
+            suite_release=yanked_suite,
+            version="2.0.0",
+            published=False,
+            yanked=True,
+        )
+
+        official_excluded_cases = [
+            (
+                "hr",
+                "hr-operations",
+                {"entry_status": EnvHubEntryStatus.REMOVED, "published": True},
+            ),
+            (
+                "internal_it",
+                "internal-it",
+                {"entry_status": EnvHubEntryStatus.QUARANTINED, "published": True},
+            ),
+            (
+                "internal_knowledge",
+                "internal-knowledge",
+                {"entry_status": EnvHubEntryStatus.UNLISTED, "published": True},
+            ),
+            (
+                "private_official_env",
+                "private-official-env",
+                {
+                    "visibility": EnvHubVisibility.PRIVATE,
+                    "owner_org": other_org,
+                    "published": True,
+                },
+            ),
+        ]
+        for release_name, hub_name, flags in official_excluded_cases:
+            env, suite = _create_release(
+                release_name, scenario_count=5, include_catalogue=False
+            )
+            _create_hub_version(
+                publisher=official_pub,
+                entry_name=hub_name,
+                domain="healthcare",
+                modalities=["audio"],
+                environment_release=env,
+                suite_release=suite,
+                **flags,
+            )
+
+        suspended_env, suspended_suite = _create_release(
+            "sales_intake", scenario_count=5, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=suspended_pub,
+            entry_name="sales-intake",
+            domain="sales",
+            modalities=["audio"],
+            environment_release=suspended_env,
+            suite_release=suspended_suite,
+        )
+
+        erased_env, erased_suite = _create_release(
+            "erased_publisher_env", scenario_count=5, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=erased_pub,
+            entry_name="erased-publisher-env",
+            domain="sales",
+            modalities=["audio"],
+            environment_release=erased_env,
+            suite_release=erased_suite,
+        )
+
+        private_env, private_suite = _create_release(
+            "saas_subscriptions", scenario_count=5, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=community_pub,
+            entry_name="private-saas",
+            domain="saas",
+            modalities=["audio"],
+            environment_release=private_env,
+            suite_release=private_suite,
+            visibility=EnvHubVisibility.PRIVATE,
+            owner_org=other_org,
+        )
+
+        # Official retail release + higher-semver community fork sharing the same digest:
+        # official metadata must win for the system release.
+        retail_env, _ = _create_release(
+            "retail", scenario_count=6, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="retail",
+            domain="retail",
+            modalities=["text", "tools"],
+            environment_release=None,
+            suite_release=None,
+            environment_digest=retail_env.digest,
+            version="1.0.0",
+        )
+        _create_hub_version(
+            publisher=community_pub,
+            entry_name="retail-fork",
+            domain="travel",
+            modalities=["audio"],
+            environment_release=None,
+            suite_release=None,
+            environment_digest=retail_env.digest,
+            version="2.0.0",
+        )
+
+        # Unpublished official row must also be strictly excluded from catalogue reads.
+        service_sys_env, service_sys_suite = _create_release(
+            "service_scheduling", scenario_count=6, include_catalogue=False
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="service-scheduling",
+            domain="general",
+            modalities=["audio", "text", "tools"],
+            environment_release=service_sys_env,
+            suite_release=service_sys_suite,
+            published=False,
+        )
+
+        # Org-owned releases must never inherit published or unpublished official metadata
+        # by name or by digest.
+        org_retail_env, _ = _create_release(
+            "retail",
+            organization=organization,
+            scenario_count=4,
+            include_catalogue=False,
+        )
+        org_service_env, _ = _create_release(
+            "service_scheduling",
+            organization=organization,
+            scenario_count=4,
+            include_catalogue=False,
+        )
+        org_digest_env, _ = _create_release(
+            "org_digest_clone",
+            organization=organization,
+            scenario_count=4,
+            include_catalogue=False,
+        )
+        _create_hub_version(
+            publisher=official_pub,
+            entry_name="org-digest-clone",
+            domain="healthcare",
+            modalities=["audio", "text"],
+            environment_release=None,
+            suite_release=None,
+            environment_digest=org_digest_env.digest,
+            published=False,
+        )
+
+        payload = harness_catalogue.list_catalogue(
+            organization, workspace, workspace.created_by
+        )
+        by_key = {item["entry_key"]: item for item in payload["results"]}
+        by_id = {item["id"]: item for item in payload["results"]}
+
+        for non_public_name in (
+            "banking",
+            "clinic_scheduling",
+            "hr",
+            "internal_it",
+            "internal_knowledge",
+            "private_official_env",
+            "sales_intake",
+            "erased_publisher_env",
+            "saas_subscriptions",
+            "service_scheduling",
+        ):
+            item = by_key[f"futureagi:{non_public_name}"]
+            assert item["agent_type"] == "chat"
+            assert item["task_type"] is None
+            assert item["category"] == "general"
+            assert item["license_spdx"] is None
+            assert item["license_notice"] == ""
+
+        retail_item = by_key["futureagi:retail"]
+        assert retail_item["agent_type"] == "chat"
+        assert retail_item["task_type"] == "customer_support"
+        assert retail_item["category"] == "retail"
+        assert retail_item["license_spdx"] == "Apache-2.0"
+        assert (
+            retail_item["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
+
+        for org_env in (
+            unpublished_community_org_env,
+            org_retail_env,
+            org_service_env,
+            org_digest_env,
+        ):
+            org_item = by_id[str(org_env.id)]
+            assert org_item["system"] is False
+            assert org_item["agent_type"] == "chat"
+            assert org_item["task_type"] is None
+            assert org_item["category"] == "general"
+            assert org_item["license_spdx"] is None
+            assert org_item["license_notice"] == ""
+
+    def test_official_hub_visibility_requires_published_active_publisher_and_live_rows(
+        self, organization, workspace
+    ):
+        official_pub = ensure_official_publisher()
+        clinic_env, clinic_suite = _create_release(
+            "clinic_scheduling", scenario_count=6, include_catalogue=False
+        )
+        hub_version = _create_hub_version(
+            publisher=official_pub,
+            entry_name="clinic-scheduling",
+            domain="healthcare",
+            modalities=["audio", "text", "tools"],
+            environment_release=clinic_env,
+            suite_release=clinic_suite,
+            published=False,
+        )
+
+        def _clinic_entry():
+            payload = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+            return payload["results"][0]
+
+        unpublished = _clinic_entry()
+        assert unpublished["agent_type"] == "chat"
+        assert unpublished["task_type"] is None
+        assert unpublished["category"] == "general"
+        assert unpublished["license_spdx"] is None
+        assert unpublished["license_notice"] == ""
+
+        hub_version.published_at = timezone.now()
+        hub_version.save(update_fields=["published_at", "updated_at"])
+        hub_version.entry.latest_version = hub_version
+        hub_version.entry.save(update_fields=["latest_version", "updated_at"])
+
+        published = _clinic_entry()
+        assert published["agent_type"] == "voice"
+        assert published["task_type"] == "scheduling"
+        assert published["category"] == "healthcare"
+        assert published["license_spdx"] == "Apache-2.0"
+        assert (
+            published["license_notice"]
+            == "Copyright Future AGI. Licensed under Apache-2.0."
+        )
+
+        official_pub.suspended_at = timezone.now()
+        official_pub.save(update_fields=["suspended_at", "updated_at"])
+        suspended = _clinic_entry()
+        assert suspended["agent_type"] == "chat"
+        assert suspended["task_type"] is None
+        assert suspended["category"] == "general"
+        assert suspended["license_spdx"] is None
+        assert suspended["license_notice"] == ""
+
+        official_pub.suspended_at = None
+        official_pub.owner_org = None
+        official_pub.erased_at = timezone.now()
+        official_pub.save(
+            update_fields=["suspended_at", "owner_org", "erased_at", "updated_at"]
+        )
+        erased = _clinic_entry()
+        assert erased["agent_type"] == "chat"
+        assert erased["task_type"] is None
+        assert erased["category"] == "general"
+        assert erased["license_spdx"] is None
+        assert erased["license_notice"] == ""
+
+        official_pub.owner_org = organization
+        official_pub.erased_at = None
+        official_pub.save(update_fields=["owner_org", "erased_at", "updated_at"])
+
+        hub_version.deleted = True
+        hub_version.save(update_fields=["deleted", "updated_at"])
+        deleted_version = _clinic_entry()
+        assert deleted_version["agent_type"] == "chat"
+        assert deleted_version["task_type"] is None
+        assert deleted_version["category"] == "general"
+        assert deleted_version["license_spdx"] is None
+        assert deleted_version["license_notice"] == ""
+
+        hub_version.deleted = False
+        hub_version.save(update_fields=["deleted", "updated_at"])
+        hub_version.entry.deleted = True
+        hub_version.entry.save(update_fields=["deleted", "updated_at"])
+        deleted_entry = _clinic_entry()
+        assert deleted_entry["agent_type"] == "chat"
+        assert deleted_entry["task_type"] is None
+        assert deleted_entry["category"] == "general"
+        assert deleted_entry["license_spdx"] is None
+        assert deleted_entry["license_notice"] == ""
+
+    def test_list_catalogue_hub_reads_avoid_n_plus_one_defer_heavy_fields_and_never_write(
+        self, organization, workspace, tmp_path
+    ):
+        confirmed_manifest = _write_confirmed_ready_manifest(tmp_path)
+        ready_names = list(EXPECTED_READY_PARITY)
+
+        _create_release(ready_names[0], scenario_count=8, include_catalogue=False)
+        seed_official(manifest_path=confirmed_manifest)
+
+        harness_catalogue.list_catalogue(organization, workspace, workspace.created_by)
+
+        with CaptureQueriesContext(connection) as single_capture:
+            single_result = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        assert single_result["total"] == 1
+
+        for release_name in ready_names[1:]:
+            _create_release(release_name, scenario_count=8, include_catalogue=False)
+        seed_official(manifest_path=confirmed_manifest)
+
+        with CaptureQueriesContext(connection) as nine_capture:
+            nine_result = harness_catalogue.list_catalogue(
+                organization, workspace, workspace.created_by
+            )
+        assert nine_result["total"] == 9
+
+        # Constant query count regardless of number of releases (zero N+1) and no fallback query.
+        assert len(nine_capture.captured_queries) == len(
+            single_capture.captured_queries
+        )
+        _assert_hub_queries_only_read_published_public_versions(
+            nine_capture.captured_queries, expected_hub_query_count=1
+        )
 
 
 @pytest.mark.django_db

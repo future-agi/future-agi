@@ -144,6 +144,8 @@ const SEED_ENTRIES = [
     task_type_label: "Customer support",
     category: "retail",
     category_label: "Retail",
+    license_spdx: "Apache-2.0",
+    license_notice: "Retail Order Desk is distributed under Apache-2.0.",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -181,6 +183,8 @@ const SEED_ENTRIES = [
     task_type_label: "Transactions & billing",
     category: "retail",
     category_label: "Retail",
+    license_spdx: "MIT",
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "",
@@ -217,6 +221,8 @@ const SEED_ENTRIES = [
     task_type_label: "Coding & terminal",
     category: "software",
     category_label: "Software",
+    license_spdx: "Apache-2.0",
+    license_notice: "Terminal-Bench tasks are licensed under Apache-2.0.",
     support_status: "checks_pending",
     support_label: "Checks pending",
     support_note: "Adapter checks are currently running.",
@@ -265,6 +271,8 @@ const SEED_ENTRIES = [
     task_type_label: "Customer support",
     category: "travel",
     category_label: "Travel",
+    license_spdx: null,
+    license_notice: "",
     support_status: "ready_to_run",
     support_label: "Ready to run",
     support_note: "Tested OpenReward adapter ready to run here.",
@@ -301,6 +309,8 @@ const SEED_ENTRIES = [
     task_type_label: "Operations & logistics",
     category: "logistics",
     category_label: "Logistics",
+    license_spdx: null,
+    license_notice: "",
     support_status: "discovered_unsupported",
     support_label: "Discovered · Unsupported",
     support_note:
@@ -468,6 +478,8 @@ beforeEach(() => {
         task_type_label: null,
         category: null,
         category_label: null,
+        license_spdx: null,
+        license_notice: "",
         support_status: "discovered_unsupported",
         support_label: "Discovered · Unsupported",
         support_note:
@@ -834,6 +846,13 @@ describe("T29 Environment Catalogue", () => {
 
     // Drawer opens immediately showing honest unread status.
     expect(await screen.findByText("Not read yet")).toBeInTheDocument();
+    const addedDrawer = document.querySelector(
+      '[data-catalogue-surface="entry-drawer"]',
+    );
+    expect(
+      within(addedDrawer).queryByTestId("entry-drawer-metadata"),
+    ).toBeNull();
+    expect(within(addedDrawer).queryByText(/Licence/i)).toBeNull();
 
     const addedCard = await findCardByKey("ext:github/example-org/sample-env");
     expect(addedCard).toHaveAttribute("data-highlighted", "true");
@@ -856,6 +875,21 @@ describe("T29 Environment Catalogue", () => {
     expect(await screen.findByTestId("ready-panel-stub")).toHaveTextContent(
       "Retail Order Desk on start",
     );
+
+    const drawer = document.querySelector(
+      '[data-catalogue-surface="entry-drawer"]',
+    );
+    const metadata = within(drawer).getByTestId("entry-drawer-metadata");
+    expect(metadata).toHaveTextContent("Agent type: Chat");
+    expect(metadata).toHaveTextContent("Category: Retail");
+    expect(metadata).toHaveTextContent("Licence: Apache-2.0");
+
+    fireEvent.mouseOver(within(metadata).getByText("Apache-2.0"));
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Retail Order Desk is distributed under Apache-2.0.",
+      }),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -892,5 +926,82 @@ describe("T29 Environment Catalogue", () => {
       await screen.findByText("Adapter checks are currently running."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("ready-panel-stub")).toBeNull();
+
+    const drawer = document.querySelector(
+      '[data-catalogue-surface="entry-drawer"]',
+    );
+    const metadata = within(drawer).getByTestId("entry-drawer-metadata");
+    expect(metadata).toHaveTextContent("Agent type: Coding");
+    expect(metadata).toHaveTextContent("Category: Software");
+    expect(metadata).toHaveTextContent("Licence: Apache-2.0");
+
+    expect(
+      within(drawer).getByText(
+        "Terminal-Bench tasks are licensed under Apache-2.0.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(drawer).getByText("Licence")).toBeInTheDocument();
+  });
+
+  it("omits the Licence item in the header and details when license_spdx is null or empty", async () => {
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments?view=worlds&source=open_environments",
+    );
+
+    const flightCard = await findCardByKey(
+      "open_environments:flight_change_desk",
+    );
+    fireEvent.click(
+      within(flightCard).getByRole("button", {
+        name: "Open Flight Change Desk",
+      }),
+    );
+
+    const flightDrawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+    const flightMetadata = within(flightDrawer).getByTestId(
+      "entry-drawer-metadata",
+    );
+    expect(flightMetadata).toHaveTextContent("Agent type: Chat");
+    expect(flightMetadata).toHaveTextContent("Category: Travel");
+    expect(within(flightDrawer).queryByText(/Licence/i)).toBeNull();
+
+    fireEvent.click(
+      within(flightDrawer).getByRole("button", { name: "Close" }),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="entry-drawer"]'),
+      ).toBeNull(),
+    );
+
+    const warehouseCard = await findCardByKey(
+      "ext:github/example-org/warehouse-returns",
+    );
+    fireEvent.click(
+      within(warehouseCard).getByRole("button", {
+        name: "Open Warehouse Returns",
+      }),
+    );
+
+    const warehouseDrawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+    const warehouseMetadata = within(warehouseDrawer).getByTestId(
+      "entry-drawer-metadata",
+    );
+    expect(warehouseMetadata).toHaveTextContent("Agent type: Chat");
+    expect(warehouseMetadata).toHaveTextContent("Category: Logistics");
+    expect(within(warehouseDrawer).queryByText(/Licence/i)).toBeNull();
   });
 });

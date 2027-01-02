@@ -391,6 +391,9 @@ def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> N
         # hash so the license validator can recognize and reject NC licenses.
         if path.name == "license_text_sha256.json":
             continue
+        # The env hub licence decision vectors list NC ids to pin them as byo_only.
+        if path.name == "env_license_vectors.json":
+            continue
         # The catalog manifest documents BYO-only non-commercial entries with
         # strictly zero hosted bytes / zero sealed tasks.
         if path.name == "rl_catalog_manifest.json":

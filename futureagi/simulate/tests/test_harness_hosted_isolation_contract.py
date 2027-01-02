@@ -433,7 +433,8 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
 
     # Pin the exact set and count of isolated harness=True steps in hosted_harness_gateway.py
     # (prove_suite_command, hosted_entrypoint, design.command, 4 hosted_authoring_entrypoint
-    # launch/resume branches, cli solvability, and 2 hosted_chat_entrypoint launches).
+    # launch/resume branches, cli solvability, 2 hosted_chat_entrypoint launches, and the
+    # Environment Hub job command).
     gateway_source = (_SERVICES_DIR / "hosted_harness_gateway.py").read_text(
         encoding="utf-8"
     )
@@ -441,9 +442,10 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
         gateway_source, "hosted_harness_gateway.py"
     )
     summaries = "\n".join(summary for _line, summary in harness_steps)
-    assert len(harness_steps) == 10
+    assert len(harness_steps) == 11
     for expected in (
         "prove_suite_command",
+        "env_hub_job.command",
         "fi.alk.harness.hosted_entrypoint",
         "design.command",
         "fi.alk.harness.hosted_authoring_entrypoint",

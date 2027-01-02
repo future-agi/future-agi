@@ -51,13 +51,17 @@ AUTO_FAILED = UNSTARTED_AUTO & (
 )
 # JSON path lookup: adaptation__isnull tests the nested value, not a key named isnull.
 LISTED = (
-    Q(payload__metadata__adaptation__isnull=True)
-    | (
-        Q(payload__metadata__adaptation__mode="review")
-        & ~Q(state=HostedHarnessJob.State.COMPLETED)
+    (
+        Q(payload__metadata__adaptation__isnull=True)
+        | (
+            Q(payload__metadata__adaptation__mode="review")
+            & ~Q(state=HostedHarnessJob.State.COMPLETED)
+        )
+        | UNSTARTED_AUTO
     )
-    | UNSTARTED_AUTO
-) & Q(payload__metadata__benchmark_job__isnull=True)
+    & Q(payload__metadata__benchmark_job__isnull=True)
+    & Q(payload__metadata__env_hub_job__isnull=True)
+)
 
 LISTED_BIT = 1
 UNSTARTED_AUTO_BIT = 2
@@ -84,7 +88,8 @@ _LISTED_SQL = (
     "OR ((m #> '{adaptation,mode}') = '\"review\"'::jsonb "
     f"AND NOT (s = '{_COMPLETED}')) "
     f"OR ({_UNSTARTED_AUTO_SQL})) "
-    "AND (m #> '{benchmark_job}') IS NULL"
+    "AND (m #> '{benchmark_job}') IS NULL "
+    "AND (m #> '{env_hub_job}') IS NULL"
 )
 _AUTO_FAILED_SQL = (
     f"{_UNSTARTED_AUTO_SQL} AND (s IN ('{_FAILED}', '{_CANCELED}') "

@@ -1,0 +1,37 @@
+{
+  "schema": "futureagi.env-license-vectors.v1",
+  "source": "rishav-master-plan.md XE-20. The strictest of the package licence and every data licence applies. `hosting` is computed, never declared.",
+  "hosting_values": {
+    "hosted": "local yes, private push yes, public push yes",
+    "private": "local yes, private push yes, public push no",
+    "byo_only": "local yes, no push (non-commercial data; only route is the customer-owned bucket, off by default)",
+    "refused": "local with a warning, no push"
+  },
+  "vectors": [
+    { "package": "Apache-2.0", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "BSD-2-Clause", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "BSD-3-Clause", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "ISC", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "CC0-1.0", "data": [], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-4.0"], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CDLA-Permissive-2.0"], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["ODC-By-1.0"], "hosting": "hosted", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-SA-4.0"], "hosting": "hosted", "notice_required": true, "forks_keep_licence": true },
+    { "package": "Apache-2.0", "data": ["ODbL-1.0"], "hosting": "hosted", "notice_required": true, "forks_keep_licence": true },
+    { "package": "LicenseRef-Proprietary", "data": [], "hosting": "private", "notice_required": false, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["LicenseRef-Proprietary"], "hosting": "private", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-NC-4.0"], "hosting": "byo_only", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-NC-SA-4.0"], "hosting": "byo_only", "notice_required": true, "forks_keep_licence": false },
+    { "package": "LicenseRef-Proprietary", "data": ["CC-BY-NC-4.0"], "hosting": "byo_only", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-ND-4.0"], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "CC-BY-ND-4.0", "data": [], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "UNVERIFIED", "data": [], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "", "data": [], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["UNVERIFIED"], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "MIT", "data": [""], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "GPL-3.0-only", "data": [], "hosting": "refused", "notice_required": false, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-4.0", "CC-BY-NC-4.0"], "hosting": "byo_only", "notice_required": true, "forks_keep_licence": false },
+    { "package": "MIT", "data": ["CC-BY-NC-4.0", "UNVERIFIED"], "hosting": "refused", "notice_required": false, "forks_keep_licence": false }
+  ]
+}
