@@ -1099,3 +1099,328 @@ def test_the_preview_leaves_no_snapshot_behind(
         Dataset.no_workspace_objects.count(),
         ExperimentRun.no_workspace_objects.count(),
     )
+
+
+@pytest.mark.parametrize(
+    ("template_name", "node_config"),
+    [
+        ("http_request", {"method": "GET", "url": "https://postman-echo.com/get"}),
+        (
+            "code_execution",
+            {"language": "python", "code": "def main(inputs):\n    return 'ok'\n"},
+        ),
+    ],
+)
+def test_api_and_code_node_agent_graphs_create_experiments(
+    auth_client,
+    organization,
+    workspace,
+    user,
+    dataset,
+    evaluator,
+    template_name,
+    node_config,
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    graph = Graph.no_workspace_objects.create(
+        name=f"Agent {template_name}",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    version = GraphVersion.no_workspace_objects.create(
+        graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name=template_name
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name=template_name,
+        display_name=template_name,
+        description=template_name,
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "output", "data_schema": {"type": "string"}}],
+        input_mode=PortMode.STRICT,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.create(
+        graph_version=version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name="Step",
+        config=node_config,
+        position={"x": 0, "y": 0},
+    )
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": f"Agent {template_name}",
+                "agent_id": str(graph.id),
+                "agent_version": str(version.id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    with patch(
+        "agent_playground.templates.code_execution.code_node_enabled",
+        return_value=True,
+    ):
+        created, _ = _create(auth_client, settings)
+    assert created.status_code == 200, created.data
+    exp = ExperimentsTable.objects.get(id=created.data["result"]["experiment_id"])
+    (run,) = _runs(exp)
+    graph_plan = run.metadata["native_identity"]["graph_plan"]
+    assert len(graph_plan["node_column_mapping"]) == 1
+    assert len(graph_plan["terminal_column_ids"]) == 1
+
+
+def test_mixed_graph_keeps_legacy_emitting_membership_for_backward_compat(
+    auth_client, organization, workspace, user, dataset, evaluator, agent
+):
+    from agent_playground.models import Node, NodeTemplate
+    from agent_playground.models.choices import NodeType, PortMode
+
+    http_template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.create(
+        graph_version=agent["version"],
+        node_template=http_template,
+        type=NodeType.ATOMIC,
+        name="Fetch",
+        config={"method": "GET", "url": "https://postman-echo.com/get"},
+        position={"x": 0, "y": 0},
+    )
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": "Mixed agent",
+                "agent_id": str(agent["graph"].id),
+                "agent_version": str(agent["version"].id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    created, _ = _create(auth_client, settings)
+    assert created.status_code == 200, created.data
+    exp = ExperimentsTable.objects.get(id=created.data["result"]["experiment_id"])
+    (run,) = _runs(exp)
+    graph_plan = run.metadata["native_identity"]["graph_plan"]
+    assert set(graph_plan["node_column_mapping"]) == {str(agent["node"].id)}
+
+
+def test_invalid_http_request_node_rejected_before_snapshot_creation(
+    auth_client, organization, workspace, user, dataset, evaluator
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    graph = Graph.no_workspace_objects.create(
+        name="Bad HTTP agent",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    version = GraphVersion.no_workspace_objects.create(
+        graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    node = Node(
+        graph_version=version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name="BrokenAPI",
+        config={"method": "GET"},
+        position={"x": 0, "y": 0},
+    )
+    Node.no_workspace_objects.bulk_create([node])
+    before_snapshots = NativeExperimentSnapshot.objects.count()
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": "Bad HTTP agent",
+                "agent_id": str(graph.id),
+                "agent_version": str(version.id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    created, _ = _create(auth_client, settings)
+    assert created.status_code == 400
+    assert NativeExperimentSnapshot.objects.count() == before_snapshots
+
+
+def test_invalid_http_request_in_referenced_subgraph_rejected_before_snapshot(
+    auth_client, organization, workspace, user, dataset, evaluator
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    child_graph = Graph.no_workspace_objects.create(
+        name="Broken Child Subgraph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    child_version = GraphVersion.no_workspace_objects.create(
+        graph=child_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.bulk_create(
+        [
+            Node(
+                graph_version=child_version,
+                node_template=template,
+                type=NodeType.ATOMIC,
+                name="BrokenChildAPI",
+                config={"method": "GET"},
+                position={"x": 0, "y": 0},
+            )
+        ]
+    )
+    parent_graph = Graph.no_workspace_objects.create(
+        name="Parent Graph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    parent_version = GraphVersion.no_workspace_objects.create(
+        graph=parent_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    Node.no_workspace_objects.create(
+        graph_version=parent_version,
+        ref_graph_version=child_version,
+        type=NodeType.SUBGRAPH,
+        name="CallChild",
+        config={},
+        position={"x": 0, "y": 0},
+    )
+    before_snapshots = NativeExperimentSnapshot.objects.count()
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": "Parent Graph",
+                "agent_id": str(parent_graph.id),
+                "agent_version": str(parent_version.id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    created, _ = _create(auth_client, settings)
+    assert created.status_code == 400
+    assert NativeExperimentSnapshot.objects.count() == before_snapshots
+
+
+def test_put_rejects_invalid_http_request_agent_before_write(
+    auth_client, organization, workspace, user, dataset, source
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    bad_graph = Graph.no_workspace_objects.create(
+        name="Bad HTTP Put Agent",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    bad_version = GraphVersion.no_workspace_objects.create(
+        graph=bad_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.bulk_create(
+        [
+            Node(
+                graph_version=bad_version,
+                node_template=template,
+                type=NodeType.ATOMIC,
+                name="BrokenPutAPI",
+                config={"method": "GET"},
+                position={"x": 0, "y": 0},
+            )
+        ]
+    )
+    before_runs = ExperimentRun.no_workspace_objects.count()
+    edited = auth_client.put(
+        f"{CREATE}{source.id}/",
+        {
+            "prompt_config": [
+                {
+                    "name": "Bad HTTP Put Agent",
+                    "agent_id": str(bad_graph.id),
+                    "agent_version": str(bad_version.id),
+                }
+            ]
+        },
+        format="json",
+    )
+    assert edited.status_code == 400
+    assert ExperimentRun.no_workspace_objects.count() == before_runs
