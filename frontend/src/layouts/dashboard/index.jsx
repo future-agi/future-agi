@@ -144,7 +144,7 @@ export default function DashboardLayout({ children }) {
   }, [lgUp, closeNav]);
 
   useEffect(() => {
-    rememberHostPath(pathname);
+    rememberHostPath(pathname, user?.id);
     rememberLastProductForPath(user?.id, pathname);
   }, [pathname, user?.id]);
 

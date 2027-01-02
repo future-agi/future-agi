@@ -78,8 +78,6 @@ export default function Router() {
     authenticated,
     unauthenticated,
     loading: authLoading,
-    startupWait,
-    startupUnavailable,
   } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const location = useLocation();
@@ -133,9 +131,7 @@ export default function Router() {
     rootTarget = paths.auth.jwt.login;
   }
 
-  const holdRoot =
-    omegaPending ||
-    (Boolean(authLoading) && !startupWait && !startupUnavailable);
+  const holdRoot = omegaPending || Boolean(authLoading);
 
   // Stable between renders, so the GA binding below only rebinds when the
   // route tree actually changes.

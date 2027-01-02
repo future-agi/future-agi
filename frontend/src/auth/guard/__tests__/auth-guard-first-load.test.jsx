@@ -1,8 +1,9 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
+import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
 import AuthGuard from "../auth-guard";
 
 // The guard runs with the real deployment-mode hooks here, so the stored
@@ -17,7 +18,11 @@ const mocks = vi.hoisted(() => {
       loading: false,
       authenticated: true,
       method: "jwt",
-      user: { onboarding_completed: true, organization_role: "Owner" },
+      user: {
+        id: "user-1",
+        onboarding_completed: true,
+        organization_role: "Owner",
+      },
       initialize: vi.fn(),
     },
   };
@@ -95,6 +100,10 @@ describe("auth guard first load after sign-in", () => {
     expect(localStorage.getItem("redirectUrl")).toBeNull();
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("opens a stored Falcon AI page on cloud", () => {
     localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
 
@@ -104,5 +113,41 @@ describe("auth guard first load after sign-in", () => {
     expect(mocks.replace).toHaveBeenCalledWith("/dashboard/falcon-ai");
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("routes social sign-in handoff on /dashboard/develop to the user's remembered AI Gateway section", () => {
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderGuard("cloud");
+
+    expect(mocks.replace).toHaveBeenCalledWith(paths.dashboard.gateway.root);
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(sessionStorage.getItem("fai_oauth_handoff")).toBeNull();
+  });
+
+  it("routes social sign-in handoff on /dashboard/develop through /dashboard/home when Omega Console is remembered and enabled", () => {
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "1");
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
+
+    renderGuard("cloud");
+
+    expect(mocks.replace).toHaveBeenCalledWith(paths.dashboard.omegaLanding);
+    expect(localStorage.getItem("initial-render")).toBe("done");
+  });
+
+  it("keeps social sign-in handoff on /dashboard/develop on first visit when no section is remembered", () => {
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "1");
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+
+    renderGuard("cloud");
+
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("fai_oauth_handoff")).toBeNull();
   });
 });

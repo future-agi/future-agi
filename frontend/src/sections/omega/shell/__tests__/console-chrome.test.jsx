@@ -94,16 +94,23 @@ describe("useOmegaConsoleChrome", () => {
     expect(screen.getByTestId("omega-console-bar")).toBeInTheDocument();
   });
 
-  it("records Omega Console for an admitted allowed user and skips closed Viewer/Operator states", () => {
-    const allowedView = render(<Harness />);
-    expect(readLastProduct("u1")).toBe(PRODUCT.OMEGA_CONSOLE);
-    allowedView.unmount();
+  it("records Omega Console only once the frame is shown for an admitted allowed user", async () => {
+    writeLastProduct("u1", PRODUCT.AI_GATEWAY);
+    render(<Harness />);
+    // Not persisted while frameShown is still false (connecting / failed / no workspace).
+    expect(readLastProduct("u1")).toBe(PRODUCT.AI_GATEWAY);
 
+    await userEvent.click(screen.getByRole("button", { name: "toggle frame" }));
+    expect(readLastProduct("u1")).toBe(PRODUCT.OMEGA_CONSOLE);
+  });
+
+  it("never records Omega Console for a Viewer even if toggled", async () => {
     writeLastProduct("u1", PRODUCT.AI_GATEWAY);
     accessState.orgLevel = 1;
     accessState.wsLevel = 1;
     accessState.currentWorkspaceRole = "workspace_viewer";
     render(<Harness />);
+    await userEvent.click(screen.getByRole("button", { name: "toggle frame" }));
     expect(readLastProduct("u1")).toBe(PRODUCT.AI_GATEWAY);
   });
 });

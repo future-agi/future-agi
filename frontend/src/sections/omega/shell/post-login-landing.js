@@ -10,7 +10,7 @@
 import { paths } from "src/routes/paths";
 
 import { CONSOLE_BASE_PATH } from "../console/console-config";
-import { isConsoleClosed } from "./omega-access";
+import { CONSOLE_ACCESS, isConsoleClosed } from "./omega-access";
 import {
   GATEWAY_LANDING_PATH,
   PRODUCT,
@@ -31,15 +31,16 @@ export { GATEWAY_LANDING_PATH, defaultLandingPath, resolveSectionLandingPath };
 export const viewerLandingPath = () => paths.dashboard.observe;
 
 /**
- * Where the landing route goes, or null while Omega Console admission is still
- * loading for a user whose last-opened section is Omega Console.
+ * Where the landing route goes, or null while Omega Console admission or role
+ * access is still loading for a user whose last-opened section is Omega Console.
  * @param {string} consoleStatus PRODUCT_STATUS of the Console for this workspace
  * @param {boolean} isOSS
- * @param {{ consoleAccess?: string, lastProduct?: string | null, omegaEnabled?: boolean, noGateway?: boolean }} [options]
+ * @param {{ consoleAccess?: string, accessSettled?: boolean, lastProduct?: string | null, omegaEnabled?: boolean, noGateway?: boolean }} [options]
  */
 export function landingTarget(consoleStatus, isOSS, options = {}) {
   const {
-    consoleAccess,
+    consoleAccess = CONSOLE_ACCESS.UNKNOWN,
+    accessSettled = false,
     lastProduct = null,
     omegaEnabled = true,
     noGateway = false,
@@ -57,10 +58,18 @@ export function landingTarget(consoleStatus, isOSS, options = {}) {
     return defaultLandingPath(isOSS);
   }
   if (consoleStatus === PRODUCT_STATUS.LOADING) return null;
+  if (consoleStatus !== PRODUCT_STATUS.ADMITTED) {
+    return defaultLandingPath(isOSS);
+  }
   if (isConsoleClosed(consoleAccess)) {
     return viewerLandingPath();
   }
-  return consoleStatus === PRODUCT_STATUS.ADMITTED
-    ? CONSOLE_CHAT_PATH
-    : defaultLandingPath(isOSS);
+  if (consoleAccess === CONSOLE_ACCESS.ALLOWED) {
+    return CONSOLE_CHAT_PATH;
+  }
+  // Organization/workspace role levels are still loading (UNKNOWN): wait rather
+  // than sending a Viewer or Operator into Omega Console. Once both contexts
+  // have settled with no confirmed Console grant (e.g. Member with no workspace
+  // seat), fail closed to Future AGI instead of spinning indefinitely.
+  return accessSettled ? defaultLandingPath(isOSS) : null;
 }

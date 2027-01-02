@@ -23,6 +23,20 @@ import {
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
 import {
+  OMEGA_SWITCH,
+  isOmegaConsoleEnabled,
+  omegaConsoleSwitch,
+} from "src/sections/omega/shell/flags";
+import {
+  GATEWAY_STATE,
+  gatewayProbeState,
+} from "src/sections/omega/shell/gatewayProbe";
+import {
+  PRODUCT,
+  readLastProduct,
+  resolveSectionLandingPath,
+} from "src/sections/omega/shell/products";
+import {
   consumeStoredReturnTo,
   isFalconRoute,
   resolvePostLoginTarget,
@@ -247,6 +261,29 @@ function Container({ children }) {
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
           router.replace(returnTo);
+          return;
+        }
+        const rememberedProduct = readLastProduct(user?.id);
+        const isOAuthDefaultPath =
+          pathname === "/" ||
+          pathname === "/dashboard" ||
+          pathname === "/dashboard/" ||
+          pathname === "/dashboard/develop";
+        if (
+          isOAuthDefaultPath &&
+          (rememberedProduct === PRODUCT.AI_GATEWAY ||
+            rememberedProduct === PRODUCT.OMEGA_CONSOLE)
+        ) {
+          const omegaPending =
+            omegaConsoleSwitch() === OMEGA_SWITCH.AUTO &&
+            gatewayProbeState() === GATEWAY_STATE.CHECKING;
+          const sectionTarget = resolveSectionLandingPath({
+            isOSS,
+            userId: user?.id,
+            omegaEnabled: isOmegaConsoleEnabled() || omegaPending,
+          });
+          localStorage.setItem("initial-render", "done");
+          router.replace(sectionTarget);
           return;
         }
       }

@@ -34,6 +34,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 
 vi.mock("src/sections/omega/shell/flags", () => ({
+  OMEGA_SWITCH: Object.freeze({ ON: "on", OFF: "off", AUTO: "auto" }),
   isOmegaConsoleEnabled: () => mockFlag.enabled,
   omegaConsoleSwitch: () => (mockFlag.enabled ? "on" : "off"),
 }));

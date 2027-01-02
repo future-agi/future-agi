@@ -13,11 +13,7 @@ import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 import ProductSwitcher from "./ProductSwitcher";
 import { OmegaConsoleChromeContext } from "./console-chrome";
-import {
-  CONSOLE_ACCESS,
-  isConsoleClosed,
-  useConsoleAccess,
-} from "./omega-access";
+import { CONSOLE_ACCESS, useConsoleAccess } from "./omega-access";
 import { rememberLastProductForPath } from "./products";
 import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
 import { useOmegaProductStatus } from "./useOmegaProducts";
@@ -41,13 +37,13 @@ export default function OmegaConsoleLayout({ children }) {
   const [frameShown, setFrameShown] = useState(false);
   const chrome = useMemo(() => ({ frameShown, setFrameShown }), [frameShown]);
 
-  // Record Omega Console as the user's last-opened section only when the
-  // Console is admitted and actually open (never when paused, unavailable, off,
-  // or closed to a Viewer/Operator).
+  // Record Omega Console as the user's last-opened section only once the
+  // embedded Console frame is actually shown for an admitted, allowed user
+  // (so failed connections, missing workspaces, or refusals never persist it).
   const consoleOpen =
+    frameShown &&
     consoleStatus === PRODUCT_STATUS.ADMITTED &&
-    !isConsoleClosed(consoleAccess) &&
-    (consoleAccess === CONSOLE_ACCESS.ALLOWED || frameShown);
+    consoleAccess === CONSOLE_ACCESS.ALLOWED;
 
   useEffect(() => {
     if (!consoleOpen) return;

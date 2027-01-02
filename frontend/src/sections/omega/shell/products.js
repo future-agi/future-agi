@@ -222,12 +222,17 @@ export function productForPath(pathname = "") {
   return PRODUCT.FUTURE_AGI;
 }
 
-// The last Future AGI page, kept in memory only, so "Future AGI" in the
-// switcher returns the user to where they were before opening the Console or
-// the AI Gateway.
-let lastHostPath = null;
+// The last Future AGI page, kept in memory per authenticated user ID so
+// "Future AGI" in the switcher returns the user to where they were before
+// opening the Console or the AI Gateway without leaking paths across accounts.
+const ANONYMOUS_HOST_PATH_KEY = "";
+const lastHostPaths = new Map();
 
-export function rememberHostPath(pathname) {
+function hostPathKey(userId) {
+  return normalizeUserId(userId) ?? ANONYMOUS_HOST_PATH_KEY;
+}
+
+export function rememberHostPath(pathname, userId = null) {
   if (
     !pathname ||
     isTransientLandingPath(pathname) ||
@@ -237,19 +242,19 @@ export function rememberHostPath(pathname) {
     return;
   }
   if (!startsWithSegment(pathname, "/dashboard")) return;
-  lastHostPath = pathname;
+  lastHostPaths.set(hostPathKey(userId), pathname);
 }
 
-export function hostReturnPath() {
-  return lastHostPath || FALLBACK_HOST_PATH;
+export function hostReturnPath(userId = null) {
+  return lastHostPaths.get(hostPathKey(userId)) || FALLBACK_HOST_PATH;
 }
 
 export function resetHostPathForTests() {
-  lastHostPath = null;
+  lastHostPaths.clear();
 }
 
-export function pathForProduct(productId) {
+export function pathForProduct(productId, userId = null) {
   if (productId === PRODUCT.OMEGA_CONSOLE) return CONSOLE_ROOT;
   if (productId === PRODUCT.AI_GATEWAY) return GATEWAY_ROOT;
-  return hostReturnPath();
+  return hostReturnPath(userId);
 }

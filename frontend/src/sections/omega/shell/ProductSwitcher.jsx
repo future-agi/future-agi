@@ -17,10 +17,8 @@ import { GatewayIcon } from "src/sections/gateway/shell/gateway-icons";
 
 import { InboxCount, TriggerDot } from "./ConsoleSwitcherParts";
 import { inboxLabel, useConsoleInbox } from "./console-inbox";
-import { isOmegaConsoleEnabled } from "./flags";
 import { OmegaIcon } from "./icons";
 import {
-  CONSOLE_ACCESS,
   isConsoleClosed,
   useConsoleAccess,
   VIEWER_SWITCHER_DETAIL,
@@ -225,17 +223,16 @@ export default function ProductSwitcher({
   const choose = (productId) => {
     setOpen(false);
     if (productId === current) return;
+    // Persist Future AGI and AI Gateway immediately on switcher selection.
+    // Omega Console is persisted only by OmegaConsoleLayout once the frame is
+    // actually connected for an admitted, allowed user.
     if (
       productId === PRODUCT.FUTURE_AGI ||
-      productId === PRODUCT.AI_GATEWAY ||
-      (productId === PRODUCT.OMEGA_CONSOLE &&
-        isOmegaConsoleEnabled() &&
-        consoleStatus === PRODUCT_STATUS.ADMITTED &&
-        access === CONSOLE_ACCESS.ALLOWED)
+      productId === PRODUCT.AI_GATEWAY
     ) {
       writeLastProduct(user?.id, productId);
     }
-    navigate(pathForProduct(productId));
+    navigate(pathForProduct(productId, user?.id));
   };
 
   const trigger = collapsed ? (

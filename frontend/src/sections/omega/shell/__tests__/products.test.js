@@ -90,7 +90,7 @@ describe("product routing", () => {
     expect(isOmegaShellPath("/dashboard/console/inbox")).toBe(true);
   });
 
-  it("returns to the last Future AGI page, never to a Console or transient landing page", () => {
+  it("returns to the last Future AGI page, never to a Console or transient landing page, isolated per user", () => {
     expect(hostReturnPath()).toBe("/dashboard/develop");
     rememberHostPath("/dashboard/observe");
     rememberHostPath("/dashboard/home");
@@ -100,6 +100,18 @@ describe("product routing", () => {
     expect(hostReturnPath()).toBe("/dashboard/observe");
     expect(pathForProduct(PRODUCT.FUTURE_AGI)).toBe("/dashboard/observe");
     expect(pathForProduct(PRODUCT.OMEGA_CONSOLE)).toBe("/dashboard/console");
+
+    rememberHostPath("/dashboard/evaluations", "user-a");
+    rememberHostPath("/dashboard/prompts", "user-b");
+    expect(hostReturnPath("user-a")).toBe("/dashboard/evaluations");
+    expect(pathForProduct(PRODUCT.FUTURE_AGI, "user-a")).toBe(
+      "/dashboard/evaluations",
+    );
+    expect(hostReturnPath("user-b")).toBe("/dashboard/prompts");
+    expect(pathForProduct(PRODUCT.FUTURE_AGI, "user-b")).toBe(
+      "/dashboard/prompts",
+    );
+    expect(hostReturnPath("user-c")).toBe("/dashboard/develop");
   });
 
   it("scopes remembered last-opened product per user ID and validates values strictly", () => {

@@ -109,7 +109,8 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     ]);
   });
 
-  it("lists Omega Console, navigates cleanly, and remembers the selection for an admitted user", async () => {
+  it("lists Omega Console and navigates cleanly without prematurely persisting Omega Console on click", async () => {
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     Object.assign(capState, {
       data: { features: { omega_console: { allowed: true } } },
       isLoading: false,
@@ -119,7 +120,9 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));
     expect(location.pathname).toBe("/dashboard/console");
-    expect(readLastProduct("user-1")).toBe(PRODUCT.OMEGA_CONSOLE);
+    // Omega Console is persisted only once OmegaConsoleLayout confirms the
+    // embedded frame is connected for an allowed user.
+    expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
   });
 
   it("remembers AI Gateway and Future AGI on switcher click", async () => {
@@ -138,7 +141,7 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     expect(readLastProduct("user-1")).toBe(PRODUCT.FUTURE_AGI);
   });
 
-  it("never records Omega Console on click for a Viewer or when Console is paused", async () => {
+  it("never records Omega Console on click for a Viewer", async () => {
     writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     Object.assign(capState, {
       data: { features: { omega_console: { allowed: true } } },
@@ -149,12 +152,14 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     accessState.wsLevel = 1;
     accessState.currentWorkspaceRole = "workspace_viewer";
 
-    const viewerView = renderSwitcher("/dashboard/gateway");
+    renderSwitcher("/dashboard/gateway");
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));
     expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
-    viewerView.unmount();
+  });
 
+  it("never records Omega Console on click when Console is paused", async () => {
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     accessState.orgLevel = 15;
     accessState.wsLevel = 8;
     accessState.currentWorkspaceRole = null;
@@ -167,6 +172,7 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
       isLoading: false,
       isError: false,
     });
+
     renderSwitcher("/dashboard/gateway");
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));

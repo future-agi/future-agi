@@ -119,16 +119,20 @@ describe("Router root with a stored post-login path", () => {
     ).toBeTruthy();
   });
 
-  it("holds / while auth startup is still loading so the user's remembered section is not bypassed", () => {
+  it("holds / while auth startup is still loading (including 429/5xx recovery) so the remembered section is not bypassed", () => {
     authState.user = null;
     authState.authenticated = false;
     authState.unauthenticated = false;
     authState.loading = true;
+    authState.startupWait = 5000;
+    authState.startupUnavailable = { waitMs: 5000, retrying: false };
     writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
 
     renderRootAs("cloud");
 
     expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    delete authState.startupWait;
+    delete authState.startupUnavailable;
   });
 
   it("sends a signed-out visitor on / directly to sign-in without a default returnTo", async () => {

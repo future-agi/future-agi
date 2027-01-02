@@ -182,6 +182,20 @@ describe("PostLoginLanding default and last-section routing", () => {
     });
   });
 
+  it("waits rather than navigating when remembered Omega Console role access is still UNKNOWN", async () => {
+    writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
+    mockUseConsoleAccess.mockReturnValue({
+      access: CONSOLE_ACCESS.UNKNOWN,
+      refusedByExchange: false,
+      workspaceId: "ws-1",
+    });
+
+    render(<PostLoginLanding />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("navigates straight to AI Gateway without waiting on Omega capabilities loading", async () => {
     writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     mockUseOmegaProductStatus.mockReturnValue(PRODUCT_STATUS.LOADING);
