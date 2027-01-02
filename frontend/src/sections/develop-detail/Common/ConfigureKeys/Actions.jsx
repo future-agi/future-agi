@@ -5,7 +5,7 @@ import PropTypes from "prop-types";
 
 export default function Actions({ onEditClick, onDeleteClick }) {
   return (
-    <Stack direction={"row"} alignItems={"center"} gap={1}>
+    <Stack direction={"row"} alignItems={"center"} gap={1} sx={{ flexShrink: 0 }}>
       <IconButton
         sx={{
           color: "text.primary",
@@ -20,8 +20,8 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           // @ts-ignore
           src="/assets/icons/ic_edit.svg"
           sx={{
-            height: "18px",
-            width: "18px",
+            height: "16px",
+            width: "16px",
           }}
         />
       </IconButton>
@@ -39,8 +39,8 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           // @ts-ignore
           src="/assets/icons/ic_delete.svg"
           sx={{
-            height: "18px",
-            width: "18px",
+            height: "16px",
+            width: "16px",
           }}
         />
       </IconButton>

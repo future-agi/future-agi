@@ -43,7 +43,14 @@ const RunFirstExperiment = ({ setCurrentLabel }) => {
 
   return (
     <Box sx={{ width: "100%" }}>
-      <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 2,
+        }}
+      >
         <HeaderContent
           title="Run your first experiment"
           description="Run an experiment on a dataset to compare prompts and models side by side and keep the one that works best."

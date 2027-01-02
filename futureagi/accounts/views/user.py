@@ -980,31 +980,39 @@ def get_user_checks(user, *, organization=None, workspace=None):
         return dict.fromkeys(_CHECK_NAMES, False)
     organization_id = organization.pk
 
-    keys_qs = ApiKey.no_workspace_objects.filter(user=user)
+    # Provider keys are organization/workspace credentials (matching
+    # GetProviderStatusView and runtime key resolution), not per-user records.
+    keys_qs = ApiKey.no_workspace_objects.filter(organization_id=organization_id)
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
     evaluations_qs = UserEvalMetric.no_workspace_objects.filter(user=user)
     experiments_qs = ExperimentsTable.no_workspace_objects.filter(user=user)
     observe_qs = Project.no_workspace_objects.filter(trace_type="observe", user=user)
 
     if organization_id:
-        keys_qs = keys_qs.filter(organization_id=organization_id)
         datasets_qs = datasets_qs.filter(organization_id=organization_id)
         evaluations_qs = evaluations_qs.filter(organization_id=organization_id)
         experiments_qs = experiments_qs.filter(dataset__organization_id=organization_id)
         observe_qs = observe_qs.filter(organization_id=organization_id)
 
-    keys_qs = _workspace_scope_queryset(
-        keys_qs, workspace, organization_id=organization_id
-    )
+    if workspace is not None:
+        keys_qs = keys_qs.filter(
+            _workspace_scope_q(workspace, organization_id=organization_id)
+            | Q(workspace__isnull=True, organization_id=organization_id)
+        )
     has_provider_key = keys_qs.exists()
     if not has_provider_key and organization_id:
         from agentcc.models.provider_credential import AgentccProviderCredential
 
-        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+        gateway_qs = AgentccProviderCredential.no_workspace_objects.filter(
             organization_id=organization_id,
             is_active=True,
             deleted=False,
-        ).exists()
+        )
+        if workspace is not None:
+            gateway_qs = gateway_qs.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+        has_provider_key = gateway_qs.exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )

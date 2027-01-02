@@ -63,12 +63,25 @@ const KeySection = ({ setCurrentLabel }) => {
 
   return (
     <Box>
-      <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 2,
+          flexWrap: "wrap",
+        }}
+      >
         <HeaderContent
           title="Add model provider keys"
           description="Optional. Lets you run prompts, evals and experiments in Future AGI with your own OpenAI, Anthropic or other keys."
         />
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ flexShrink: 0 }}
+        >
           <Button
             variant="outlined"
             size="small"
@@ -112,18 +125,21 @@ const KeySection = ({ setCurrentLabel }) => {
         sx={LOCKABLE_SX}
       >
       <Box
+        data-testid="provider-cards-grid"
         sx={{
           border: "1px solid",
           borderColor: "divider",
           borderRadius: "8px",
-          padding: "13px",
-          marginTop: "20px",
+          p: 2,
+          mt: 2,
           display: "grid",
           // One card a row on a phone, two side by side from sm up.
           gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-          gap: "18px 13px",
-          overflow: "auto",
-          height: "330px",
+          gap: 1.5,
+          alignContent: "start",
+          overflowY: "auto",
+          maxHeight: "436px",
+          scrollbarGutter: "stable",
         }}
       >
         {providersFailed ? (
@@ -205,11 +221,7 @@ const KeySection = ({ setCurrentLabel }) => {
             onClick={() => handleDeleteApiKey()}
             sx={{ color: "common.white" }}
             startIcon={
-              <SvgColor
-                width={14}
-                sx={{ mt: -0.5 }}
-                src={"/assets/icons/ic_delete.svg"}
-              />
+              <SvgColor width={14} src={"/assets/icons/ic_delete.svg"} />
             }
           >
             Delete

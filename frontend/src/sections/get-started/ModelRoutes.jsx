@@ -50,6 +50,8 @@ const ModelRoutes = ({ sentence, onAddProviderKey, inKeyCards = false }) => {
           type="button"
           variant="s2"
           fontWeight={"fontWeightMedium"}
+          color="text.link"
+          underline="always"
           onClick={onAddProviderKey}
           sx={{ verticalAlign: "baseline" }}
         >
@@ -66,6 +68,8 @@ const ModelRoutes = ({ sentence, onAddProviderKey, inKeyCards = false }) => {
         component={RouterLink}
         href={CREATE_GATEWAY_KEY_PATH}
         fontWeight={"fontWeightMedium"}
+        color="text.link"
+        underline="always"
       >
         Create a Gateway API key
       </Link>

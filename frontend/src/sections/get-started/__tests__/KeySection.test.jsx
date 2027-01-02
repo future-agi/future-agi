@@ -104,4 +104,27 @@ describe("Get Started KeySection & provider list filtering", () => {
     expect(screen.getByTestId("key-card-openai")).toBeInTheDocument();
     expect(screen.queryByTestId("key-card-palm")).not.toBeInTheDocument();
   });
+
+  it("uses maxHeight and vertical overflow on the provider cards grid instead of a cramped fixed 330px height", () => {
+    mockUseApiKeysStatus.mockReturnValue({
+      isFetching: false,
+      data: [
+        { provider: "openai", display_name: "OpenAI", type: "text", hasKey: true },
+        { provider: "anthropic", display_name: "Anthropic", type: "text", hasKey: false },
+      ],
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <KeySection setCurrentLabel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const grid = screen.getByTestId("provider-cards-grid");
+    expect(grid).toHaveStyle({
+      maxHeight: "436px",
+      overflowY: "auto",
+    });
+    expect(grid).not.toHaveStyle({ height: "330px" });
+  });
 });
