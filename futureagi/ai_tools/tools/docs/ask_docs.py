@@ -5,6 +5,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 from ai_tools.tools.docs._proxy import call_docs_agent
+from ai_tools.tools.docs._public_docs import find_public_pages
 
 logger = structlog.get_logger(__name__)
 
@@ -34,14 +35,7 @@ class AskDocsTool(BaseTool):
                 {"question": params.question},
             )
             if result is None:
-                return ToolResult(
-                    content=(
-                        "Documentation assistant is currently unavailable. "
-                        "Please try again later or visit https://docs.futureagi.com"
-                    ),
-                    is_error=True,
-                    error_code="SERVICE_UNAVAILABLE",
-                )
+                return find_public_pages(params.question, limit=10)
             return ToolResult(content=result, data={"source": "docs-agent"})
         except Exception as e:
             logger.error("ask_docs_error", error=str(e))

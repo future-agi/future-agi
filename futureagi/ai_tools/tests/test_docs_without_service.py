@@ -1,0 +1,256 @@
+"""The docs tools on a server without the documentation service.
+
+Only the network is replaced: the docs service refuses the connection, as on a
+self-hosted install, and the public docs site answers from ``site``.
+"""
+
+import httpx
+import pytest
+
+from ai_tools.base import ToolContext
+from ai_tools.tools.docs import _proxy, _public_docs
+from ai_tools.tools.docs.ask_docs import AskDocsInput, AskDocsTool
+from ai_tools.tools.docs.get_page import GetPageInput, GetPageTool
+from ai_tools.tools.docs.search_docs import SearchDocsInput, SearchDocsTool
+from tfc.utils.ssrf_guard import SsrfResponse
+
+CONTEXT = ToolContext(user=None, organization=None, workspace=None)
+BASE = "https://docs.futureagi.com"
+INDEX = f"""# Future AGI Documentation
+
+> Documentation for AI agents.
+
+- [Overview]({BASE}/docs): The platform for AI agents.
+- [Setup alerts]({BASE}/docs/observe/guides/setup-alerts): Choose how to hear about slow spans: by email or in Slack.
+- [Datasets [beta]]({BASE}/docs/dataset/overview): Rows and columns for your tests.
+- [Helm (Kubernetes)]({BASE}/docs/self-hosting/helm)
+- [Elsewhere](https://example.com/docs/alerts): Alerts of another site.
+"""
+PAGE = """<html><body><nav>Site menu</nav><article data-pagefind-body>
+<nav data-pagefind-ignore>Home / Guides</nav>
+<header><h1>Setup alerts</h1><span class="sr-only" hidden>search words</span></header>
+<p>An alert can
+post to <a href="/docs/slack">Slack</a>.</p><h2>Steps</h2>
+<ol><li>Open <strong>Alerts</strong></li><li>Click <em>New</em></li></ol>
+<button>Copy</button><script>track()</script>
+<pre data-language="python"><code><span>    def send():</span>
+<span>        return 1</span></code></pre>
+<table><tr><th>Name</th><th>Use</th></tr><tr><td>a</td><td>b</td></tr></table>
+</article><aside>On this page</aside></body></html>"""
+
+
+@pytest.fixture
+def site(monkeypatch):
+    """Addresses the public docs site answers; ``requested`` lists every request."""
+
+    class Site(dict):
+        requested: list[str] = []
+
+    pages = Site({f"{BASE}/llms.txt": INDEX})
+    pages.requested = []
+
+    def safe_fetch(url, **options):
+        pages.requested.append(url)
+        assert options["allowed_hosts"] == {"docs.futureagi.com"}
+        assert options["allowed_schemes"] == {"https"}
+        assert options["total_timeout"] <= 5
+        if url not in pages:
+            raise ValueError("Cannot access URL: no route")
+        return SsrfResponse(200, {}, pages[url].encode(), url)
+
+    def refuse(request):
+        raise httpx.ConnectError("Name or service not known", request=request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        _proxy.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(refuse), **kwargs),
+    )
+    monkeypatch.setattr(_proxy, "_pool", _proxy.MCPSessionPool())
+    monkeypatch.setattr(_public_docs, "safe_fetch", safe_fetch)
+    monkeypatch.setattr(_public_docs, "_index", _public_docs._PageIndex())
+    monkeypatch.delenv(_public_docs.DISABLED_ENV, raising=False)
+    return pages
+
+
+def _search(query="slack alerts", limit=5):
+    return SearchDocsTool().execute(SearchDocsInput(query=query, limit=limit), CONTEXT)
+
+
+def _ask(question="How do I get an alert in Slack?"):
+    return AskDocsTool().execute(AskDocsInput(question=question), CONTEXT)
+
+
+def _read(path):
+    return GetPageTool().execute(GetPageInput(path=path), CONTEXT)
+
+
+@pytest.mark.parametrize("call", [_search, _ask])
+def test_a_question_gets_a_list_of_pages_that_says_it_is_one(site, call):
+    result = call()
+
+    assert result.is_error is False
+    assert result.data == {"source": "docs-index"}
+    assert "a list of pages and not an answer" in result.content
+    assert (
+        f"### 1. Setup alerts\n**Link:** {BASE}/docs/observe/guides/setup-alerts"
+        in result.content
+    )
+    assert "by email or in Slack" in result.content
+    assert "try again later" not in result.content.lower()
+    assert "example.com" not in result.content
+
+
+def test_the_question_never_leaves_the_server(site):
+    _search("private project apollo alert")
+    _ask("Why does customer Acme get an alert?")
+    _read("observe/apollo?customer=acme")
+
+    assert site.requested == [f"{BASE}/llms.txt"]
+
+
+def test_the_list_is_downloaded_once_and_again_when_it_is_old(site, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
+    _search()
+    _search("datasets")
+    assert len(site.requested) == 1
+
+    now[0] += _public_docs.INDEX_TTL_SECONDS
+    del site[f"{BASE}/llms.txt"]
+    result = _search()
+
+    assert len(site.requested) == 2
+    assert "Setup alerts" in result.content  # the last good copy stays
+
+
+def test_a_failed_download_is_not_repeated_for_every_question(site, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
+    index = site.pop(f"{BASE}/llms.txt")
+    _search()
+    _search()
+    assert len(site.requested) == 1
+
+    site[f"{BASE}/llms.txt"] = index
+    now[0] += _public_docs.INDEX_RETRY_SECONDS
+    assert _search().is_error is False
+
+
+@pytest.mark.parametrize(
+    "call", [_search, _ask, lambda: _read("observe/guides/setup-alerts")]
+)
+def test_without_any_access_the_message_is_honest(site, call):
+    del site[f"{BASE}/llms.txt"]
+
+    result = call()
+
+    assert result.is_error is True
+    assert result.error_code == "SERVICE_UNAVAILABLE"
+    assert "no access to the Future AGI documentation" in result.content
+    assert BASE in result.content
+    assert "try again" not in result.content.lower()
+
+
+def test_an_install_can_switch_the_public_site_off(site, monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_PUBLIC_DOCS_DISABLED", "true")
+
+    assert _search().is_error is True
+    assert _read("observe/guides/setup-alerts").is_error is True
+    assert site.requested == []
+
+
+def test_words_match_in_other_forms_and_titles_count_most(site):
+    assert "### 1. Setup alerts" in _search("alerting").content
+    assert "### 1. Datasets [beta]" in _search("dataset").content
+    assert "### 1. Helm (Kubernetes)" in _search("How do I use Helm?").content
+
+
+@pytest.mark.parametrize("query", ["zebra", "how do I", "???", ""])
+def test_a_query_without_a_match_says_so(site, query):
+    result = _search(query)
+
+    assert result.is_error is False
+    assert result.content.startswith("No documentation page has these words")
+
+
+@pytest.mark.parametrize(("limit", "pages"), [(1, 1), (0, 1), (-3, 1), (500, 2)])
+def test_the_limit_is_kept(site, limit, pages):
+    content = _search("alerts datasets", limit).content
+    assert content.count("**Link:**") == pages
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "observe/guides/setup-alerts",
+        "docs/observe/guides/setup-alerts.mdx",
+        "/docs/observe/guides/setup-alerts/",
+        f"{BASE}/docs/observe/guides/setup-alerts/#steps",
+        "docs.futureagi.com/docs/observe/guides/setup-alerts?x=1",
+    ],
+)
+def test_a_page_is_read_from_the_docs_site(site, path):
+    site[f"{BASE}/docs/observe/guides/setup-alerts"] = PAGE
+
+    result = _read(path)
+
+    assert result.is_error is False
+    assert result.data == {"source": "docs-site"}
+    assert result.content == (
+        f"**Link:** {BASE}/docs/observe/guides/setup-alerts\n\n"
+        "# Setup alerts\n\n"
+        "An alert can post to Slack.\n\n"
+        "## Steps\n\n"
+        "- Open Alerts\n"
+        "- Click New\n\n"
+        "```python\n    def send():\n        return 1\n```\n\n"
+        "Name | Use |\na | b |"
+    )
+
+
+@pytest.mark.parametrize("path", ["docs", "", "index", "docs/index.mdx", BASE])
+def test_the_first_page_has_many_names(site, path):
+    site[f"{BASE}/docs"] = "<article><h1>Overview</h1></article>"
+
+    assert "# Overview" in _read(path).content
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "observe/no-such-page",
+        "https://example.com/docs/observe/guides/setup-alerts",
+        "https://docs.futureagi.com.example.com/docs",
+        "https://docs.futureagi.com@example.com/docs",
+        "../../etc/passwd",
+    ],
+)
+def test_only_a_listed_page_is_requested(site, path):
+    result = _read(path)
+
+    assert result.is_error is True
+    assert result.error_code == "NOT_FOUND"
+    assert site.requested == [f"{BASE}/llms.txt"]
+
+
+@pytest.mark.parametrize("html", [None, "<html><body>Moved</body></html>"])
+def test_a_page_that_cannot_be_read_names_its_link(site, html):
+    if html:
+        site[f"{BASE}/docs/self-hosting/helm"] = html
+
+    result = _read("self-hosting/helm")
+
+    assert result.is_error is True
+    assert f"{BASE}/docs/self-hosting/helm" in result.content
+    assert "try again" not in result.content.lower()
+
+
+def test_a_very_long_page_is_cut_with_a_link(site):
+    site[f"{BASE}/docs"] = f"<article><p>{'word ' * 20_000}</p></article>"
+
+    content = _read("docs").content
+
+    assert len(content) < _public_docs.MAX_PAGE_CHARS + 200
+    assert content.endswith(f"(The page is longer: {BASE}/docs)")

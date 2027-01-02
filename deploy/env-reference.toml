@@ -3693,6 +3693,12 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     text = "`True` uses litellm's bundled model price list instead of downloading it. Helm: on with `global.airgap`."
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_PUBLIC_DOCS_DISABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` stops Falcon AI from reading `https://docs.futureagi.com`. Otherwise, when you ask about the product, your server reads the site's list of pages (`llms.txt`), searches it itself and reads the pages it needs; the question is never sent. Helm: on with `global.airgap`."
+
+    [[part.section.row]]
     keys = ["HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"]
     default = "unset"
     setups = ["S", "D", "H"]
