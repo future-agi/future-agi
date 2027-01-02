@@ -40,6 +40,7 @@ from agentcc.views.account_pools import (
     _proxy_headers,
     _verified_caller_context,
 )
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 
 _RANGE_DELTAS = {
@@ -388,6 +389,10 @@ class AccountPoolsAnalyticsView(APIView):
         if err is not None:
             return err
         org_id, caller_user_id, role = caller
+        # Only an Owner or Admin reads other people's calls. A workspace-bound key
+        # never acts with that role, so it reads its own user's calls.
+        if _is_workspace_bound_key(request):
+            role = "member"
         params = request.query_params
 
         range_key = (params.get("range") or "7d").strip().lower()
