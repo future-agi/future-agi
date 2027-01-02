@@ -2,13 +2,12 @@
 Ground truth file parser — handles CSV, Excel (XLS/XLSX), and JSON uploads.
 """
 
-import csv
-import io
 import json
 from itertools import zip_longest
 
 import structlog
 
+from model_hub.utils.file_reader import FileProcessingError, FileProcessor
 from model_hub.utils.spreadsheet_reader import bounded_rows, open_upload_workbook
 
 logger = structlog.get_logger(__name__)
@@ -45,24 +44,16 @@ def parse_ground_truth_file(file_obj, file_name: str) -> tuple[list[str], list[d
 
 
 def _parse_csv(file_obj) -> tuple[list[str], list[dict]]:
-    content = file_obj.read()
-    if isinstance(content, bytes):
-        content = content.decode("utf-8-sig")  # Handle BOM
-
-    reader = csv.DictReader(io.StringIO(content))
-    columns = reader.fieldnames
-    if not columns:
-        raise ValueError("CSV file has no headers.")
-
-    columns = [c.lstrip("\ufeff").strip() for c in columns]
-    data = []
-    for row in reader:
-        cleaned = {k.lstrip("\ufeff").strip(): v for k, v in row.items() if k}
-        data.append(cleaned)
-
-    if not data:
-        raise ValueError("CSV file has headers but no data rows.")
-
+    """Read as a dataset's CSV is: the same encodings, separators and refusals."""
+    try:
+        frame = FileProcessor._read_file(file_obj, ".csv")
+    except FileProcessingError as exc:
+        raise ValueError(str(exc)) from exc
+    columns = [name.strip() for name in frame.columns]
+    data = [
+        {name: value for name, value in zip(columns, row, strict=True) if name}
+        for row in frame.to_numpy().tolist()
+    ]
     return columns, data
 
 

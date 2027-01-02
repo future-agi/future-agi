@@ -189,6 +189,52 @@ describe("Ground Truth upload feedback", () => {
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
+  // "Frage;Antwort" and "Größe?;5 €" as Excel writes them in Germany.
+  const HEADER = [..."Frage;Antwort\r\n"].map((c) => c.charCodeAt(0));
+  const ROW = [0x47, 0x72, 0xf6, 0xdf, 0x65, 0x3f, 0x3b, 0x35, 0x20, 0x80];
+  const excelFile = (...bytes) =>
+    new File([Uint8Array.from(bytes)], "antworten.csv", { type: "text/csv" });
+
+  it("sends the rows of a CSV from Excel with every character", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([excelFile(...HEADER, ...ROW)]);
+    const upload = await screen.findByRole("button", { name: "Upload" });
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.click(upload);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["Frage", "Antwort"],
+      data: [{ Frage: "Größe?", Antwort: "5 €" }],
+    });
+  });
+
+  it.each([
+    [
+      "a character it cannot read",
+      [...ROW, 0x81],
+      /^Line 2 of the file has a character that can't be read\./,
+    ],
+    [
+      "a row with a value too many",
+      [...ROW, 0x3b, 0x31],
+      /^CSV rows have inconsistent column counts.* Line 2: Expected 2 values, found 3\.$/,
+    ],
+  ])(
+    "says why a CSV with %s is not uploaded",
+    async (_case, bytes, message) => {
+      renderDrawer();
+
+      drop([excelFile(...HEADER, ...bytes)]);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+      expect(mocks.post).not.toHaveBeenCalled();
+    },
+  );
+
   it("says a dropped JSON file is not valid JSON and keeps Upload disabled", async () => {
     renderDrawer();
 

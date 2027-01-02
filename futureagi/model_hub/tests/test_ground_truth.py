@@ -174,6 +174,35 @@ class TestGroundTruthUploadAPI:
         assert result["row_count"] == 2
         assert set(result["columns"]) == {"question", "answer", "score"}
 
+    def test_upload_csv_file_from_excel(self, auth_client, eval_template):
+        csv_file = io.BytesIO("Frage;Antwort\r\nGröße?;5,00 €\r\n\r\n".encode("cp1252"))
+        csv_file.name = "antworten.csv"
+
+        response = auth_client.post(
+            self._url(eval_template.id),
+            {"file": csv_file, "name": "excel"},
+            format="multipart",
+        )
+
+        assert response.status_code == 200, response.data
+        stored = EvalGroundTruth.objects.get(id=response.data["result"]["id"])
+        assert stored.columns == ["Frage", "Antwort"]
+        assert stored.data == [{"Frage": "Größe?", "Antwort": "5,00 €"}]
+
+    def test_upload_csv_file_that_cannot_be_read(self, auth_client, eval_template):
+        csv_file = io.BytesIO("Frage,Antwort\nGröße?,".encode() + b"\xc3\n")
+        csv_file.name = "antworten.csv"
+
+        response = auth_client.post(
+            self._url(eval_template.id),
+            {"file": csv_file, "name": "damaged"},
+            format="multipart",
+        )
+
+        assert response.status_code == 400, response.data
+        assert response.data["message"].startswith("Line 2 of the file ")
+        assert "UTF-8" in response.data["message"]
+
     def test_upload_csv_file_with_multipart_json_mapping(
         self, auth_client, eval_template
     ):
