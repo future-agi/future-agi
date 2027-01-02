@@ -40,7 +40,7 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
-import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
+import { replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
@@ -976,9 +976,18 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
       onPermanentError: (e) => {
         logger.error("Failed to update cell:", e);
         display.failed();
-        // Surface the backend's own refusal sentence cleanly (schema_mismatch,
-        // invalid type/URL/file, etc.), falling back to generic copy otherwise.
-        const rawReason = refusalSentence(e, "");
+        // Surface only structured server error fields (schema_mismatch,
+        // invalid type/URL/file, etc.); never surface generic client errors
+        // like Error("Network Error").
+        const candidate =
+          e?.result ??
+          e?.response?.data?.result ??
+          e?.response?.data?.message ??
+          e?.response?.data?.detail;
+        const rawReason =
+          typeof candidate === "string" && candidate.trim()
+            ? candidate.trim()
+            : "";
         const reason = rawReason
           ? /[.!?]$/.test(rawReason)
             ? rawReason

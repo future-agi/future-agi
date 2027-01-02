@@ -1258,21 +1258,27 @@ def determine_data_type(column_values):
                 return DataTypeChoices.ARRAY.value
         return DataTypeChoices.JSON.value
 
-    # 4. Drop nulls BEFORE stringifying so NaN/None do not become "nan"/"None".
-    non_null_strs = [str(v) for v in non_null if str(v) != ""]
+    # 4. Preserve origin/dev stringification for primitive type checks (Step 5)
+    # so sparse big-integer columns stored as object strings with NaN gaps
+    # continue to classify as FLOAT (matching pandas float64), while media/URL/
+    # datetime/array/JSON checks (Steps 6-10) drop nulls before stringifying so
+    # sparse document/image/audio URL columns do not fail on "None"/"nan".
+    raw_str_values = [v for v in column_values.astype(str).dropna() if v]
 
     # 5. Check for string representations of primitive types (from CSV)
     # Boolean strings: "true", "false", "True", "False", etc.
-    if _is_boolean_string_column(non_null_strs):
+    if _is_boolean_string_column(raw_str_values):
         return DataTypeChoices.BOOLEAN.value
 
     # Integer strings: "123", "456", etc.
-    if _is_integer_string_column(non_null_strs):
+    if _is_integer_string_column(raw_str_values):
         return DataTypeChoices.INTEGER.value
 
     # Float strings: "123.45", "67.89", etc.
-    if _is_float_string_column(non_null_strs):
+    if _is_float_string_column(raw_str_values):
         return DataTypeChoices.FLOAT.value
+
+    non_null_strs = [str(v) for v in non_null if str(v) != ""]
 
     # 6. Check for image/audio data URLs and base64
     if _check_media_strings(non_null_strs, "image"):

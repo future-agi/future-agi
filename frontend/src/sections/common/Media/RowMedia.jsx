@@ -71,6 +71,7 @@ export default function RowMedia({
             size="row"
             columnType={columnMediaType(dataType)}
             fileName={fileName}
+            inlineUnknownPdf={open}
             maxHeight={open ? OPEN_MAX : maxHeight - CAPTION}
           />
         </Box>

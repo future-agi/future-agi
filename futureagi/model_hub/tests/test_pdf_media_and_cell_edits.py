@@ -1100,20 +1100,13 @@ class TestColumnTypeValidationAndConversionMedia:
                 "model_hub.views.develop_dataset.upload_document_to_s3",
                 return_value="https://storage.test/documents/ds-1/x.pdf",
             ),
-            patch(
-                "model_hub.views.develop_dataset.upload_image_to_s3",
-                side_effect=[
-                    "https://storage.test/images/ds-1/1.png",
-                    "https://storage.test/images/ds-1/2.png",
-                ],
-            ),
         ):
             doc_val = resolver(0, doc_col, "https://example.com/guide.pdf")
             doc_infos = json.loads(resolver.value_infos(0, doc_col))
             imgs_val = resolver(
                 0,
                 imgs_col,
-                "https://example.com/1.png, https://example.com/2.png",
+                "https://example.test/1.png, https://example.test/2.png",
             )
 
         assert doc_val == "https://storage.test/documents/ds-1/x.pdf"
@@ -1122,8 +1115,8 @@ class TestColumnTypeValidationAndConversionMedia:
             "document_name": "guide.pdf",
         }
         assert json.loads(imgs_val) == [
-            "https://storage.test/images/ds-1/1.png",
-            "https://storage.test/images/ds-1/2.png",
+            "https://example.test/1.png",
+            "https://example.test/2.png",
         ]
 
     def test_add_data_rows_prepare_supports_images_and_clean_document_name(self):
@@ -1135,22 +1128,16 @@ class TestColumnTypeValidationAndConversionMedia:
                 {"column_name": "doc", "value": _pdf_data_uri("invoice.pdf")},
                 {
                     "column_name": "imgs",
-                    "value": '["https://example.com/a.png", "https://example.com/b.png"]',
+                    "value": [
+                        "https://example.test/a.png",
+                        "https://example.test/b.png",
+                    ],
                 },
             ]
         }
-        with (
-            patch(
-                "model_hub.views.develop_dataset.upload_document_to_s3",
-                return_value="https://storage.test/documents/ds/inv.pdf",
-            ),
-            patch(
-                "model_hub.views.develop_dataset.upload_image_to_s3",
-                side_effect=[
-                    "https://storage.test/images/ds/a.png",
-                    "https://storage.test/images/ds/b.png",
-                ],
-            ),
+        with patch(
+            "model_hub.views.develop_dataset.upload_document_to_s3",
+            return_value="https://storage.test/documents/ds/inv.pdf",
         ):
             prepared = AddDataRowsView._prepare_row_cells(
                 dataset, "ds", [doc_col, imgs_col], row_data
@@ -1162,6 +1149,6 @@ class TestColumnTypeValidationAndConversionMedia:
             "document_name": "invoice.pdf",
         }
         assert json.loads(prepared[1][1]) == [
-            "https://storage.test/images/ds/a.png",
-            "https://storage.test/images/ds/b.png",
+            "https://example.test/a.png",
+            "https://example.test/b.png",
         ]

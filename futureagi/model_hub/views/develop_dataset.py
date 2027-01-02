@@ -399,7 +399,6 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
-from model_hub.utils.image_utils import parse_image_urls
 from model_hub.utils.kb_helpers import (
     cancel_kb_ingestion_workflow,
     schedule_dataset_kb_ingestion_on_commit,
@@ -462,6 +461,7 @@ from tfc.utils.functions import (
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
+    OwnStorageAudioRefused,
     download_json_from_s3,
     emit_kb_storage_usage,
     get_compare_local_dir,
@@ -1279,7 +1279,6 @@ class AddRowsFromFile(CreateAPIView):
 
         _MEDIA_IMPORT_TYPES = (
             DataTypeChoices.IMAGE.value,
-            DataTypeChoices.IMAGES.value,
             DataTypeChoices.AUDIO.value,
             DataTypeChoices.DOCUMENT.value,
         )
@@ -1297,23 +1296,7 @@ class AddRowsFromFile(CreateAPIView):
                 kind = column.data_type
                 bucket = os.getenv("S3_FOR_DATA") or UPLOAD_BUCKET_NAME
                 try:
-                    if kind == DataTypeChoices.IMAGES.value:
-                        raw_urls = (
-                            [str(v).strip() for v in value if str(v).strip()]
-                            if isinstance(value, list)
-                            else parse_image_urls(str(value))
-                        )
-                        uploaded_urls = []
-                        for raw_url in raw_urls:
-                            _maybe_validate(raw_url, "image")
-                            key = f"images/{dataset_id}/{uuid.uuid4()}"
-                            uploaded_urls.append(
-                                upload_image_to_s3(raw_url, bucket, key)
-                            )
-                        values[cache_key] = (
-                            json.dumps(uploaded_urls) if uploaded_urls else None
-                        )
-                    elif kind == DataTypeChoices.DOCUMENT.value:
+                    if kind == DataTypeChoices.DOCUMENT.value:
                         raw_doc = str(value).strip()
                         _maybe_validate(raw_doc, "document")
                         key = f"documents/{dataset_id}/{uuid.uuid4()}"
@@ -1398,7 +1381,6 @@ class AddRowsFromFile(CreateAPIView):
             and col.data_type
             in (
                 DataTypeChoices.IMAGE.value,
-                DataTypeChoices.IMAGES.value,
                 DataTypeChoices.AUDIO.value,
                 DataTypeChoices.DOCUMENT.value,
             )
@@ -6480,28 +6462,6 @@ class AddDataRowsView(APIView):
                             object_key=f"images/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
                         )
-                    elif (
-                        column.data_type == DataTypeChoices.IMAGES.value and cell_value
-                    ):
-                        raw_images = cell_data.get("value", "")
-                        if isinstance(raw_images, list):
-                            image_items = [
-                                str(item).strip()
-                                for item in raw_images
-                                if item is not None and str(item).strip()
-                            ]
-                        else:
-                            image_items = parse_image_urls(str(raw_images))
-                        uploaded_urls = [
-                            upload_image_to_s3(
-                                img_item,
-                                bucket_name=UPLOAD_BUCKET_NAME,
-                                object_key=f"images/{dataset_id}/{uuid.uuid4()}",
-                                org_id=dataset.organization_id,
-                            )
-                            for img_item in image_items
-                        ]
-                        cell_value = json.dumps(uploaded_urls) if uploaded_urls else ""
                     elif column.data_type == DataTypeChoices.AUDIO.value and cell_value:
                         cell_value, duration = upload_audio_to_s3_duration(
                             cell_data.get("value", ""),
@@ -7622,6 +7582,12 @@ class UpdateCellValueView(APIView):
                         existing_metadata.pop("audio_duration_seconds", None)
                     cell.column_metadata = existing_metadata
 
+                except OwnStorageAudioRefused as e:
+                    logger.error("audio_cell_own_storage_refused", error=str(e))
+                    cell.status = CellStatus.ERROR.value
+                    if not is_sparse_cell:
+                        cell.save(update_fields=["status"])
+                    return self._gm.bad_request(str(e))
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
                     err_msg = str(e)

@@ -898,17 +898,13 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
 
 
 @pytest.mark.django_db
-def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
-    organization = Organization.objects.create(name="Update Column Type API Org")
-    user = User.objects.create_user(
-        email="update-column-type-api@example.com",
-        password="testpassword123",
-        name="Update Column Type API User",
-        organization=organization,
-    )
+def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails(
+    auth_client, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Update Column Type API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -921,14 +917,12 @@ def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="42")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
     with patch(
         "model_hub.views.develop_dataset.perform_conversion.apply_async",
         side_effect=RuntimeError("Temporal unavailable"),
     ):
-        response = client.put(
+        response = auth_client.put(
             f"/model-hub/develops/{dataset.id}/update_column_type/{column.id}/",
             {
                 "new_column_type": DataTypeChoices.INTEGER.value,

@@ -310,7 +310,7 @@ const previewTypeOfDocument = (item) => {
   return isInlinePdfRef(item) ? "pdf" : "unknown";
 };
 
-function DocumentBlock({ item, maxHeight }) {
+function DocumentBlock({ item, maxHeight, inlineUnknownPdf = false }) {
   const directUrl = safeDocumentUrl(item.url);
   const stagedBlobUrl = useMemo(
     () => (directUrl ? "" : toPreviewableDocumentUrl(item.url)),
@@ -323,7 +323,15 @@ function DocumentBlock({ item, maxHeight }) {
     };
   }, [stagedBlobUrl]);
   const previewUrl = directUrl || stagedBlobUrl;
-  const pdf = isInlinePdfRef(item) && pdfInline() && Boolean(previewUrl);
+  const isExplicitPdf =
+    item.mime === "application/pdf" ||
+    String(item.name ?? "")
+      .toLowerCase()
+      .endsWith(".pdf");
+  const pdf =
+    (isExplicitPdf || (inlineUnknownPdf && isInlinePdfRef(item))) &&
+    pdfInline() &&
+    Boolean(previewUrl);
   const openable = /^(https?:|\/|blob:)/i.test(String(item.url ?? ""));
   const handleOpenPreview = () => {
     const drawerUrl = directUrl || toPreviewableDocumentUrl(item.url);
@@ -393,6 +401,7 @@ function DocumentBlock({ item, maxHeight }) {
 DocumentBlock.propTypes = {
   item: PropTypes.object.isRequired,
   maxHeight: PropTypes.number,
+  inlineUnknownPdf: PropTypes.bool,
 };
 
 /** A call whose value was cut (grid JSON): read it whole by its id. */
@@ -432,6 +441,7 @@ export default function MediaValue({
   size = "cell",
   columnType,
   fileName,
+  inlineUnknownPdf = false,
   onOpen,
   maxItems = 3,
   dense = false,
@@ -555,7 +565,12 @@ export default function MediaValue({
     <Stack gap={1}>
       {list.map((x, i) => (
         // eslint-disable-next-line react/no-array-index-key
-        <DocumentBlock key={i} item={x} maxHeight={h} />
+        <DocumentBlock
+          key={i}
+          item={x}
+          maxHeight={h}
+          inlineUnknownPdf={inlineUnknownPdf}
+        />
       ))}
     </Stack>
   );
@@ -567,6 +582,7 @@ MediaValue.propTypes = {
   size: PropTypes.oneOf(["cell", "row", "card", "lens"]),
   columnType: PropTypes.string,
   fileName: PropTypes.string,
+  inlineUnknownPdf: PropTypes.bool,
   onOpen: PropTypes.func,
   maxItems: PropTypes.number,
   dense: PropTypes.bool,
