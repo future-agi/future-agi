@@ -11,6 +11,10 @@ from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.run_prompt import PromptVersion, RunPrompter
+from model_hub.services.dataset_config_copy import (
+    active_file_import_refusal,
+    copy_dataset_config,
+)
 from model_hub.services.derived_variable_service import (
     cleanup_derived_variables_for_column,
 )
@@ -621,6 +625,10 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
     except Dataset.DoesNotExist:
         return ServiceError(f"Dataset {source_dataset_id} not found.", "NOT_FOUND")
 
+    refusal = active_file_import_refusal(source)
+    if refusal is not None:
+        return ServiceError(refusal.data["message"], "CONFLICT")
+
     # Resource limit checks
     if not _check_resource_limit(organization, workspace, "dataset_add"):
         return ServiceError("Dataset creation limit reached.", "RESOURCE_LIMIT")
@@ -652,7 +660,7 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
         organization=organization,
         workspace=workspace,
         model_type=source.model_type,
-        dataset_config=source.dataset_config,
+        dataset_config=copy_dataset_config(source.dataset_config),
         user=user,
     )
 
@@ -902,6 +910,10 @@ def duplicate_dataset(*, dataset_id, name, row_ids, organization, workspace, use
 
     if not name or not name.strip():
         return ServiceError("Dataset name is required.", "VALIDATION_ERROR")
+
+    refusal = active_file_import_refusal(source_dataset)
+    if refusal is not None:
+        return ServiceError(refusal.data["message"], "CONFLICT")
 
     # Dataset creation limit
     if not _check_resource_limit(organization, workspace, "dataset_add"):
