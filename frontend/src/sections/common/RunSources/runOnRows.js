@@ -181,8 +181,12 @@ const NON_MAPPABLE_SOURCES = new Set([
   "optimisation_evaluation_tags",
   "annotation_label",
 ]);
-const INPUT_HINT_COLUMN =
-  /(^|[_\-\s])(prompt|input|question|query|task|instruction|message|text)($|[_\-\s])/i;
+const INPUT_HINT_TOKEN =
+  /(?:^|[^a-zA-Z0-9])(?:prompt|input|question|query|task|instruction|message|text)(?:$|[^a-zA-Z0-9])/i;
+const INPUT_HINT_CAMEL =
+  /[a-z](?:Prompt|Input|Question|Query|Task|Instruction|Message|Text)(?:[^a-z]|$)/;
+const matchesInputHint = (name) =>
+  INPUT_HINT_TOKEN.test(name) || INPUT_HINT_CAMEL.test(name);
 export const PLACEHOLDER_INPUT_COLUMN = "YOUR_INPUT_COLUMN";
 
 const isMappableInputOrigin = (c) => {
@@ -248,7 +252,7 @@ export function pickFallbackInputColumn(columns) {
   const pick =
     eligible.find((c) => norm(c?.role) === "input") ??
     eligible.find(
-      (c) => INPUT_HINT_COLUMN.test(nameOf(c)) && !isExcludedInputColumn(c),
+      (c) => matchesInputHint(nameOf(c)) && !isExcludedInputColumn(c),
     ) ??
     eligible.find((c) => !isExcludedInputColumn(c));
   return pick ? nameOf(pick) : nonCollidingInputPlaceholder(list);

@@ -199,5 +199,17 @@ describe("pickFallbackInputColumn", () => {
         { name: "context_relevance", origin_type: "evaluation", role: null },
       ]),
     ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([
+        { name: "session_id", origin_type: "OTHERS", role: null },
+        { name: "input.text", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("input.text");
+    expect(
+      pickFallbackInputColumn([
+        { name: "session_id", origin_type: "OTHERS", role: null },
+        { name: "userPrompt", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("userPrompt");
   });
 });
