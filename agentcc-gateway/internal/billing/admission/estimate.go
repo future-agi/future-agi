@@ -30,6 +30,7 @@ type Estimate struct {
 	Unpriced         bool
 	LongPrompt       bool
 	FeeMicros        int64 // the part of CreditBound for searches and for reading files
+	OutputLimit      int   // reserved output token ceiling enforced on native /v1/responses
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its
@@ -415,7 +416,7 @@ func responsesWorstCase(rc *models.RequestContext, providerID, model string, pri
 	if outTokens <= 0 {
 		outTokens = max(defaultMaxOut, 0)
 	}
-	return estimateWithCard(rc, providerID, model, prices, func(card models.PriceCard) (int64, bool) {
+	est := estimateWithCard(rc, providerID, model, prices, func(card models.PriceCard) (int64, bool) {
 		if !card.Billable() {
 			return 0, false
 		}
@@ -432,6 +433,10 @@ func responsesWorstCase(rc *models.RequestContext, providerID, model string, pri
 		}
 		return micros, true
 	})
+	if est.Priced && outTokens > 0 && (est.Card == nil || !est.Card.ExplicitFree) {
+		est.OutputLimit = outTokens
+	}
+	return est
 }
 
 func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard) Estimate {

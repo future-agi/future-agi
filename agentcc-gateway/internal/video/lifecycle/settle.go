@@ -129,6 +129,26 @@ func (s *Service) refreshUsage(ctx context.Context, j *video.VideoJob, l video.L
 	}
 	return s.settle(ctx, j, l)
 }
+
+// settleAtManagedHold settles a completed managed video whose upstream never
+// reported billable usage within the refresh window at its reserved managed
+// hold so the hold never expires uncharged at $0.
+func (s *Service) settleAtManagedHold(ctx context.Context, j *video.VideoJob, l video.Lease) error {
+	j.BillingKnown = true
+	if j.ReservedMicros > 0 {
+		j.BillingMicros = j.ReservedMicros
+	} else if j.ManagedHoldMicros > 0 {
+		j.BillingMicros = j.ManagedHoldMicros * 10000 / int64(10000+j.ManagedMarkupBps)
+		if j.BillingMicros <= 0 {
+			j.BillingMicros = j.ManagedHoldMicros
+		}
+	}
+	if e := s.save(ctx, j, l); e != nil {
+		return e
+	}
+	return s.settle(ctx, j, l)
+}
+
 func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) error {
 	if j.SettlementState == video.SettlementSettled || j.SettlementState == video.SettlementReleased {
 		return nil
@@ -171,11 +191,16 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 				}
 			} else {
 				billedMicros := withMarkupMicros(j.BillingMicros, j.ManagedMarkupBps)
+				costSource := string(models.CostSourceCatalog)
+				if j.Usage == nil && j.ManagedHoldMicros > 0 {
+					billedMicros = j.ManagedHoldMicros
+					costSource = string(models.CostSourceCatalogMax)
+				}
 				if _, err := ledger.Settle(ctx, j.OrgID, holdKey, billing.Settlement{
 					OrgID: j.OrgID, RequestID: holdKey, Model: j.Model, Provider: j.Service,
 					UpstreamMicros: j.BillingMicros, BilledMicros: billedMicros,
-					MarkupMicros: billedMicros - j.BillingMicros, MarkupBps: j.ManagedMarkupBps,
-					HoldMicros: j.ManagedHoldMicros, CostSource: string(models.CostSourceCatalog),
+					MarkupMicros: max(billedMicros-j.BillingMicros, 0), MarkupBps: j.ManagedMarkupBps,
+					HoldMicros: j.ManagedHoldMicros, CostSource: costSource,
 				}); err != nil {
 					return err
 				}

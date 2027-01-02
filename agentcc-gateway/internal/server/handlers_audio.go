@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -42,12 +43,39 @@ func audioMultipartIdempotencyBody(model, language, prompt, responseFormat strin
 	return b
 }
 
+// sanitizeManagedAudioUsage strips invalid or out-of-range reported cost
+// fields from a managed transcription/translation response BEFORE finish()
+// records a.Usage so settlement never treats an oversized/negative cost as
+// valid reported usage and skips charging the hold.
+func sanitizeManagedAudioUsage(rc *models.RequestContext, resp *models.TranscriptionResponse) {
+	if credentialType(rc) != models.CredentialManaged || resp == nil || resp.Usage == nil {
+		return
+	}
+	if resp.Usage.Cost != nil {
+		c := *resp.Usage.Cost
+		if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 || c > costplugin.MaxReportedCostUSD {
+			resp.Usage.Cost = nil
+			delete(resp.Usage.Extra, "cost")
+		}
+	}
+	if !models.HasValidReportedCostExtra(resp.Usage.Extra, costplugin.MaxReportedCostUSD) {
+		delete(resp.Usage.Extra, "cost")
+		delete(resp.Usage.Extra, "cost_in_usd_ticks")
+	}
+}
+
 func managedAudioResponseUnmetered(rc *models.RequestContext, resp *models.TranscriptionResponse) bool {
 	if credentialType(rc) != models.CredentialManaged {
 		return false
 	}
-	if resp != nil && resp.Usage != nil && resp.Usage.HasReportedCost() {
-		return false
+	sanitizeManagedAudioUsage(rc, resp)
+	if resp != nil && resp.Usage != nil {
+		if resp.Usage.HasReportedCost() && *resp.Usage.Cost <= costplugin.MaxReportedCostUSD {
+			return false
+		}
+		if models.HasValidReportedCostExtra(resp.Usage.Extra, costplugin.MaxReportedCostUSD) {
+			return false
+		}
 	}
 	card := rc.Billing.ReservePrice
 	if card == nil {
@@ -77,6 +105,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -212,9 +241,14 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	var contentType string
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.SpeechRequest.Model, credentialType(rc), provider)
-		audioStream, ct, characters, err := createSpeech(attemptCtx, rc, provider, sp)
+		var sent dispatchTrace
+		audioStream, ct, characters, err := createSpeech(sent.trace(attemptCtx), rc, provider, sp)
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
 		defer audioStream.Close()
@@ -243,6 +277,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 				rc.SetMetadata("input_characters", strconv.Itoa(characters))
 			}
 			finish(nil, nil, readAPI)
+			if credentialType(rc) == models.CredentialManaged {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return readAPI
 		}
 
@@ -277,6 +314,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -430,14 +468,20 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.TranslationReq.Model, credentialType(rc), provider)
-		resp, err := tp.CreateTranslation(attemptCtx, rc.TranslationReq)
+		var sent dispatchTrace
+		resp, err := tp.CreateTranslation(sent.trace(attemptCtx), rc.TranslationReq)
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
 		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
+		sanitizeManagedAudioUsage(rc, resp)
 		finish(resp, resp.Usage, nil)
 		recordServedBy(rc, provider)
 		rc.TranslationResp = resp
@@ -468,6 +512,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -627,18 +672,24 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.TranscriptionReq
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, asked.Model, credentialType(rc), provider)
+		var traced dispatchTrace
 		resp, notSent, err := sendWithOptions(rc, provider, models.TranscriptionCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.TranscriptionResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
-			return tp.CreateTranscription(attemptCtx, &sent)
+			return tp.CreateTranscription(traced.trace(attemptCtx), &sent)
 		})
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
 		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
+		sanitizeManagedAudioUsage(rc, resp)
 		finish(resp, resp.Usage, nil)
 		recordServedBy(rc, provider)
 		rc.TranscriptionResp, left = resp, notSent
@@ -752,6 +803,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -899,10 +951,15 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	var characters int
 	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.SpeechRequest.Model, credentialType(rc), provider)
+		var traced dispatchTrace
 		var callErr error
-		audioStream, contentType, characters, callErr = createSpeech(attemptCtx, rc, provider, sp)
+		audioStream, contentType, characters, callErr = createSpeech(traced.trace(attemptCtx), rc, provider, sp)
 		if callErr != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, callErr)
 			finish(nil, nil, callErr)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return callErr
 		}
 		finish(audioStream, nil, nil)

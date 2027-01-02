@@ -151,15 +151,22 @@ type AudioStreamChunk struct {
 }
 
 // WAVDurationSeconds parses a RIFF/WAVE header and returns the audio length in
-// seconds when valid. Non-WAV or truncated inputs return (0, false).
+// seconds when valid. Only uncompressed PCM (format 1) and IEEE float (format 3)
+// with a single fmt chunk and a single data chunk are accepted; non-WAV,
+// compressed, multi-data-chunk, or truncated inputs return (0, false) so callers
+// fall back to conservative byte-size pricing.
 func WAVDurationSeconds(data []byte) (float64, bool) {
 	if len(data) < 44 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
 		return 0, false
 	}
-	var sampleRate uint32
-	var channels uint16
-	var bitsPerSample uint16
-	var dataSize uint32
+	var (
+		sampleRate    uint32
+		channels      uint16
+		bitsPerSample uint16
+		dataSize      uint32
+		seenFmt       bool
+		dataChunks    int
+	)
 
 	offset := 12
 	for offset+8 <= len(data) {
@@ -167,18 +174,39 @@ func WAVDurationSeconds(data []byte) (float64, bool) {
 		chunkSize := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
 		chunkStart := offset + 8
 		chunkEnd := chunkStart + chunkSize
-		if chunkEnd > len(data) {
+		if chunkSize < 0 || chunkEnd < chunkStart || chunkEnd > len(data) {
 			return 0, false
 		}
 		switch chunkID {
 		case "fmt ":
-			if chunkSize < 16 {
+			if seenFmt || chunkSize < 16 {
+				return 0, false
+			}
+			seenFmt = true
+			audioFormat := binary.LittleEndian.Uint16(data[chunkStart : chunkStart+2])
+			if audioFormat != 1 && audioFormat != 3 {
 				return 0, false
 			}
 			channels = binary.LittleEndian.Uint16(data[chunkStart+2 : chunkStart+4])
 			sampleRate = binary.LittleEndian.Uint32(data[chunkStart+4 : chunkStart+8])
+			blockAlign := binary.LittleEndian.Uint16(data[chunkStart+12 : chunkStart+14])
 			bitsPerSample = binary.LittleEndian.Uint16(data[chunkStart+14 : chunkStart+16])
+			if channels == 0 || channels > 16 || sampleRate < 4000 || sampleRate > 384000 {
+				return 0, false
+			}
+			switch bitsPerSample {
+			case 8, 16, 24, 32, 64:
+			default:
+				return 0, false
+			}
+			if blockAlign != 0 && blockAlign != channels*(bitsPerSample/8) {
+				return 0, false
+			}
 		case "data":
+			dataChunks++
+			if dataChunks > 1 {
+				return 0, false
+			}
 			dataSize = uint32(chunkSize)
 		}
 		offset = chunkEnd
@@ -186,7 +214,7 @@ func WAVDurationSeconds(data []byte) (float64, bool) {
 			offset++
 		}
 	}
-	if sampleRate == 0 || channels == 0 || bitsPerSample == 0 || dataSize == 0 {
+	if !seenFmt || dataChunks != 1 || sampleRate == 0 || channels == 0 || bitsPerSample == 0 || dataSize == 0 {
 		return 0, false
 	}
 	bytesPerSecond := float64(sampleRate) * float64(channels) * float64(bitsPerSample) / 8.0

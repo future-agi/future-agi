@@ -157,14 +157,12 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	rc.Model = req.Model
 	rc.Provider, _, _ = strings.Cut(req.Model, "/")
-	// BYOK-first: if the org holds its own credentials for the video provider,
-	// bill as BYOK and skip managed credits; otherwise opt-in orgs on org keys
-	// route configured video models to managed credits (100% inert when
-	// h.orgLedger == nil). Unconfigured/invalid models fall through to normal
-	// video validation/config errors rather than future_agi_credits_off.
-	if orgHasCredentials(org, rc.Provider) {
-		rc.Metadata["billing_mode"] = billingBYOK
-	} else if h.orgLedger != nil && h.orgProvidersOnly(r.Context(), rc) && !onOrgKeyOnly(rc) && h.videoService.ModelConfigured(req) {
+	// Platform video adapters execute exclusively with platform credentials
+	// (org BYOK keys are never supplied to video adapters), so org-key requests
+	// on configured video models always route to managed credits when the org
+	// ledger is wired (100% inert when h.orgLedger == nil). Unconfigured/invalid
+	// models fall through to normal video validation/config errors.
+	if h.orgLedger != nil && h.orgProvidersOnly(r.Context(), rc) && !onOrgKeyOnly(rc) && h.videoService.ModelConfigured(req) {
 		if org.ManagedModelsEnabled() {
 			if apiErr := checkManagedVideoPolicy(org, req.Model, rc.Provider, h.videoService, req); apiErr != nil {
 				videoError(w, apiErr)
@@ -193,7 +191,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	// worker calls no other. A provider the key may not use keeps its own
 	// refusal, from the pipeline. Video providers are not chat provider
 	// instances, so there is none to pass.
-	if h.keyProviderACL(rc) == nil {
+	if rc.Metadata["billing_mode"] != billingManaged && h.keyProviderACL(rc) == nil {
 		if apiErr := h.orgPolicyRefusal(rc, org, rc.Provider, rc.Model, nil); apiErr != nil {
 			videoError(w, apiErr)
 			return
@@ -525,13 +523,13 @@ func checkManagedVideoPolicy(org *tenant.OrgConfig, model, vendor string, svc *l
 	}
 	m := org.ManagedPolicy()
 	_, suffix, _ := strings.Cut(model, "/")
-	denied := auth.MatchesPatternList(m.DenyModels, model) ||
-		(suffix != "" && auth.MatchesPatternList(m.DenyModels, suffix)) ||
-		(vendor != "" && auth.MatchesPatternList(m.DenyVendors, vendor))
+	denied := (len(m.DenyModels) > 0 && (auth.MatchesPatternList(m.DenyModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.DenyModels, suffix)))) ||
+		(len(m.DenyVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.DenyVendors, vendor))
 	restricted := len(m.AllowModels) > 0 || len(m.AllowVendors) > 0
-	allowed := auth.MatchesPatternList(m.AllowModels, model) ||
-		(suffix != "" && auth.MatchesPatternList(m.AllowModels, suffix)) ||
-		(vendor != "" && auth.MatchesPatternList(m.AllowVendors, vendor))
+	allowed := (len(m.AllowModels) > 0 && (auth.MatchesPatternList(m.AllowModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.AllowModels, suffix)))) ||
+		(len(m.AllowVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.AllowVendors, vendor))
 	if denied || (restricted && !allowed) {
 		return &models.APIError{
 			Status:  http.StatusForbidden,

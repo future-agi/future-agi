@@ -76,7 +76,11 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		ceiling = math.MaxInt
 	}
 	if len(limits) == 0 {
-		return p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
+		refused, err := p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
+		if err == nil && refused == nil && base.OutputLimit > 0 {
+			rc.Billing.OutputLimit = base.OutputLimit
+		}
+		return refused, err
 	}
 	// A call with no answer costs what base charges for one: a larger limit
 	// raises the hold, not that charge.

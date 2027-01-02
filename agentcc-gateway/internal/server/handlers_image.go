@@ -19,6 +19,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -154,16 +155,21 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.ImageRequest
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, asked.Model, credentialType(rc), provider)
+		var traced dispatchTrace
 		resp, notSent, err := sendWithOptions(rc, provider, models.PictureCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
-			return ip.CreateImage(attemptCtx, &sent)
+			return ip.CreateImage(traced.trace(attemptCtx), &sent)
 		})
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
 		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
 		finish(resp, nil, nil)
@@ -175,7 +181,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		rc.ResolvedModel = rc.ImageRequest.Model
 		if credentialType(rc) == models.CredentialManaged {
 			card := rc.Billing.ReservePrice
-			if card != nil && !card.ExplicitFree && card.Image == 0 && card.Request == 0 && len(resp.ReportedCostExtra()) == 0 {
+			if card != nil && !card.ExplicitFree && card.Image == 0 && card.Request == 0 && !resp.HasReportedCost() {
 				if resp.Usage == nil || (resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0) {
 					markDispatchedWithoutUsage(rc, latestAttemptID(rc))
 					rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)

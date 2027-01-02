@@ -21,6 +21,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -162,12 +163,17 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 			selected = append(selected, prov)
 		}
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.RerankRequest.Model, credentialType(rc), selected...)
-		resp, err := rp.Rerank(attemptCtx, rc.RerankRequest)
+		var sent dispatchTrace
+		resp, err := rp.Rerank(sent.trace(attemptCtx), rc.RerankRequest)
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
 		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
 		finish(resp, resp.Usage, nil)
@@ -178,7 +184,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 		rc.RerankResponse = resp
 		if credentialType(rc) == models.CredentialManaged {
 			card := rc.Billing.ReservePrice
-			if card != nil && !card.ExplicitFree && card.Request == 0 && card.Prompt > 0 && len(resp.ReportedCostExtra()) == 0 && resp.InputTokens() == 0 {
+			if card != nil && !card.ExplicitFree && card.Request == 0 && card.Prompt > 0 && !resp.HasReportedCost() && resp.InputTokens() == 0 {
 				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
 				rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
 			}

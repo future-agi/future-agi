@@ -154,6 +154,8 @@ func (w *Worker) process(parent context.Context, c video.Claim) (err error) {
 		return s.settle(ctx, j, c.Lease)
 	case j.IsTerminal() && j.SettlementState == video.SettlementUnsettled && j.ProviderJobID != "" && j.UsagePolls < maxUsagePolls && j.CompletedAt != nil && s.clock.Now().Before(j.CompletedAt.Add(maxUsageRefreshAge)):
 		return s.refreshUsage(ctx, j, c.Lease)
+	case j.Status == video.StatusCompleted && j.ManagedBilling && j.SettlementState == video.SettlementUnsettled && !j.BillingKnown:
+		return s.settleAtManagedHold(ctx, j, c.Lease)
 	case j.Observation != nil && j.Observation.Normalized == "completed":
 		return s.copyResult(ctx, j, c.Lease)
 	case j.IsTerminal():

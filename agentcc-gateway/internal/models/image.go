@@ -1,8 +1,10 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
+	"math"
 )
 
 // ImageRequest represents an OpenAI-compatible image generation request.
@@ -81,6 +83,52 @@ func (r *ImageResponse) ReportedCostExtra() map[string]json.RawMessage {
 		return r.Extra
 	}
 	return nil
+}
+
+// HasReportedCost reports whether r carries an explicit, finite, non-negative,
+// bounded vendor-reported cost field (ignoring unrelated response metadata such
+// as background, quality, size, or output_format).
+func (r *ImageResponse) HasReportedCost() bool {
+	return r != nil && HasValidReportedCostExtra(r.ReportedCostExtra(), 1000.0)
+}
+
+// HasValidReportedCostExtra reports whether extra contains an explicit, usable
+// vendor-reported non-BYOK cost within [0, maxUSD], ignoring arbitrary metadata.
+func HasValidReportedCostExtra(extra map[string]json.RawMessage, maxUSD float64) bool {
+	if len(extra) == 0 {
+		return false
+	}
+	if raw := bytes.TrimSpace(extra["is_byok"]); bytes.Equal(raw, []byte("true")) {
+		return false
+	}
+	if raw := bytes.TrimSpace(extra["cost"]); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var f float64
+		if json.Unmarshal(raw, &f) == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= maxUSD {
+			return true
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) == nil && len(obj) > 0 {
+			if curRaw, ok := obj["currency"]; ok {
+				var cur string
+				if json.Unmarshal(curRaw, &cur) != nil || cur != "USD" {
+					return false
+				}
+			}
+			if tcRaw := bytes.TrimSpace(obj["total_cost"]); len(tcRaw) > 0 {
+				var tc float64
+				if json.Unmarshal(tcRaw, &tc) == nil && !math.IsNaN(tc) && !math.IsInf(tc, 0) && tc >= 0 && tc <= maxUSD {
+					return true
+				}
+			}
+		}
+	}
+	if raw := bytes.TrimSpace(extra["cost_in_usd_ticks"]); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var ticks float64
+		if json.Unmarshal(raw, &ticks) == nil && !math.IsNaN(ticks) && !math.IsInf(ticks, 0) && ticks >= 0 && (ticks/1e10) <= maxUSD {
+			return true
+		}
+	}
+	return false
 }
 
 // ImageUsage is the token usage the gpt-image models report, which is what

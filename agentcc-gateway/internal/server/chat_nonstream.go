@@ -396,9 +396,9 @@ type dispatchTrace struct {
 }
 
 type dispatchMarks struct {
-	written, reused, answered atomic.Bool
-	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
-	earlier                   atomic.Bool               // a send before the latest was at the upstream
+	written, reused, answered, attempted atomic.Bool
+	wroteAt                              atomic.Pointer[time.Time] // of the latest send, once it is written
+	earlier                              atomic.Bool               // a send before the latest was at the upstream
 }
 
 // closedConnFails is the time in which a send on a connection that the upstream
@@ -426,6 +426,7 @@ func (d *dispatchTrace) next(ctx context.Context) context.Context {
 	d.last.Store(m)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { // the first send, or an adapter sends again
+			m.attempted.Store(true)
 			if m.atUpstream() {
 				m.earlier.Store(true)
 			}
@@ -477,6 +478,33 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 		return m.answered.Load() || m.earlier.Load() || m.atUpstream()
 	}
 	return false
+}
+
+// isNonChatUnanswered reports whether a failed non-chat attempt may have been
+// executed by the upstream (post-dispatch timeout, client cancel, transport
+// break after write, or HTTP 200 unreadable body) rather than cleanly rejected
+// pre-send or with a definitive upstream error status. Must be read before
+// finish() releases attemptCtx.
+func (d *dispatchTrace) isNonChatUnanswered(attemptCtx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *models.APIError
+	_ = errors.As(err, &apiErr)
+	if isDecisionProviderRejected(apiErr) {
+		return false
+	}
+	if d.unanswered(attemptCtx, err) {
+		return true
+	}
+	m := d.last.Load()
+	if m != nil && m.answered.Load() {
+		return true
+	}
+	if m != nil && m.attempted.Load() {
+		return false
+	}
+	return true
 }
 
 // markDispatchedWithoutUsage marks attemptID, an attempt that was sent and

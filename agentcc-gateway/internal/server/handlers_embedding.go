@@ -33,6 +33,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -159,7 +160,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if apiErr := inputTypeSupported(ep, rc.Provider, &req); apiErr != nil {
+	if apiErr := inputTypeSupported(ep, publicProviderLabel(rc, rc.Provider), &req); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
 	}
@@ -213,13 +214,18 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		selected = append(selected, prov)
 	}
 	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
-	resp, err := ep.CreateEmbedding(attemptCtx, req)
+	var sent dispatchTrace
+	resp, err := ep.CreateEmbedding(sent.trace(attemptCtx), req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")
 	}
 	if err != nil {
+		unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 		hold.Rollback()
 		finish(nil, nil, err)
+		if unanswered {
+			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+		}
 		return err
 	}
 	hold.Attach(rc)

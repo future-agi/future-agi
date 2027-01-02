@@ -388,3 +388,60 @@ func TestManagedVideoWithoutRequireCreditsStillSettlesSpend(t *testing.T) {
 		t.Fatalf("without requireCredits, spend was not settled: acct=%+v want Spent=%d", acct, wantBilled)
 	}
 }
+
+func TestManagedVideoCompletedUnknownCostSettlesAtManagedHold(t *testing.T) {
+	mp4 := append([]byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, make([]byte, 64)...)
+	script := videotest.Script{
+		Poll: []videotest.Reply{
+			videotest.JSONReply(provider.Observation{
+				ProviderState: "succeeded",
+				Normalized:    provider.StateCompleted,
+				Outputs:       []provider.OutputRef{{ContentType: "video/mp4"}},
+				// Usage intentionally nil (upstream returned cost: null / omitted usage).
+			}),
+		},
+		Fetch: videotest.Reply{Status: http.StatusOK, Body: mp4, Header: http.Header{"Content-Type": []string{"video/mp4"}}},
+	}
+	f := setupMemoryVideo(t, script, 50_000_000, false, true)
+	ctx := context.Background()
+	rc := managedVideoRC(models.BillingModeManaged)
+	defer rc.Release()
+
+	res, err := f.s.Accept(ctx, rc, sampleVideoReq(), "vid-null-cost-1", nil)
+	if err != nil {
+		t.Fatalf("Accept failed: %v", err)
+	}
+	if res.Job.ManagedHoldMicros <= 0 {
+		t.Fatalf("expected ManagedHoldMicros > 0, got %d", res.Job.ManagedHoldMicros)
+	}
+
+	// Step worker through submit, poll, copyResult, and usage-refresh exhaustion (>maxUsagePolls).
+	w := f.s.NewWorker()
+	for i := 0; i < maxUsagePolls+8; i++ {
+		if err := w.Tick(ctx); err != nil {
+			t.Fatalf("Tick %d: %v", i, err)
+		}
+		f.clock.Advance(10 * time.Minute)
+	}
+
+	got, err := f.s.Get(ctx, res.Job.ID, "org-vid")
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if got.Status != video.StatusCompleted {
+		t.Fatalf("Status = %q, want completed", got.Status)
+	}
+	if got.SettlementState != video.SettlementSettled {
+		t.Fatalf("P1-7: completed video with unknown cost must settle at ManagedHoldMicros after refresh exhaustion, got SettlementState=%q UsagePolls=%d", got.SettlementState, got.UsagePolls)
+	}
+	acct, err := f.ledger.Account(ctx, "org-vid")
+	if err != nil {
+		t.Fatalf("Account: %v", err)
+	}
+	if acct.HeldMicros != 0 {
+		t.Fatalf("HeldMicros = %d, want 0 after hold fallback settlement", acct.HeldMicros)
+	}
+	if acct.SpentMicros != res.Job.ManagedHoldMicros {
+		t.Fatalf("P1-7: SpentMicros = %d, want exact ManagedHoldMicros=%d", acct.SpentMicros, res.Job.ManagedHoldMicros)
+	}
+}

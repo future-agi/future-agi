@@ -77,6 +77,18 @@ func (r *RerankResponse) ReportedCostExtra() map[string]json.RawMessage {
 	return nil
 }
 
+// HasReportedCost reports whether r carries an explicit, valid bounded
+// vendor-reported cost (ignoring arbitrary metadata extras).
+func (r *RerankResponse) HasReportedCost() bool {
+	if r == nil {
+		return false
+	}
+	if r.Usage != nil && r.Usage.HasReportedCost() && *r.Usage.Cost <= 1000.0 {
+		return true
+	}
+	return HasValidReportedCostExtra(r.ReportedCostExtra(), 1000.0)
+}
+
 // InputTokens returns upstream-reported token count for token-priced rerankers,
 // or 0 when none was reported.
 func (r *RerankResponse) InputTokens() int {
