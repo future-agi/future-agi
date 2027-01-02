@@ -3,7 +3,7 @@
 // without importing that module (it pulls the Data tab's cell renderers,
 // markdown and code highlighting into the list page).
 import { useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
 /** `["get-dataset-columns", id, {}]`: useGetDatasetColumns(id)'s key. */
@@ -57,6 +57,7 @@ export function cancelDatasetColumnsQueries(queryClient, ids) {
 }
 
 export default function useDatasetColumnsLite(datasetId, options = {}) {
+  const queryClient = useQueryClient();
   const suppressed = useSyncExternalStore(
     subscribe,
     () => isDatasetDeleting(datasetId),
@@ -74,6 +75,11 @@ export default function useDatasetColumnsLite(datasetId, options = {}) {
     retry: (count, err) => {
       const status = err?.statusCode ?? err?.response?.status;
       if (status === 400 || status === 403 || status === 404) return false;
+      const defaultRetry = queryClient?.getDefaultOptions?.()?.queries?.retry;
+      if (defaultRetry === false) return false;
+      if (defaultRetry === true) return true;
+      if (typeof defaultRetry === "function") return defaultRetry(count, err);
+      if (typeof defaultRetry === "number") return count < defaultRetry;
       return count < 1;
     },
     meta: { errorHandled: true },

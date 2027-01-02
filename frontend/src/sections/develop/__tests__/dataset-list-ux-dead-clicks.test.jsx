@@ -603,4 +603,76 @@ describe("Grouped Show all, Cmd/middle-click row open & deleted columns suppress
 
     unmarkDatasetsDeleting(["del-1"]);
   });
+
+  it("useDatasetColumnsLite respects QueryClient defaultOptions.queries.retry = false", async () => {
+    function Probe({ id }) {
+      const q = useDatasetColumnsLite(id);
+      return <span data-testid="probe-status">{q.status}</span>;
+    }
+    api.get.mockRejectedValueOnce(new Error("Columns unavailable"));
+    wrap(<Probe id="fail-no-retry" />);
+    await waitFor(() =>
+      expect(screen.getByTestId("probe-status")).toHaveTextContent("error"),
+    );
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("useDatasetColumnsLite skips retries on 400/403/404 even when QueryClient retries are enabled", async () => {
+    const retryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 2, retryDelay: 0, gcTime: 0 } },
+    });
+    function Probe({ id }) {
+      const q = useDatasetColumnsLite(id);
+      return (
+        <span data-testid={`probe-${id}`}>
+          {q.isSuccess ? (q.data?.[0]?.name ?? "ok") : q.status}
+        </span>
+      );
+    }
+    try {
+      for (const statusCode of [400, 403, 404]) {
+        api.get.mockReset();
+        api.get.mockRejectedValueOnce(
+          Object.assign(new Error(`HTTP ${statusCode}`), { statusCode }),
+        );
+        const id = `skip-${statusCode}`;
+        const { unmount } = renderWithRouter(
+          <QueryClientProvider client={retryClient}>
+            <Probe id={id} />
+          </QueryClientProvider>,
+          { route: "/dashboard/develop" },
+        );
+        // eslint-disable-next-line no-await-in-loop
+        await waitFor(() =>
+          expect(screen.getByTestId(`probe-${id}`)).toHaveTextContent("error"),
+        );
+        expect(api.get).toHaveBeenCalledTimes(1);
+        unmount();
+      }
+
+      // Transient 5xx still retries according to QueryClient defaults.
+      api.get.mockReset();
+      api.get
+        .mockRejectedValueOnce(
+          Object.assign(new Error("Server error"), { statusCode: 500 }),
+        )
+        .mockResolvedValueOnce({
+          data: { result: { columns: [{ id: "c1", name: "Prompt" }] } },
+        });
+      renderWithRouter(
+        <QueryClientProvider client={retryClient}>
+          <Probe id="retry-500" />
+        </QueryClientProvider>,
+        { route: "/dashboard/develop" },
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("probe-retry-500")).toHaveTextContent(
+          "Prompt",
+        ),
+      );
+      expect(api.get).toHaveBeenCalledTimes(2);
+    } finally {
+      retryClient.clear();
+    }
+  });
 });
