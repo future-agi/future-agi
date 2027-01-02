@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 import structlog
 import structlog.testing
+from django.utils import timezone
 
+from simulate.services.agent_reading_sandbox import _run_async_reading
 from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
@@ -777,12 +779,191 @@ def test_e2b_bootstrap_runs_with_handler_isolation(settings, monkeypatch):
 
 def test_e2b_process_fails_when_command_disappears_without_exit_marker(monkeypatch):
     monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
-    process = E2BProcess(_E2BSandbox(), "svc-control")
+    raw = _E2BSandbox()
+    process = E2BProcess(raw, "svc-control")
 
     with pytest.raises(
         SandboxProviderError, match="disappeared without an exit marker"
     ):
         process.get_session_command("alk-harness", "99:missing")
+
+    # Both the initial check and the post-list recheck ran before raising.
+    assert len(raw.commands.calls) == 2
+
+
+def _ends_between_the_status_checks(raw, *, log: str, exit_code: str = "0"):
+    """``commands.list`` for a command whose wrapper writes its files and ends
+    after the exit file was looked for and before the processes are listed."""
+
+    def list_processes(**_kwargs):
+        for command, options in raw.commands.calls:
+            if not options.get("background"):
+                continue
+            exit_path = re.search(r"[^'\s]+/[0-9a-f]{32}\.exit", command).group(0)
+            raw.files.write(exit_path, exit_code)
+            raw.files.write(exit_path.removesuffix(".exit") + ".log", log)
+        return []
+
+    return list_processes
+
+
+def test_e2b_reads_a_command_that_ends_between_the_two_status_checks(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    process = E2BProcess(raw, "svc-control")
+    started = process.execute_session_command(
+        "entry", SandboxCommandRequest(command="true", run_async=True)
+    )
+    monkeypatch.setattr(
+        raw.commands, "list", _ends_between_the_status_checks(raw, log="done")
+    )
+
+    command = process.get_session_command("entry", started.cmd_id)
+
+    assert (command.exit_code, command.status) == (0, "finished")
+
+
+def test_e2b_keeps_a_reading_that_ends_between_the_two_status_checks(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    monkeypatch.setattr(
+        raw.commands,
+        "list",
+        _ends_between_the_status_checks(raw, log="outcome=success"),
+    )
+    sandbox = SimpleNamespace(id=raw.sandbox_id, process=E2BProcess(raw, "svc-control"))
+
+    exit_code, output, _finished_at = _run_async_reading(
+        sandbox,
+        command="true",
+        env={},
+        timeout=60,
+        started_at=timezone.now(),
+        secret_values=(),
+        on_progress=None,
+    )
+
+    assert (exit_code, output) == (0, "outcome=success")
+
+
+def test_e2b_recheck_reads_nonzero_exit_forwards_timeout_and_logs_warning(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+
+    # Normal first-read completion does not log the recheck warning.
+    normal_raw = _E2BSandbox()
+    normal_process = E2BProcess(normal_raw, "svc-control")
+    normal_started = normal_process.execute_session_command(
+        "entry", SandboxCommandRequest(command="true", run_async=True)
+    )
+    token = normal_started.cmd_id.partition(":")[2]
+    normal_raw.files.write(f"/run/futureagi/provider-commands/{token}.exit", "0")
+    with structlog.testing.capture_logs() as normal_logs:
+        normal_cmd = normal_process.get_session_command(
+            "entry", normal_started.cmd_id, request_timeout=7
+        )
+    assert (normal_cmd.exit_code, normal_cmd.status) == (0, "finished")
+    assert not any(
+        entry.get("event") == "e2b_command_exit_marker_found_on_recheck"
+        for entry in normal_logs
+    )
+
+    # Second-read recovery preserves non-zero exit code, forwards timeout, and warns once.
+    race_raw = _E2BSandbox()
+    race_process = E2BProcess(race_raw, "svc-control")
+    race_started = race_process.execute_session_command(
+        "entry", SandboxCommandRequest(command="false", run_async=True)
+    )
+    monkeypatch.setattr(
+        race_raw.commands,
+        "list",
+        _ends_between_the_status_checks(race_raw, log="killed", exit_code="137"),
+    )
+    with structlog.testing.capture_logs() as race_logs:
+        race_cmd = race_process.get_session_command(
+            "entry", race_started.cmd_id, request_timeout=7
+        )
+
+    assert (race_cmd.exit_code, race_cmd.status) == (137, "finished")
+    exec_calls = [
+        options
+        for _cmd, options in race_raw.commands.calls
+        if not options.get("background")
+    ]
+    assert len(exec_calls) == 2
+    assert all(
+        (options["user"], options["timeout"]) == ("svc-control", 7)
+        for options in exec_calls
+    )
+    warnings = [
+        entry
+        for entry in race_logs
+        if entry.get("event") == "e2b_command_exit_marker_found_on_recheck"
+    ]
+    assert len(warnings) == 1
+    assert warnings[0]["log_level"] == "warning"
+    assert warnings[0]["sandbox_id"] == "e2b-sandbox"
+    assert warnings[0]["command_id"] == race_started.cmd_id
+    assert warnings[0]["exit_code"] == 137
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [b"exited", b"0" + b" " * 64],
+    ids=["malformed", "over-the-cap"],
+)
+def test_e2b_recheck_enforces_exit_file_cap_and_rejects_malformed_marker(
+    monkeypatch, marker
+):
+    reads = []
+    files: dict[str, bytes] = {}
+    process = _log_process(monkeypatch, files, ceiling=64, reads=reads)
+
+    def list_after_marker_written(**_kwargs):
+        files[_EXIT_PATH] = marker
+        return []
+
+    process._sandbox.commands.list = list_after_marker_written
+
+    with pytest.raises(ValueError):
+        process.get_session_command("alk-harness", _LOG_ID)
+
+    # Both reads stayed capped at 33 bytes; the exit file was never read whole.
+    assert reads == [Read("head", _EXIT_PATH, 33), Read("head", _EXIT_PATH, 33)]
+
+
+@pytest.mark.parametrize(
+    ("exc_name", "expected_cls"),
+    [
+        ("SandboxNotFoundException", SandboxNotFoundError),
+        ("SandboxException", SandboxProviderError),
+    ],
+    ids=["sandbox-not-found", "provider-error"],
+)
+def test_e2b_recheck_propagates_provider_errors_instead_of_disappeared(
+    monkeypatch, exc_name, expected_cls
+):
+    fake_e2b = _fake_e2b_module()
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    raw = _E2BSandbox()
+    process = E2BProcess(raw, "svc-control")
+    orig_run = raw.commands.run
+    run_calls = 0
+
+    def fail_on_recheck(command, **kwargs):
+        nonlocal run_calls
+        run_calls += 1
+        if run_calls == 2:
+            raise getattr(fake_e2b, exc_name)("provider boom")
+        return orig_run(command, **kwargs)
+
+    monkeypatch.setattr(raw.commands, "run", fail_on_recheck)
+    monkeypatch.setattr(raw.commands, "list", lambda **_kwargs: [])
+
+    with pytest.raises(expected_cls) as exc_info:
+        process.get_session_command("alk-harness", "99:missing")
+
+    assert "disappeared without an exit marker" not in str(exc_info.value)
+    assert run_calls == 2
 
 
 def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):

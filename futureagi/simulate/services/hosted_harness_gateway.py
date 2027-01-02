@@ -375,8 +375,8 @@ _SEED_CONTRACT_PATH = "/work/seed/contract.json"
 # other build is asked at once. Bounded so a command that never marks it ends the
 # attempt instead of holding the launch. The bound runs from the command's submission
 # and is strict: it is checked before every provider call, and no call is given longer
-# than what is left of it. A command poll, which E2B answers with two calls, gives each
-# half of what is left.
+# than what is left of it. A command poll, which E2B answers with up to three calls,
+# gives each a third of what is left.
 _SEED_ACCEPTED_PATH = "/work/authoring/.futureagi-seed-accepted"
 _SEED_ACCEPT_WAIT_SECONDS = 60
 _SEED_ACCEPT_POLL_SECONDS = 0.5
@@ -1415,12 +1415,13 @@ def _sandbox_has_file(sandbox: Any, path: str, timeout: int) -> bool | None:
 
 def _command_ended(sandbox: Any, command_id: str, timeout: int) -> bool:
     """Raises SandboxNotFoundError once the sandbox, or the command in it, is gone.
-    Takes at most ``timeout``: E2B asks its provider twice, so each call gets half."""
+    E2B asks its provider up to three times, so each call gets a third; takes at most
+    ``timeout`` when ``timeout >= 3`` (below 3 s, each call still gets 1 s)."""
     try:
         command = sandbox.process.get_session_command(
             _ENTRYPOINT_SESSION,
             command_id,
-            request_timeout=max(1, timeout // 2),
+            request_timeout=max(1, timeout // 3),
         )
     except SandboxNotFoundError:
         raise
@@ -1506,8 +1507,8 @@ def _await_seed_accepted(
             if refused is True:
                 return _SEED_REFUSED, None
             seen_absent = seen_absent and refused is False
-            # Under two seconds, half of it is not a whole second for each E2B call.
-            if (timeout := _time_left(deadline, _PROVIDER_POLL_TIMEOUT_SECONDS)) < 2:
+            # Under three seconds, a third of it is not a whole second for each E2B call.
+            if (timeout := _time_left(deadline, _PROVIDER_POLL_TIMEOUT_SECONDS)) < 3:
                 break
             if _command_ended(sandbox, command_id, timeout):
                 return _SEED_ENDED, None

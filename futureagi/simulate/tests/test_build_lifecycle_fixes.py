@@ -3276,7 +3276,7 @@ def _move_to_a_later_attempt(job):
 
 class _SlowSandbox:
     """Every provider call takes all the time it is given and learns nothing. A command
-    poll makes two calls, as E2B's does, so it takes twice what it is given."""
+    poll makes up to three calls, as E2B's does, so it takes three times what it is given."""
 
     def __init__(self, clock):
         self.clock = clock
@@ -3296,7 +3296,7 @@ class _SlowSandbox:
         self._spend(command, timeout)
 
     def get_session_command(self, _session_id, command_id, request_timeout=None):
-        self._spend(command_id, 2 * request_timeout)
+        self._spend(command_id, 3 * request_timeout)
 
 
 class _PartialReceiptSandbox:
@@ -3358,11 +3358,12 @@ def test_a_receipt_never_read_whole_waits_for_the_bound(monkeypatch, receipt):
     assert clock.now <= 1000.0 + 20
 
 
-@pytest.mark.parametrize("bound", [60, 25])
+@pytest.mark.parametrize("bound", [60, 25, 48])
 def test_the_wait_for_the_mark_never_runs_past_its_bound(monkeypatch, bound):
     """At 25 seconds the command poll comes with 10 left: given all 10 for each of its
-    two calls, it would end 10 seconds past the bound. No probe ever answers, so the
-    wait ends as unknown, never as timed out."""
+    three calls, it would end 20 seconds past the bound. At 48 seconds the second pass
+    reaches the command poll with 2 left: running under 3 would end past the bound.
+    No probe ever answers, so the wait ends as unknown, never as timed out."""
     clock = SimpleNamespace(now=1000.0)
 
     def sleep(seconds):
