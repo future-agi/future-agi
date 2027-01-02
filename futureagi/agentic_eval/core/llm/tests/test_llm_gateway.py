@@ -308,6 +308,21 @@ class TestGatewayTransportClassification:
         assert result is None
         assert gateway.chat.completions.create.call_count == LLM.GATEWAY_MAX_ATTEMPTS
 
+    def test_unknown_model_raises_at_once(self):
+        """A 404 says that the gateway has no such model: no second try."""
+        from agentic_eval.core.llm.llm import GatewayModelUnknownError
+
+        error = _status_error(openai.NotFoundError, 404)
+        gateway = self._gateway(error)
+        with pytest.raises(GatewayModelUnknownError) as raised:
+            self._llm(gateway)._try_gateway_completion(
+                dict(_PAYLOAD), raise_on_transport_failure=True
+            )
+        assert gateway.chat.completions.create.call_count == 1
+        assert raised.value.__cause__ is error
+        # Other callers fall back to litellm on None: unchanged.
+        assert self._llm(gateway)._try_gateway_completion(dict(_PAYLOAD)) is None
+
     def test_one_non_transport_attempt_is_not_an_outage(self):
         gateway = self._gateway(
             [

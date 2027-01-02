@@ -65,6 +65,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
     MediaNotAccessibleError,
     UpstreamUnavailableError,
+    UpstreamWithoutModelError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
@@ -106,6 +107,7 @@ from ee.licensing.activation_client import (
 )
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
+from tfc.utils.error_codes import get_error_message
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -249,6 +251,18 @@ class InputTooLargeNotSent(GradingError, EvalConfigError):
             f"must stay under {PER_MESSAGE_CHARS_CAP:,} characters; shorten "
             "the mapped input to grade it.",
         )
+
+
+class ProtectTimeoutError(GradingError, UpstreamUnavailableError):
+    """Protect's model server did not answer within the time of one check.
+
+    Still a ``GradingError("upstream_timeout")``. As an
+    ``UpstreamUnavailableError`` callers say so, instead of "please retry".
+    """
+
+    def __init__(self, **diagnostics):
+        super().__init__("upstream_timeout", **diagnostics)
+        self.args = (get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),)
 
 
 class ManagedGatewayRequiredError(ValueError):
@@ -2439,6 +2453,7 @@ class AgentEvaluator:
         from agentic_eval.core.llm.llm import (
             LLM,
             GatewayDeadlineExceeded,
+            GatewayModelUnknownError,
             GatewayTransportError,
         )
 
@@ -2465,19 +2480,20 @@ class AgentEvaluator:
                 raise_on_transport_failure=True,
             )
         except GatewayDeadlineExceeded as exc:
-            raise GradingError(
-                "upstream_timeout", timeout_seconds=timeout_seconds
+            raise ProtectTimeoutError(timeout_seconds=timeout_seconds) from exc
+        except GatewayModelUnknownError as exc:
+            raise UpstreamWithoutModelError(
+                get_error_message("PROTECT_NOT_SET_UP")
             ) from exc
         except GatewayTransportError as exc:
             # Only a transport outage (connection, timeout, gateway 5xx after
-            # the retries) is retryable upstream unavailability.
+            # the retries) is upstream unavailability.
             raise UpstreamUnavailableError(
-                "Protect evaluation failed: gateway unreachable "
-                "(connection, timeout or 5xx)."
+                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
             ) from exc
 
         if response is None:
-            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # No gateway client, a skipped gateway, or another 4xx/auth error: a
             # configuration fault, kept on the server-error path.
             raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."

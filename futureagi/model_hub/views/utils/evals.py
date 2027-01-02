@@ -72,6 +72,7 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     raise_if_rate_limited,
@@ -138,10 +139,11 @@ except ImportError:
 def failed_evaluation_reason(error: BaseException) -> str:
     """The reason recorded for a run that failed with ``error``.
 
-    A failed Jev run gets its fixed text, and a setup error or a missing input
-    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
-    its own text.
+    A failed Jev run gets its fixed text, and a setup error, a missing input or
+    a model that did not answer its own text; any other failure gets
+    ``EVALUATION_FAILED_REASON``, never its own text.
     """
+    from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
     from tfc.ee_gates import jev_error_message
 
     jev_message = jev_error_message(error)
@@ -151,8 +153,11 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
-    if isinstance(error, ProviderRequestRefusalError):
+    if isinstance(error, (ProviderRequestRefusalError, UpstreamUnavailableError)):
         return str(error)
+    if getattr(error, "code", None) == "upstream_unavailable":
+        # The agent evaluator's code for a judge that did not answer.
+        return get_error_message("EVAL_MODEL_UNREACHABLE")
     if isinstance(error, ValueError):
         msg = str(error)
         if MISSING_INPUT_MESSAGE.fullmatch(msg):
@@ -161,6 +166,23 @@ def failed_evaluation_reason(error: BaseException) -> str:
         if kwarg_match:
             return f"Mapping is missing '{kwarg_match.group(1)}'"
     return EVALUATION_FAILED_REASON
+
+
+def _did_not_answer(error: BaseException) -> bool:
+    """Whether the run failed because a file, model serving or the judge's model
+    did not answer. That is no fault of the server; a model that somebody has to
+    set up is."""
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        UpstreamUnavailableError,
+        UpstreamWithoutModelError,
+    )
+
+    if isinstance(error, UpstreamWithoutModelError):
+        return False
+    return isinstance(
+        error,
+        (MediaNotAccessibleError, ServingUnavailableError, UpstreamUnavailableError),
+    )
 
 
 def _resolve_preview_examples_for_run(
@@ -1221,6 +1243,8 @@ def run_eval_func(
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
+        elif _did_not_answer(e):
+            logger.warning("evaluation_source_unavailable", error_type=type(e).__name__)
         elif isinstance(e, CodeEvalUserScriptError):
             logger.warning(
                 "evaluation_user_code_failed",

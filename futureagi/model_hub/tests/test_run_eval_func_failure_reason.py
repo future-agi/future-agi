@@ -16,6 +16,7 @@ from structlog.testing import capture_logs
 
 import model_hub.views.utils.evals as evals_module
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
+from agentic_eval.core_evals.fi_utils import exceptions as eval_errors
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     EvalConfigError,
@@ -384,3 +385,34 @@ def test_missing_kwarg_key_error_surfaces_actionable_mapping_message():
     err = ValueError("Missing required key in kwargs: context")
     reason = evals_module.failed_evaluation_reason(err)
     assert reason == "Mapping is missing 'context'"
+
+
+@pytest.mark.parametrize(
+    ("make_error", "level"),
+    [
+        (lambda: MediaNotAccessibleError(key="audio"), "warning"),
+        (lambda: ServingUnavailableError(), "warning"),
+        (
+            lambda: eval_errors.UpstreamUnavailableError("The model did not answer."),
+            "warning",
+        ),
+        (
+            lambda: eval_errors.UpstreamWithoutModelError("There is no such model."),
+            "error",
+        ),
+    ],
+    ids=["media", "serving", "unreachable", "not-set-up"],
+)
+def test_a_source_that_did_not_answer_is_recorded_and_is_no_server_error(
+    template, organization, workspace, judge, make_error, level
+):
+    """Only a model that somebody has to set up is logged as an error."""
+    judge.error = make_error()
+
+    with capture_logs() as logs, pytest.raises(type(judge.error)):
+        run(template, organization, workspace)
+
+    [row] = judge.rows
+    assert json.loads(row.config)["output"]["reason"] == str(judge.error)
+    [failed] = [e for e in logs if e.get("error_type") == type(judge.error).__name__]
+    assert failed["log_level"] == level

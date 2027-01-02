@@ -2,11 +2,14 @@
 
 from unittest.mock import patch
 
+import httpx
 import litellm
 import pytest
 
 from agentic_eval.core.llm.completion_result import (
     ProviderRequestRefusalError,
+    extract_provider_refusal,
+    is_model_unreachable,
     sanitize_provider_refusal_message,
 )
 from agentic_eval.core.llm.llm import LLM
@@ -450,3 +453,49 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         assert out == "ok"
         assert len(primary_calls) == 3
         assert priced_models == [ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name]
+
+
+def test_a_model_that_the_gateway_lacks_is_named_in_plain_words():
+    body = {
+        "error": {
+            "message": 'model "judge-x" not found in any configured provider. '
+            "Configure model_map or use 'provider/model' format.",
+            "code": "model_not_found",
+        }
+    }
+    request = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
+    response = httpx.Response(404, json=body, request=request)
+    error = httpx.HTTPStatusError("404", request=request, response=response)
+
+    assert extract_provider_refusal(error) == (
+        404,
+        'The AI gateway has no model called "judge-x". '
+        "Trying again will not help until it is set up there.",
+    )
+
+
+def _with_status(status_code):
+    request = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
+    response = httpx.Response(status_code, request=request)
+    return httpx.HTTPStatusError("failed", request=request, response=response)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (httpx.ConnectError("refused"), True),
+        (httpx.ReadTimeout("slow"), True),
+        (_with_status(502), True),
+        (_with_status(503), True),
+        (_with_status(504), True),
+        (_with_status(500), False),
+        (_with_status(404), False),
+        (_with_status(429), False),
+        (ValueError("bad answer"), False),
+    ],
+)
+def test_is_model_unreachable(error, expected):
+    assert is_model_unreachable(error) is expected
+    wrapped = ValueError("LLM call failed")
+    wrapped.__cause__ = error
+    assert is_model_unreachable(wrapped) is expected

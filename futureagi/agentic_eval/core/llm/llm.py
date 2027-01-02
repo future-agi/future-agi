@@ -147,6 +147,11 @@ class GatewayTransportError(Exception):
     or a skipped gateway is never this error."""
 
 
+class GatewayModelUnknownError(Exception):
+    """The gateway answered 404: it has no model of the requested name. Raised
+    by ``_try_gateway_completion`` under the same opt-in, without a retry."""
+
+
 def _is_gateway_transport_error(exc: BaseException) -> bool:
     """Connection failure, timeout (``APITimeoutError`` is an
     ``APIConnectionError``) or a gateway 5xx. The builtin ``TimeoutError``
@@ -1338,7 +1343,8 @@ class LLM:
 
         With ``raise_on_transport_failure``, a run whose every attempt failed
         in transport (connection, timeout, gateway 5xx) raises
-        ``GatewayTransportError`` instead of returning None. A refusal by the
+        ``GatewayTransportError`` instead of returning None, and a 404 raises
+        ``GatewayModelUnknownError`` at once. A refusal by the
         organization's provider lock or data policy is raised. Any other
         failure, a missing client and a skipped gateway still return None."""
         if self._managed_route_active():
@@ -1448,6 +1454,14 @@ class LLM:
                     attempt=attempt + 1,
                     max_attempts=max_attempts,
                 )
+                if (
+                    raise_on_transport_failure
+                    and isinstance(gw_err, APIStatusError)
+                    and gw_err.status_code == 404
+                ):
+                    raise GatewayModelUnknownError(
+                        "gateway has no model of this name"
+                    ) from gw_err
                 if deadline_monotonic is not None:
                     # Checked on every attempt, the last included: a bounded
                     # caller whose wall has passed gets a typed timeout, not

@@ -18,7 +18,10 @@ from accounts.models import User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    UpstreamUnavailableError,
+    UpstreamWithoutModelError,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -461,13 +464,22 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except UpstreamUnavailableError:
-            # The model gateway could not be reached (connection, timeout or
-            # 5xx after retries): retryable, not a server bug.
-            logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
+        except UpstreamUnavailableError as e:
+            # The model did not answer (connection, timeout or 5xx after
+            # retries), or the gateway has none of this name: no server bug.
+            not_set_up = isinstance(e, UpstreamWithoutModelError)
+            logger.warning(
+                "sdk_protect_upstream_unavailable",
+                eval_id=eval_id,
+                model_set_up=not not_set_up,
+            )
             return self._gm.custom_error_response(
                 503,
-                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+                get_error_message(
+                    "PROTECT_NOT_SET_UP"
+                    if not_set_up
+                    else "PROTECT_UPSTREAM_UNAVAILABLE"
+                ),
                 code="service_unavailable",
             )
         except StandaloneEvaluationError as e:

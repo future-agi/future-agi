@@ -310,7 +310,16 @@ err_dict = {
         "Unable to run standalone evaluation. Please try again."
     ],
     "PROTECT_UPSTREAM_UNAVAILABLE": [
-        "The evaluation model is temporarily unavailable. Please try again."
+        "Protect is not available right now: its model server did not answer. "
+        "Trying again will not help until the server is back."
+    ],
+    "PROTECT_NOT_SET_UP": [
+        "Protect is not available: the AI gateway has no model for it. "
+        "Trying again will not help until it is set up there."
+    ],
+    "EVAL_MODEL_UNREACHABLE": [
+        "The model of this evaluation could not be reached, so there is no result. "
+        "Try again in a few minutes, or select another model."
     ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."

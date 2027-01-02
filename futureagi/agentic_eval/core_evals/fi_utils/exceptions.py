@@ -42,12 +42,18 @@ class EvalConfigError(ValueError):
 
 
 class UpstreamUnavailableError(ValueError):
-    """Raised when the model gateway could not be reached for an evaluation
-    call: connection error, timeout or gateway 5xx, after the retries. Never
-    for a 4xx/auth error or a missing gateway client.
+    """Raised when the model of an evaluation call could not be reached:
+    connection error, timeout or gateway 5xx, after the retries. Never for a
+    4xx/auth error (but see UpstreamWithoutModelError) or a missing gateway client.
 
-    The request itself was not at fault and may be retried. A ValueError, so
-    callers that already catch ValueError keep handling it as before."""
+    The request itself was not at fault. Its message is the backend's own
+    text, so callers may show it to users. A ValueError, so callers that
+    already catch ValueError keep handling it as before."""
+
+
+class UpstreamWithoutModelError(UpstreamUnavailableError):
+    """Raised when the gateway has no model of the requested name. No retry
+    helps until somebody sets it up, so it is logged as an error."""
 
 
 class CodeEvalSetupError(ValueError):

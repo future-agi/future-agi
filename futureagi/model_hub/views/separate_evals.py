@@ -215,6 +215,7 @@ from model_hub.utils.workspace_scope import (
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
+    failed_evaluation_reason,
     run_eval_func,
     run_eval_func_task,
 )
@@ -9398,6 +9399,11 @@ def _execute_playground_eval(
             logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
             return jev_error
         status_code = getattr(exc, "status_code", None)
+        reason = failed_evaluation_reason(exc)
+        if status_code != 401 and reason != EVALUATION_FAILED_REASON:
+            # A retry cannot help: the reason of the provider or of the judge, as a
+            # dataset cell shows it. The runner recorded and logged the failed run.
+            return gm.bad_request(reason)
         if status_code in (401, 403):
             return gm.bad_request(
                 "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."

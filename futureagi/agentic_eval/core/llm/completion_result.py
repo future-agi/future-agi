@@ -1,6 +1,8 @@
 import json
 import re
 
+import httpx
+
 
 class EmptyCompletionError(ValueError):
     def __init__(self, *, from_fallback: bool = False):
@@ -44,6 +46,17 @@ _SECRET_PATTERNS = (
     ),
     (re.compile(r"(https?://)[^/@\s]+@"), r"\1[REDACTED]@"),
 )
+
+
+# What the AI gateway answers when no provider of it has the requested model.
+_MODEL_NOT_IN_GATEWAY = re.compile(
+    r'model "([^"]{1,200})" not found in any configured provider'
+)
+# The managed gateway's codes for no connection, no answer in time and an HTTP 5xx.
+_NO_ANSWER_CODES = frozenset(
+    {"GATEWAY_UNREACHABLE", "GATEWAY_TIMEOUT", "SERVICE_ERROR"}
+)
+_NO_ANSWER_ERRORS = frozenset({"APIConnectionError", "APITimeoutError"})
 
 
 def _walk_exception_chain(error: BaseException):
@@ -153,6 +166,13 @@ def sanitize_provider_refusal_message(
                 candidate = parsed
         raw_msg = candidate
 
+    missing = _MODEL_NOT_IN_GATEWAY.search(raw_msg)
+    if missing:
+        return (
+            f'The AI gateway has no model called "{missing[1]}". '
+            "Trying again will not help until it is set up there."
+        )
+
     # httpx's own status text names the request URL and a docs link.
     raw_msg = re.sub(r"\s+for url '[^']*'", "", raw_msg)
     raw_msg = re.sub(r"\s*For more information check:\s*\S+", "", raw_msg)
@@ -188,6 +208,20 @@ def extract_provider_refusal(error: BaseException) -> tuple[int | None, str] | N
         return None
     return status_code, sanitize_provider_refusal_message(
         error, status_code=status_code
+    )
+
+
+def is_model_unreachable(error: BaseException) -> bool:
+    """Whether the model did not answer at all: no connection, no answer in time,
+    or a gateway that says so (502, 503, 504)."""
+    status_code = _extract_status_code(error)
+    if status_code is not None:
+        return status_code in (502, 503, 504)
+    return any(
+        isinstance(node, httpx.TransportError)
+        or type(node).__name__ in _NO_ANSWER_ERRORS
+        or getattr(node, "code", None) in _NO_ANSWER_CODES
+        for node in _walk_exception_chain(error)
     )
 
 

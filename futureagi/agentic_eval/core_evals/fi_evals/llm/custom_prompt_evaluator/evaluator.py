@@ -14,6 +14,7 @@ from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
     is_blank,
+    is_model_unreachable,
 )
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.eval_judge import (
@@ -57,6 +58,7 @@ from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
 from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
+from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 
@@ -955,9 +957,18 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
                         "check license activation or use a decision model or your own provider key."
                     ) from e
                 detail = str(e).strip()
-                raise ValueError(
-                    detail
-                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                if not is_model_unreachable(e):
+                    raise ValueError(
+                        detail
+                        or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                    ) from e
+            if is_model_unreachable(e):
+                from agentic_eval.core_evals.fi_utils.exceptions import (
+                    UpstreamUnavailableError,
+                )
+
+                raise UpstreamUnavailableError(
+                    get_error_message("EVAL_MODEL_UNREACHABLE")
                 ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug

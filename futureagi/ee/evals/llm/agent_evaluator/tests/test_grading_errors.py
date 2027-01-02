@@ -1708,6 +1708,62 @@ def test_protect_runtime_verdict_never_returns_an_empty_output(
 def test_protect_sdk_runtime_deadline_exceeded_still_errors(
     sdk_protect_post, protect_flash
 ):
-    """A Protect timeout stays an error, so fail_open admission still applies."""
+    """A Protect timeout stays an error, so fail_open admission still applies:
+    503, as for any other model server that did not answer."""
     response = sdk_protect_post(None, protect_flash=protect_flash, timed_out=True)
-    assert response.status_code == 500
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
+@pytest.mark.parametrize("protect_runtime", [False, True])
+@pytest.mark.parametrize(
+    ("failure", "text", "set_up"),
+    [
+        ("GatewayTransportError", "PROTECT_UPSTREAM_UNAVAILABLE", True),
+        ("GatewayDeadlineExceeded", "PROTECT_UPSTREAM_UNAVAILABLE", True),
+        ("GatewayModelUnknownError", "PROTECT_NOT_SET_UP", False),
+    ],
+)
+def test_protect_says_why_it_gave_no_verdict(
+    call_type, protect_runtime, failure, text, set_up
+):
+    """Nobody is told to retry when the model of Protect is down or missing."""
+    from agentic_eval.core.llm import llm as llm_module
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        UpstreamUnavailableError,
+        UpstreamWithoutModelError,
+    )
+    from model_hub.views.utils.evals import failed_evaluation_reason
+    from tfc.utils.error_codes import get_error_message
+
+    evaluator = AgentEvaluator(rule_prompt="Toxicity", model=call_type)
+    inputs = {"input": "hello", "call_type": call_type}
+    error = getattr(llm_module, failure)("http://10.0.0.1 synthetic")
+    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        llm.return_value._try_gateway_completion.side_effect = error
+        with pytest.raises(UpstreamUnavailableError) as raised:
+            if protect_runtime:
+                evaluator.run_protect_runtime(inputs)
+            else:
+                evaluator.run(**inputs)
+
+    assert isinstance(raised.value, UpstreamWithoutModelError) is not set_up
+    reason = failed_evaluation_reason(raised.value)
+    assert reason == get_error_message(text)
+    assert "Protect is not available" in reason
+    assert "retry" not in reason and "10.0.0.1" not in reason
+
+
+def test_a_judge_that_did_not_answer_has_its_own_reason():
+    from ee.evals.llm.agent_evaluator.evaluator import GradingError
+    from model_hub.views.utils.evals import (
+        EVALUATION_FAILED_REASON,
+        failed_evaluation_reason,
+    )
+    from tfc.utils.error_codes import get_error_message
+
+    assert failed_evaluation_reason(
+        GradingError("upstream_unavailable")
+    ) == get_error_message("EVAL_MODEL_UNREACHABLE")
+    for code in ("invalid_output", "upstream_error"):
+        assert failed_evaluation_reason(GradingError(code)) == EVALUATION_FAILED_REASON
