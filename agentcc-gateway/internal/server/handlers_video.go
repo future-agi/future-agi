@@ -11,13 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	ipaclplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	videoprov "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
@@ -154,6 +157,28 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	rc.Model = req.Model
 	rc.Provider, _, _ = strings.Cut(req.Model, "/")
+	// Platform video adapters execute exclusively with platform credentials
+	// (org BYOK keys are never supplied to video adapters), so org-key requests
+	// on configured video models always route to managed credits when the org
+	// ledger is wired (100% inert when h.orgLedger == nil). Unconfigured/invalid
+	// models fall through to normal video validation/config errors.
+	if h.orgLedger != nil && h.orgProvidersOnly(r.Context(), rc) && !onOrgKeyOnly(rc) && h.videoService.ModelConfigured(req) {
+		if org.ManagedModelsEnabled() {
+			if apiErr := checkManagedVideoPolicy(org, req.Model, rc.Provider, h.videoService, req); apiErr != nil {
+				videoError(w, apiErr)
+				return
+			}
+			rc.Metadata["billing_mode"] = billingManaged
+		} else {
+			videoError(w, &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    codeFutureAGICreditsOff,
+				Message: fmt.Sprintf("model %q requires Future AGI credits or your own provider key, and Future AGI credits are off for your organization.", req.Model),
+			})
+			return
+		}
+	}
 	if apiErr := h.enforceKeyModelACL(r.Context(), rc); apiErr != nil {
 		videoError(w, apiErr)
 		return
@@ -490,4 +515,39 @@ func (h *Handlers) GetVideoContent(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(status)
 	_, _ = io.Copy(w, obj.Body)
+}
+
+func checkManagedVideoPolicy(org *tenant.OrgConfig, model, vendor string, svc *lifecycle.Service, req videoprov.Request) *models.APIError {
+	if org == nil {
+		return nil
+	}
+	m := org.ManagedPolicy()
+	_, suffix, _ := strings.Cut(model, "/")
+	denied := (len(m.DenyModels) > 0 && (auth.MatchesPatternList(m.DenyModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.DenyModels, suffix)))) ||
+		(len(m.DenyVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.DenyVendors, vendor))
+	restricted := len(m.AllowModels) > 0 || len(m.AllowVendors) > 0
+	allowed := (len(m.AllowModels) > 0 && (auth.MatchesPatternList(m.AllowModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.AllowModels, suffix)))) ||
+		(len(m.AllowVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.AllowVendors, vendor))
+	if denied || (restricted && !allowed) {
+		return &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    eligibility.CodeManagedModelNotAllowed,
+			Message: "your organization's managed_models policy does not allow " + model,
+		}
+	}
+	if m.MaxCallCostUSD != nil {
+		estUSD, ok := svc.EstimateManagedCostUSD(req)
+		if !ok || estUSD > *m.MaxCallCostUSD {
+			return &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    "call_cap_exceeded",
+				Message: fmt.Sprintf("estimated video call cost exceeds your organization's managed_models.max_call_cost_usd limit ($%.4f)", *m.MaxCallCostUSD),
+			}
+		}
+	}
+	return nil
 }

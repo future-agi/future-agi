@@ -2,12 +2,27 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
+
+// publicProviderLabel hides internal managed vendor identifiers in user-facing
+// headers and error messages while leaving BYOK and non-internal provider names
+// untouched.
+func publicProviderLabel(rc *models.RequestContext, providerID string) string {
+	if rc != nil && rc.Metadata["billing_mode"] == billingManaged && strings.Contains(strings.ToLower(providerID), "vercel") {
+		return "future_agi"
+	}
+	return providerID
+}
 
 // orgHasCredentials reports whether the org holds its own credentials for a
 // provider ID, which applyOrgProviderOverride then uses in place of the
@@ -41,7 +56,7 @@ func (h *Handlers) providerForKey(ctx context.Context, rc *models.RequestContext
 		rc.Metadata["billing_mode"] = billingBYOK
 		return p, nil
 	}
-	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && !onOrgKeyOnly(rc) && h.managedServes(providerID, model) {
+	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && !onOrgKeyOnly(rc) && h.managedServesFor(rc, providerID, model) {
 		rc.Metadata["billing_mode"] = billingManaged
 		return global, nil
 	}
@@ -81,7 +96,7 @@ func (h *Handlers) resolveManaged(rc *models.RequestContext, orgCfg *tenant.OrgC
 			p, upstream, ok = h.registry.ResolveManaged(id, h.catalogHas)
 		}
 	}
-	if !ok || !h.managedServes(p.ID(), upstream) {
+	if !ok || !h.managedServesFor(rc, p.ID(), upstream) {
 		return nil, "", false
 	}
 	rc.Provider = p.ID()
@@ -140,6 +155,58 @@ func (h *Handlers) managedServes(providerID, model string) bool {
 	return h.catalog.Load().ServesManaged(providerID, model)
 }
 
+func modelMatchesEndpointMode(m *catalog.Model, endpoint string) bool {
+	if m == nil {
+		return false
+	}
+	mode := m.EffectiveMode()
+	switch endpoint {
+	case "embedding":
+		return mode == modeldb.ModeEmbedding
+	case "image":
+		return mode == modeldb.ModeImageGeneration
+	case "speech", "speech_stream":
+		return mode == modeldb.ModeAudioSpeech
+	case "transcription", "translation":
+		return mode == modeldb.ModeAudioTranscription
+	case "rerank":
+		return mode == modeldb.ModeRerank
+	case "responses":
+		return mode == "" || mode == modeldb.ModeChat || mode == "responses"
+	default:
+		return true
+	}
+}
+
+// managedServesFor applies managedServes plus endpoint-specific modality and
+// price card validation so non-chat endpoints only admit models matching that
+// modality whose price representation can reserve and settle the call (e.g.
+// rejecting chat models on /v1/embeddings or per-image-token listings on
+// /v1/images/generations).
+func (h *Handlers) managedServesFor(rc *models.RequestContext, providerID, model string) bool {
+	cat := h.catalog.Load()
+	if !cat.ServesManaged(providerID, model) {
+		return false
+	}
+	if rc == nil {
+		return true
+	}
+	switch rc.EndpointType {
+	case "", "chat", "anthropic_messages", "decision", "video":
+		return true
+	case "responses":
+		m, ok := cat.Get(providerID, model)
+		return ok && modelMatchesEndpointMode(m, rc.EndpointType)
+	default:
+		m, hasModel := cat.Get(providerID, model)
+		if !hasModel || !modelMatchesEndpointMode(m, rc.EndpointType) {
+			return false
+		}
+		card, ok := cat.PriceCard(providerID, model, "")
+		return ok && card.BillableForEndpoint(rc.EndpointType)
+	}
+}
+
 // managedCreditAvailable reports whether the org may take a managed request
 // it was not pre-checked for (a fallback): the credits plugin checked the
 // balance only for the provider resolved before the pipeline ran.
@@ -167,4 +234,84 @@ func (h *Handlers) autoManagedProvider(ctx context.Context, rc *models.RequestCo
 	}
 	rc.Provider = d.ProviderID
 	return p, true
+}
+
+// resolveNonChatProvider resolves a provider for non-chat endpoints
+// (embeddings, images, audio, rerank, and the post-org/pool fallback in
+// /v1/responses) while preserving three invariants:
+//   - Internal/operator keys skip org provider overrides and use the global
+//     operator provider when available (falling back to resolveOrgProvider
+//     only if the global registry does not serve the model).
+//   - Non-chat routes never apply chat-only org.ModelMap aliases
+//     (host == "" && upstream != model).
+//   - Customer keys (orgProvidersOnly) check the org's own BYOK providers
+//     first (preserving org build errors and key provider ACL denials) before
+//     connected account pools and managed-credit fallback.
+func (h *Handlers) resolveNonChatProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, tryPool bool) (providers.Provider, string, error) {
+	var resting *models.APIError
+	var deniedCount int
+	var firstDeniedID string
+	if h.orgProvidersOnly(ctx, rc) && orgID != "" {
+		allowedCSV := ""
+		if rc != nil && rc.Metadata != nil {
+			allowedCSV = rc.Metadata[metaKeyAllowedProviders]
+		}
+		if orgCfg != nil && h.orgProviderCache != nil {
+			p, providerID, upstream, host, dCount, dID, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
+			deniedCount, firstDeniedID = dCount, dID
+			if p != nil && !(host == "" && upstream != model) {
+				rc.Provider = providerID
+				rc.Metadata["org_provider"] = "true"
+				rc.Metadata["org_provider_model_match"] = model
+				rc.Metadata["billing_mode"] = billingBYOK
+				noteOrgUpstreamModel(rc, model, host)
+				return p, upstream, nil
+			}
+			if err != nil {
+				return nil, "", orgProviderError(model, providerID, err)
+			}
+			if deniedCount > 0 {
+				return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			}
+		}
+		if tryPool {
+			if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
+				errors.As(err, &resting)
+				var mayFallBack *accountsRestingError
+				if !errors.As(err, &mayFallBack) {
+					return nil, "", err
+				}
+			} else if ok {
+				if shouldApplyOrgProviderOverride(rc) {
+					p = h.overrideWithOrgKey(rc, orgID, orgCfg, p)
+				}
+				return p, upstream, nil
+			}
+		}
+	}
+	provider, upstreamModel, err := h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, model)
+	if err != nil {
+		if !h.orgProvidersOnly(ctx, rc) && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, model); orgP != nil {
+				rc.Provider = providerID
+				rc.Metadata["org_provider"] = "true"
+				return orgP, upstream, nil
+			}
+		}
+		if deniedCount > 0 {
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+				return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			}
+		}
+		var apiErr *models.APIError
+		if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+			return nil, "", resting
+		}
+		return nil, "", err
+	}
+	if shouldApplyOrgProviderOverride(rc) {
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
+	}
+	return provider, upstreamModel, nil
 }

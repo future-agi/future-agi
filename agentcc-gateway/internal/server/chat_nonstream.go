@@ -486,6 +486,27 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	return false
 }
 
+// isNonChatUnanswered reports whether a failed non-chat attempt may have been
+// executed by the upstream (post-dispatch timeout, client cancel, transport
+// break after write, or HTTP 200 unreadable body) rather than cleanly rejected
+// pre-send or with a definitive upstream error status. Must be read before
+// finish() releases attemptCtx.
+func (d *dispatchTrace) isNonChatUnanswered(attemptCtx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *models.APIError
+	_ = errors.As(err, &apiErr)
+	if isDecisionProviderRejected(apiErr) {
+		return false
+	}
+	if d.unanswered(attemptCtx, err) {
+		return true
+	}
+	m := d.last.Load()
+	return m != nil && m.answered.Load()
+}
+
 // markDispatchedWithoutUsage marks attemptID, an attempt that was sent and
 // ended without usage, so the credits plugin charges it at its own hold
 // (credits chargeAtHold) rather than voiding it or billing a visible-text

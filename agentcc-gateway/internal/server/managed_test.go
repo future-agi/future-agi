@@ -97,6 +97,39 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 			(*costs)(w, r)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			raw, _ := io.ReadAll(r.Body)
+			var respReq struct {
+				Model           string `json:"model"`
+				Stream          bool   `json:"stream"`
+				MaxOutputTokens int    `json:"max_output_tokens"`
+			}
+			_ = json.Unmarshal(raw, &respReq)
+			u.mu.Lock()
+			u.body = string(raw)
+			u.models = append(u.models, respReq.Model)
+			u.auths = append(u.auths, r.Header.Get("Authorization"))
+			u.maxTokens = append(u.maxTokens, respReq.MaxOutputTokens)
+			u.mu.Unlock()
+			if s, ok := u.failFor.Load(respReq.Model); ok {
+				w.WriteHeader(s.(int))
+				w.Write([]byte(`{"error":{"message":"upstream down","type":"server_error"}}`))
+				return
+			}
+			if s := u.status.Load(); s != 0 {
+				w.WriteHeader(int(s))
+				w.Write([]byte(`{"error":{"message":"upstream down","type":"server_error"}}`))
+				return
+			}
+			if respReq.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":%q,\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}],\"usage\":{\"input_tokens\":8,\"output_tokens\":3,\"total_tokens\":11}}}\n\n", respReq.Model)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"id":"resp_1","object":"response","status":"completed","model":%q,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":8,"output_tokens":3,"total_tokens":11}}`, respReq.Model)
+			return
+		}
 		legacy := strings.HasSuffix(r.URL.Path, "/completions") && !strings.HasSuffix(r.URL.Path, "/chat/completions")
 		if !legacy && !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			w.WriteHeader(http.StatusOK)

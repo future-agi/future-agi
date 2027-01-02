@@ -341,6 +341,12 @@ type RequestContext struct {
 	DecisionRequest   *DecisionRequest
 	DecisionResponse  *DecisionResponse
 
+	// ResponsesBodyLen and ResponsesMaxOutputTokens capture native /v1/responses
+	// sizing when rc.Request is nil so managed credit admission computes a
+	// non-zero worst-case hold before upstream dispatch.
+	ResponsesBodyLen         int
+	ResponsesMaxOutputTokens int
+
 	// EmbeddingServedModel is the exact model the embedding adapter sent
 	// upstream, which can differ from EmbeddingRequest.Model (Cohere's drops a
 	// "provider/" prefix). Set by the handler when the call succeeds; "" when
@@ -819,6 +825,8 @@ func (rc *RequestContext) Release() {
 	rc.OCRResponse = nil
 	rc.DecisionRequest = nil
 	rc.DecisionResponse = nil
+	rc.ResponsesBodyLen = 0
+	rc.ResponsesMaxOutputTokens = 0
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
 	rc.fallbackRoute = FallbackRoute{}

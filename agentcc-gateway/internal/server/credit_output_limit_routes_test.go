@@ -31,9 +31,10 @@ func (p *creditHoldProbe) ProcessResponse(context.Context, *models.RequestContex
 	return pipeline.ResultContinue()
 }
 
-// Future AGI credits pay for chat and Messages only. The other routes refuse the
-// call before a hold; one that starts to take credits must send the limit it
-// holds, as chat does. (Messages always carries the caller's max_tokens.)
+// Every token-generating route that takes Future AGI credits must send the
+// output limit its credit hold is for (chat sends max_tokens/max_completion_tokens,
+// Responses sends max_output_tokens, and Messages carries the caller's max_tokens).
+// Routes that do not take credits refuse the call before taking a hold.
 func TestEveryRouteSendsTheLimitItsCreditHoldIsFor(t *testing.T) {
 	gemini := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	for _, tc := range []struct {
@@ -47,8 +48,8 @@ func TestEveryRouteSendsTheLimitItsCreditHoldIsFor(t *testing.T) {
 		{name: "completions stream", path: "/v1/completions", body: fmt.Sprintf(`{"model":%q,"prompt":"hi","stream":true}`, limitModel), refused: true},
 		{name: "gemini", path: "/v1beta/models/" + limitModel + ":generateContent", body: gemini, refused: true},
 		{name: "gemini stream", path: "/v1beta/models/" + limitModel + ":streamGenerateContent", body: gemini, refused: true},
-		{name: "responses", path: "/v1/responses", body: fmt.Sprintf(`{"model":%q,"input":"hi"}`, limitModel), refused: true},
-		{name: "responses stream", path: "/v1/responses", body: fmt.Sprintf(`{"model":%q,"input":"hi","stream":true}`, limitModel), refused: true},
+		{name: "responses", path: "/v1/responses", body: fmt.Sprintf(`{"model":%q,"input":"hi"}`, limitModel)},
+		{name: "responses stream", path: "/v1/responses", body: fmt.Sprintf(`{"model":%q,"input":"hi","stream":true}`, limitModel)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := &creditHoldProbe{}

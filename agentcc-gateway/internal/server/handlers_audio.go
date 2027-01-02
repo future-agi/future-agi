@@ -2,8 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,11 +17,84 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
+
+func audioMultipartIdempotencyBody(model, language, prompt, responseFormat string, fileData []byte) []byte {
+	sum := sha256.Sum256(fileData)
+	b, _ := json.Marshal(struct {
+		Model          string `json:"model"`
+		Language       string `json:"language,omitempty"`
+		Prompt         string `json:"prompt,omitempty"`
+		ResponseFormat string `json:"response_format,omitempty"`
+		FileSHA256     string `json:"file_sha256"`
+	}{
+		Model:          model,
+		Language:       language,
+		Prompt:         prompt,
+		ResponseFormat: responseFormat,
+		FileSHA256:     hex.EncodeToString(sum[:]),
+	})
+	return b
+}
+
+// sanitizeManagedAudioUsage strips invalid or out-of-range reported cost
+// fields from a managed transcription/translation response BEFORE finish()
+// records a.Usage so settlement never treats an oversized/negative cost as
+// valid reported usage and skips charging the hold.
+func sanitizeManagedAudioUsage(rc *models.RequestContext, resp *models.TranscriptionResponse) {
+	if credentialType(rc) != models.CredentialManaged || resp == nil || resp.Usage == nil {
+		return
+	}
+	if resp.Usage.Cost != nil {
+		c := *resp.Usage.Cost
+		if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 || c > costplugin.MaxReportedCostUSD {
+			resp.Usage.Cost = nil
+			delete(resp.Usage.Extra, "cost")
+		}
+	}
+	if !models.HasValidReportedCostExtra(resp.Usage.Extra, costplugin.MaxReportedCostUSD) {
+		delete(resp.Usage.Extra, "cost")
+		delete(resp.Usage.Extra, "cost_in_usd_ticks")
+	}
+}
+
+func managedAudioResponseUnmetered(rc *models.RequestContext, resp *models.TranscriptionResponse) bool {
+	if credentialType(rc) != models.CredentialManaged {
+		return false
+	}
+	sanitizeManagedAudioUsage(rc, resp)
+	if resp != nil && resp.Usage != nil {
+		if resp.Usage.HasReportedCost() && *resp.Usage.Cost <= costplugin.MaxReportedCostUSD {
+			return false
+		}
+		if models.HasValidReportedCostExtra(resp.Usage.Extra, costplugin.MaxReportedCostUSD) {
+			return false
+		}
+	}
+	card := rc.Billing.ReservePrice
+	if card == nil {
+		return false
+	}
+	if card.ExplicitFree {
+		return false
+	}
+	if card.Audio > 0 {
+		return rc.Metadata["audio_seconds"] == ""
+	}
+	if card.Prompt > 0 && card.Completion > 0 {
+		return resp == nil || resp.Usage == nil || resp.Usage.NeedsTokenEstimate()
+	}
+	if card.Request > 0 {
+		return false
+	}
+	return true
+}
 
 // maxSpeechAnswerBytes bounds the audio of one speech answer, as the limit of
 // Gemini's audio does.
@@ -30,6 +104,11 @@ const maxSpeechAnswerBytes = 50 << 20
 func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -87,7 +166,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -108,35 +189,29 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Model = rc.Model
-
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to SpeechProvider.
@@ -146,7 +221,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support text-to-speech", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support text-to-speech", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -165,8 +240,15 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	var audioData []byte
 	var contentType string
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		audioStream, ct, characters, err := createSpeech(ctx, rc, provider, sp)
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.SpeechRequest.Model, credentialType(rc), provider)
+		var sent dispatchTrace
+		audioStream, ct, characters, err := createSpeech(sent.trace(attemptCtx), rc, provider, sp)
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
+			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
 		defer audioStream.Close()
@@ -176,20 +258,32 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			err = answer.ErrTooLarge
 		}
 		if err != nil {
+			var readAPI *models.APIError
 			switch {
 			case errors.Is(err, answer.ErrTooLarge):
-				return common.ReadError(err, http.StatusBadGateway, "speech response")
+				readAPI = common.ReadError(err, http.StatusBadGateway, "speech response")
 			case errors.Is(err, context.Canceled):
-				return models.ErrInternal("speech response read canceled")
+				readAPI = models.ErrInternal("speech response read canceled")
 			case common.ReadTimedOut(err):
-				apiErr := models.ErrGatewayTimeout("speech response read timed out")
-				apiErr.WaitedForMemory = answer.HasWaited(err)
-				return apiErr
+				readAPI = models.ErrGatewayTimeout("speech response read timed out")
+				readAPI.WaitedForMemory = answer.HasWaited(err)
 			default:
-				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
+				readAPI = models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
 			}
+			// Upstream already accepted and began streaming synthesized audio:
+			// settle exact characters on managed credits rather than voiding.
+			if credentialType(rc) == models.CredentialManaged {
+				rc.ResolvedModel = rc.SpeechRequest.Model
+				rc.SetMetadata("input_characters", strconv.Itoa(characters))
+			}
+			finish(nil, nil, readAPI)
+			if credentialType(rc) == models.CredentialManaged {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
+			return readAPI
 		}
 
+		finish(data, nil, nil)
 		recordServedBy(rc, provider)
 		audioData = data
 		contentType = ct
@@ -219,6 +313,11 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -293,7 +392,9 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -315,35 +416,29 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Model = rc.Model
-
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, audioMultipartIdempotencyBody(req.Model, "", req.Prompt, req.ResponseFormat, req.FileData)) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to TranslationProvider.
@@ -362,7 +457,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support audio translation", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support audio translation", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -372,14 +467,30 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := tp.CreateTranslation(ctx, rc.TranslationReq)
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.TranslationReq.Model, credentialType(rc), provider)
+		var sent dispatchTrace
+		resp, err := tp.CreateTranslation(sent.trace(attemptCtx), rc.TranslationReq)
+		if err == nil && resp == nil {
+			err = models.ErrInternal("no response from provider")
+		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
+			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
+		sanitizeManagedAudioUsage(rc, resp)
+		finish(resp, resp.Usage, nil)
 		recordServedBy(rc, provider)
 		rc.TranslationResp = resp
 		rc.ResolvedModel = rc.TranslationReq.Model // the model sent (see CreateSpeech)
 		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranslationReq.FileData)
+		if managedAudioResponseUnmetered(rc, resp) {
+			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+		}
 		return nil
 	}
 
@@ -400,6 +511,11 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -477,7 +593,9 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -499,35 +617,29 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Model = rc.Model
-
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, audioMultipartIdempotencyBody(req.Model, req.Language, req.Prompt, req.ResponseFormat, req.FileData)) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to TranscriptionProvider.
@@ -546,7 +658,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support transcription", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support transcription", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -559,18 +671,34 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.TranscriptionReq
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, asked.Model, credentialType(rc), provider)
+		var traced dispatchTrace
 		resp, notSent, err := sendWithOptions(rc, provider, models.TranscriptionCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.TranscriptionResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
-			return tp.CreateTranscription(ctx, &sent)
+			return tp.CreateTranscription(traced.trace(attemptCtx), &sent)
 		})
+		if err == nil && resp == nil {
+			err = models.ErrInternal("no response from provider")
+		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, err)
+			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
+		sanitizeManagedAudioUsage(rc, resp)
+		finish(resp, resp.Usage, nil)
 		recordServedBy(rc, provider)
 		rc.TranscriptionResp, left = resp, notSent
 		rc.ResolvedModel = rc.TranscriptionReq.Model // the model sent (see CreateSpeech)
 		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranscriptionReq.FileData)
+		if managedAudioResponseUnmetered(rc, resp) {
+			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+		}
 		return nil
 	}
 
@@ -650,53 +778,7 @@ func formatAudioSeconds(seconds float64) string {
 }
 
 func wavDurationSeconds(data []byte) (float64, bool) {
-	if len(data) < 44 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
-		return 0, false
-	}
-
-	var sampleRate uint32
-	var channels uint16
-	var bitsPerSample uint16
-	var dataSize uint32
-
-	offset := 12
-	for offset+8 <= len(data) {
-		chunkID := string(data[offset : offset+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
-		chunkStart := offset + 8
-		chunkEnd := chunkStart + chunkSize
-		if chunkEnd > len(data) {
-			return 0, false
-		}
-
-		switch chunkID {
-		case "fmt ":
-			if chunkSize < 16 {
-				return 0, false
-			}
-			channels = binary.LittleEndian.Uint16(data[chunkStart+2 : chunkStart+4])
-			sampleRate = binary.LittleEndian.Uint32(data[chunkStart+4 : chunkStart+8])
-			bitsPerSample = binary.LittleEndian.Uint16(data[chunkStart+14 : chunkStart+16])
-		case "data":
-			dataSize = uint32(chunkSize)
-		}
-
-		offset = chunkEnd
-		if chunkSize%2 == 1 {
-			offset++
-		}
-	}
-
-	if sampleRate == 0 || channels == 0 || bitsPerSample == 0 || dataSize == 0 {
-		return 0, false
-	}
-
-	bytesPerSecond := float64(sampleRate) * float64(channels) * float64(bitsPerSample) / 8.0
-	if bytesPerSecond <= 0 {
-		return 0, false
-	}
-
-	return float64(dataSize) / bytesPerSecond, true
+	return models.WAVDurationSeconds(data)
 }
 
 // createSpeech makes the speech call of rc on provider, with its options (sendWithOptions).
@@ -720,6 +802,11 @@ func createSpeech(ctx context.Context, rc *models.RequestContext, provider provi
 func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -777,7 +864,9 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -798,35 +887,29 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Model = rc.Model
-
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to SpeechProvider.
@@ -836,7 +919,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support text-to-speech", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support text-to-speech", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -867,12 +950,21 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	var contentType string
 	var characters int
 	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.SpeechRequest.Model, credentialType(rc), provider)
+		var traced dispatchTrace
 		var callErr error
-		audioStream, contentType, characters, callErr = createSpeech(ctx, rc, provider, sp)
-		if callErr == nil {
-			recordServedBy(rc, provider)
+		audioStream, contentType, characters, callErr = createSpeech(traced.trace(attemptCtx), rc, provider, sp)
+		if callErr != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, callErr)
+			finish(nil, nil, callErr)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
+			return callErr
 		}
-		return callErr
+		finish(audioStream, nil, nil)
+		recordServedBy(rc, provider)
+		return nil
 	}); err != nil {
 		models.WriteErrorFromError(w, err)
 		return

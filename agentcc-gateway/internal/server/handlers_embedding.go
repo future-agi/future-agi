@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
@@ -29,6 +32,11 @@ import (
 func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -86,7 +94,9 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -114,34 +124,29 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to EmbeddingProvider.
@@ -151,11 +156,11 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support embeddings", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support embeddings", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
-	if apiErr := inputTypeSupported(ep, rc.Provider, &req); apiErr != nil {
+	if apiErr := inputTypeSupported(ep, publicProviderLabel(rc, rc.Provider), &req); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
 	}
@@ -209,13 +214,18 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		selected = append(selected, prov)
 	}
 	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
-	resp, err := ep.CreateEmbedding(attemptCtx, req)
+	var sent dispatchTrace
+	resp, err := ep.CreateEmbedding(sent.trace(attemptCtx), req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")
 	}
 	if err != nil {
+		unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 		hold.Rollback()
 		finish(nil, nil, err)
+		if unanswered {
+			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+		}
 		return err
 	}
 	hold.Attach(rc)
@@ -232,8 +242,40 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		prompt, zero := resp.Usage.PromptTokens, 0
 		usage = models.NewUsage(&prompt, &zero)
 		usage.TotalTokens = resp.Usage.TotalTokens
+		if extra := resp.Usage.ReportedCostExtra(); len(extra) > 0 {
+			cleanExtra := make(map[string]json.RawMessage, len(extra))
+			for k, v := range extra {
+				cleanExtra[k] = v
+			}
+			if raw, merr := json.Marshal(cleanExtra); merr == nil {
+				var vendor models.Usage
+				if json.Unmarshal(raw, &vendor) == nil {
+					if vendor.Cost != nil && (*vendor.Cost < 0 || math.IsNaN(*vendor.Cost) || math.IsInf(*vendor.Cost, 0) || *vendor.Cost > costplugin.MaxReportedCostUSD) {
+						vendor.Cost = nil
+						delete(cleanExtra, "cost")
+					}
+					usage.Cost, usage.CostDecimal, usage.IsByok, usage.CostDetails = vendor.Cost, vendor.CostDecimal, vendor.IsByok, vendor.CostDetails
+				}
+			}
+			if len(cleanExtra) > 0 {
+				usage.Extra = cleanExtra
+			}
+		}
+	}
+	missingManagedUsage := false
+	if credentialType(rc) == models.CredentialManaged {
+		card := rc.Billing.ReservePrice
+		tokenPriced := card == nil || (!card.ExplicitFree && card.Request == 0)
+		missingManagedUsage = usage == nil || (tokenPriced && usage.PromptTokens == 0 && usage.TotalTokens == 0 && !usage.HasReportedCost())
+		if missingManagedUsage {
+			usage = nil
+		}
 	}
 	finish(resp, usage, nil)
+	if missingManagedUsage {
+		markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+		rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+	}
 	if estimated {
 		// The cost plugin reads the request's flag; the attempt carries its
 		// own, so the log marks the estimate even with cost tracking off.

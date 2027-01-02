@@ -10,10 +10,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -38,6 +41,8 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	defer rc.Release()
 	defer rc.RunFinalizers()
 	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
 	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
@@ -131,8 +136,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Peek key org_id before resolving org config (same as ChatCompletion).
-	if !peekDelegatedKey(r.Context(), rc) {
-		h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		if !peekDelegatedKey(r.Context(), rc) {
+			h.peekKeyOrgID(rc)
+		}
 	}
 
 	// Model-bundle admission for /v1/responses (Codex CLI): runs the exact same
@@ -178,6 +185,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	callerModel := rc.Model
 	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	if h.idempotencyBegin(w, r, rc, body) {
 		return
 	}
 	if rc.Model != bodyModel {
@@ -280,27 +290,17 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !accountSelected {
-			provider, upstreamModel, err = h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, req.Model)
+			provider, upstreamModel, err = h.resolveNonChatProvider(withAccountsResting(ctx, resting), rc, orgID, orgCfg, req.Model, false)
 			if err != nil {
-				if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-					if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-						provider = orgP
-						rc.Provider = providerID
-						rc.Metadata["org_provider"] = "true"
-						err = nil
-					}
+				var apiErr *models.APIError
+				if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+					err = resting
 				}
-				if err != nil {
-					var apiErr *models.APIError
-					if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
-						err = resting
-					}
-					if deferredPinErr != nil {
-						err = deferredPinErr
-					}
-					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-					return
+				if deferredPinErr != nil {
+					err = deferredPinErr
 				}
+				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+				return
 			}
 		}
 		if upstreamModel != "" && upstreamModel != req.Model {
@@ -431,6 +431,24 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if rc.Metadata["billing_mode"] == billingManaged && sentModel != "" && sentModel != rc.Model {
+		rc.Metadata["managed_model"] = sentModel
+	}
+	rc.ResponsesBodyLen = len(body)
+	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 {
+		rc.ResponsesMaxOutputTokens = *req.MaxOutputTokens
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if apiErr := h.managedResponsesRouting(rc, body); apiErr != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+			return
+		}
+		h.fixFallbackRoute(rc)
+		if v := h.checkEligibility(rc, orgCfg, rc.Provider, sentModel, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
+	}
 	if !rc.Routing.ComputerUse.Required {
 		if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
 			models.WriteError(w, refusal)
@@ -472,7 +490,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(ctx, rc, orgCfg, allowFailover) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
-			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
+			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", publicProviderLabel(rc, rc.Provider)),
 		))
 		return
 	}
@@ -728,8 +746,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	var respBody []byte
 	var continuation responseContinuation
 	unserved := false // the latest target cannot serve the Responses API at all
-	dispatchSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+	dispatchSingle := func(callCtx context.Context, callRC *models.RequestContext, kind models.AttemptKind, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
 		unserved = false
+		hopDispatched := false
+		defer func() {
+			if !hopDispatched && callRC.Billing.LastAddPending {
+				h.releaseLastAdd(callRC)
+			}
+		}()
 		dispatchCtx, nativeBody, attempt, refusal := h.beforeNativeDispatch(callCtx, callRC, req, targetRP, nil, "")
 		if refusal != nil {
 			return refusal
@@ -757,13 +781,79 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if p, ok := targetRP.(providers.Provider); ok {
 			noteAccountPoolAttempt(callRC, p)
 		}
+		sendBody, pinErr := h.responsesWireBodyForAttempt(callRC, targetProviderID, targetRP, nativeBody)
+		if pinErr != nil {
+			return models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(pinErr))
+		}
+		orgOwnedHop := h.isOrgOwnedProvider(callRC, targetProviderID, targetRP)
+		hopCred := credentialType(callRC)
+		if hopCred == models.CredentialManaged && orgOwnedHop {
+			hopCred = models.CredentialBYOK
+		}
+		var managedAttemptID string
+		if credentialType(callRC) == models.CredentialManaged {
+			attemptModel := cmp.Or(modelOverride, callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+			if !callRC.CanRecordAttempt() {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			a := callRC.AddAttempt(models.Attempt{
+				Kind:           kind,
+				Provider:       cmp.Or(targetProviderID, callRC.Provider),
+				Model:          attemptModel,
+				CredentialType: hopCred,
+				Outcome:        models.OutcomeError,
+				ErrorClass:     models.ErrClassUnknown,
+				ErrorOrigin:    models.OriginGateway,
+				StartedAt:      time.Now(),
+				EndpointID:     callRC.Billing.EndpointID,
+				Pricing:        models.NewAttemptPricing(&callRC.Billing),
+				InFlight:       true,
+			})
+			if a.AttemptID == "" {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			managedAttemptID = a.AttemptID
+			models.MarkDispatched(dispatchCtx)
+		}
+		hopDispatched = true
+		callRC.Billing.LastAddPending = false
+		if managedAttemptID != "" {
+			clearDispatchedWithoutUsage(callRC)
+		}
 		var sent dispatchTrace
-		body, statusCode, err := targetRP.CreateResponse(sent.trace(dispatchCtx), nativeBody)
+		body, statusCode, err := targetRP.CreateResponse(sent.trace(dispatchCtx), sendBody)
 		unserved = cannotServeResponses(targetRP, err)
 		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if models.BundleFunded(callRC) && sent.unanswered(dispatchCtx, err) {
 				markBundleDispatchedWithoutUsage(callRC)
+			}
+			if managedAttemptID != "" {
+				var apiErr *models.APIError
+				_ = errors.As(err, &apiErr)
+				outcome, class, origin := routing.AttemptResult(dispatchCtx, err)
+				rejected := isDecisionProviderRejected(apiErr)
+				unanswered := sent.isNonChatUnanswered(dispatchCtx, err)
+				callRC.UpdateAttempt(managedAttemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Outcome = outcome
+					a.ErrorClass = class
+					a.ErrorOrigin = origin
+					if apiErr != nil {
+						a.StatusCode = cmp.Or(apiErr.UpstreamStatus, apiErr.Status)
+					}
+					a.ProviderRejected = rejected
+					if unanswered {
+						a.Unanswered = true
+						if hopCred == models.CredentialManaged {
+							a.DispatchedWithoutUsage = true
+						}
+					}
+				})
+				if unanswered && hopCred == models.CredentialManaged {
+					callRC.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
 			}
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -802,6 +892,27 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				callRC.ResolvedModel = model
 			}
 			callRC.Response = &models.ChatCompletionResponse{Model: callRC.ResolvedModel, Usage: usage}
+			if managedAttemptID != "" {
+				missingUsage := usage == nil || (usage.NeedsTokenEstimate() && !usage.HasReportedCost())
+				callRC.UpdateAttempt(managedAttemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Outcome = models.OutcomeSuccess
+					a.StatusCode = http.StatusOK
+					a.ErrorClass = ""
+					a.ErrorOrigin = ""
+					a.Usage = usage
+					if missingUsage {
+						a.Unanswered = true
+						if hopCred == models.CredentialManaged {
+							a.DispatchedWithoutUsage = true
+						}
+					}
+				})
+				if missingUsage && hopCred == models.CredentialManaged {
+					callRC.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
+			}
 			callRC.GuardrailResponse = assistantText(responsesOutputText(body))
 			setNativeOutputProjection(callRC, "responses", body)
 		})
@@ -834,7 +945,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if fo := h.responsesFailover(callCtx, callRC, orgCfg, allowFailover); fo != nil {
-			sent := false
+			admittedProvider := callRC.Provider
+			admittedModel := cmp.Or(callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+			prevProvider, prevModel := "", ""
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
@@ -850,17 +963,34 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
 					return err
 				}
-				// Each target after the first is a failover; the first is held
-				// again only where it is not the one the request was admitted for.
-				kind := models.AttemptFailover
-				if !sent {
+				hopModel := cmp.Or(modelOverride, callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+				// Match chat failoverHops: a first hop on a provider/model other than
+				// the admitted one, a failover hop, or a retry after a hold-consuming
+				// attempt must reserve additional managed credits before dispatch.
+				var kind models.AttemptKind
+				needReserveAdd := false
+				switch {
+				case prevProvider == "":
 					kind = models.AttemptPrimary
+					needReserveAdd = providerID != admittedProvider || hopModel != admittedModel
+				case providerID == prevProvider:
+					kind = models.AttemptRetry
+					needReserveAdd = hopModel != prevModel || retryConsumesHold(callRC)
+				default:
+					kind = models.AttemptFailover
+					needReserveAdd = true
 				}
 				if err := h.holdAttemptBudget(foCtx, callRC, kind, providerID, modelOverride); err != nil {
 					return err
 				}
-				sent = true
-				err := dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				if needReserveAdd && credentialType(callRC) == models.CredentialManaged && !h.isOrgOwnedProvider(callRC, providerID, targetRP) {
+					if ok, rerr := h.reserveAdd(callRC, providerID, hopModel); !ok || rerr != nil {
+						h.recordSkippedHop(callRC, kind, models.ReasonSkippedInsufficientCredits, providerID, hopModel)
+						return routing.SkipHop(nil, models.ReasonSkippedInsufficientCredits)
+					}
+				}
+				prevProvider, prevModel = providerID, hopModel
+				err := dispatchSingle(foCtx, callRC, kind, targetRP, providerID, modelOverride)
 				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
@@ -885,7 +1015,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			h.recordProviderRateLimitRejection(callRC, rlErr)
 			return rlErr
 		}
-		err := dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
+		err := dispatchSingle(callCtx, callRC, models.AttemptPrimary, rp, callRC.Provider, "")
 		if err != nil {
 			hold.Rollback()
 			return err
@@ -1010,8 +1140,14 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	ttft := newFirstTokenWatch(rc, responsesFirstToken)
 	unserved := false // the latest target cannot serve the Responses API at all
 	atOnce := false   // the target that streams has no work in the background
-	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+	openSingle := func(callCtx context.Context, callRC *models.RequestContext, kind models.AttemptKind, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
 		unserved = false
+		hopDispatched := false
+		defer func() {
+			if !hopDispatched && callRC.Billing.LastAddPending {
+				h.releaseLastAdd(callRC)
+			}
+		}()
 		models.StreamAgain(streamRootCtx)
 		if err := callCtx.Err(); err != nil {
 			return wrapAttemptTimeout(streamRootCtx, callCtx, err)
@@ -1083,9 +1219,48 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if p, ok := targetRP.(providers.Provider); ok {
 			noteAccountPoolAttempt(callRC, p)
 		}
+		sendBody, pinErr := h.responsesWireBodyForAttempt(callRC, targetProviderID, targetRP, body)
+		if pinErr != nil {
+			return models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(pinErr))
+		}
+		orgOwnedHop := h.isOrgOwnedProvider(callRC, targetProviderID, targetRP)
+		hopCred := credentialType(callRC)
+		if hopCred == models.CredentialManaged && orgOwnedHop {
+			hopCred = models.CredentialBYOK
+		}
+		var managedAttemptID string
+		if credentialType(callRC) == models.CredentialManaged {
+			attemptModel := cmp.Or(modelOverride, callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+			if !callRC.CanRecordAttempt() {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			a := callRC.AddAttempt(models.Attempt{
+				Kind:           kind,
+				Provider:       cmp.Or(targetProviderID, callRC.Provider),
+				Model:          attemptModel,
+				CredentialType: hopCred,
+				Outcome:        models.OutcomeError,
+				ErrorClass:     models.ErrClassUnknown,
+				ErrorOrigin:    models.OriginGateway,
+				StartedAt:      time.Now(),
+				EndpointID:     callRC.Billing.EndpointID,
+				Pricing:        models.NewAttemptPricing(&callRC.Billing),
+				InFlight:       true,
+			})
+			if a.AttemptID == "" {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			managedAttemptID = a.AttemptID
+			models.MarkDispatched(dispatchCtx)
+		}
+		hopDispatched = true
+		callRC.Billing.LastAddPending = false
+		if managedAttemptID != "" {
+			clearDispatchedWithoutUsage(callRC)
+		}
 		ttft.begin()
 		var sent dispatchTrace
-		s, _, err := targetRP.StreamResponse(sent.trace(dispatchCtx), body)
+		s, _, err := targetRP.StreamResponse(sent.trace(dispatchCtx), sendBody)
 		unserved = cannotServeResponses(targetRP, err)
 		if err != nil {
 			if models.BundleFunded(callRC) && sent.sent() && (callerStoppedStream(ctx, false) || sent.unanswered(dispatchCtx, err)) {
@@ -1096,7 +1271,44 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			}
 			err = wrapAttemptTimeout(streamRootCtx, dispatchCtx, err)
 			stampProvider(callRC, err, targetProviderID)
+			if managedAttemptID != "" {
+				var apiErr *models.APIError
+				_ = errors.As(err, &apiErr)
+				outcome, class, origin := routing.AttemptResult(dispatchCtx, err)
+				rejected := isDecisionProviderRejected(apiErr)
+				unanswered := sent.isNonChatUnanswered(dispatchCtx, err) || (!rejected && sent.sent() && callerStoppedStream(ctx, false))
+				callRC.UpdateAttempt(managedAttemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Outcome = outcome
+					a.ErrorClass = class
+					a.ErrorOrigin = origin
+					if apiErr != nil {
+						a.StatusCode = cmp.Or(apiErr.UpstreamStatus, apiErr.Status)
+					}
+					a.ProviderRejected = rejected
+					if unanswered {
+						a.Unanswered = true
+						if hopCred == models.CredentialManaged {
+							a.DispatchedWithoutUsage = true
+						}
+					}
+				})
+				if unanswered && hopCred == models.CredentialManaged {
+					callRC.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
+			}
 			return err
+		}
+		if managedAttemptID != "" {
+			callRC.UpdateAttempt(managedAttemptID, func(a *models.Attempt) {
+				a.InFlight = false
+				a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+				a.Outcome = models.OutcomeSuccess
+				a.StatusCode = http.StatusOK
+				a.ErrorClass = ""
+				a.ErrorOrigin = ""
+			})
 		}
 		stampProvider(callRC, err, targetProviderID)
 		if targetProviderID != "" {
@@ -1134,7 +1346,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			return err
 		}
 		if fo := h.responsesFailover(callCtx, callRC, orgCfg, allowFailover); fo != nil {
-			sent := false
+			admittedProvider := callRC.Provider
+			admittedModel := cmp.Or(callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+			prevProvider, prevModel := "", ""
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
@@ -1150,17 +1364,34 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
 					return err
 				}
-				// Each target after the first is a failover; the first is held
-				// again only where it is not the one the request was admitted for.
-				kind := models.AttemptFailover
-				if !sent {
+				hopModel := cmp.Or(modelOverride, callRC.Metadata["managed_model"], callRC.RoutedModel, callRC.Model)
+				// Match chat failoverHops: a first hop on a provider/model other than
+				// the admitted one, a failover hop, or a retry after a hold-consuming
+				// attempt must reserve additional managed credits before dispatch.
+				var kind models.AttemptKind
+				needReserveAdd := false
+				switch {
+				case prevProvider == "":
 					kind = models.AttemptPrimary
+					needReserveAdd = providerID != admittedProvider || hopModel != admittedModel
+				case providerID == prevProvider:
+					kind = models.AttemptRetry
+					needReserveAdd = hopModel != prevModel || retryConsumesHold(callRC)
+				default:
+					kind = models.AttemptFailover
+					needReserveAdd = true
 				}
 				if err := h.holdAttemptBudget(foCtx, callRC, kind, providerID, modelOverride); err != nil {
 					return err
 				}
-				sent = true
-				err := openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				if needReserveAdd && credentialType(callRC) == models.CredentialManaged && !h.isOrgOwnedProvider(callRC, providerID, targetRP) {
+					if ok, rerr := h.reserveAdd(callRC, providerID, hopModel); !ok || rerr != nil {
+						h.recordSkippedHop(callRC, kind, models.ReasonSkippedInsufficientCredits, providerID, hopModel)
+						return routing.SkipHop(nil, models.ReasonSkippedInsufficientCredits)
+					}
+				}
+				prevProvider, prevModel = providerID, hopModel
+				err := openSingle(foCtx, callRC, kind, targetRP, providerID, modelOverride)
 				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
@@ -1185,7 +1416,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			h.recordProviderRateLimitRejection(callRC, rlErr)
 			return rlErr
 		}
-		err := openSingle(callCtx, callRC, rp, callRC.Provider, "")
+		err := openSingle(callCtx, callRC, models.AttemptPrimary, rp, callRC.Provider, "")
 		if err != nil {
 			hold.Rollback()
 			return err
@@ -1400,18 +1631,27 @@ relay:
 
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
 	// usage the stream reported, as a non-streamed response is priced.
-	if !usage.applyTo(rc) {
+	if usage.applyTo(rc) {
+		if id := latestAttemptID(rc); id != "" && rc.Response != nil && rc.Response.Usage != nil {
+			rc.UpdateAttempt(id, func(a *models.Attempt) {
+				if a.Usage == nil {
+					a.Usage = rc.Response.Usage
+				}
+			})
+		}
+	} else {
 		if models.BundleFunded(rc) {
 			markBundleDispatchedWithoutUsage(rc)
 		}
-		if usage.finalSkipped && paidFromPrepaidCredit(rc) {
+		orgBYOKFinal := latestAttemptIsOrgBYOK(rc)
+		if usage.finalSkipped && paidFromPrepaidCredit(rc) && !orgBYOKFinal {
 			// The last event is over the line limit: prepaid credit is
 			// charged the hold, never 0.
 			h.chargeTheHold(ctx, rc)
 			slog.Warn("responses stream's last event is over the line limit its usage is read within; prepaid credit is charged the hold",
 				"request_id", rc.RequestID, "model", rc.Model, "line_limit_bytes", maxResponsesUsageLineBytes,
 				"prompt_tokens", rc.Response.Usage.PromptTokens, "completion_tokens", rc.Response.Usage.CompletionTokens)
-		} else if paidFromPrepaidCredit(rc) && (!ended || output.chars == 0 || output.hasHiddenWork() || credentialType(rc) == models.CredentialManaged) {
+		} else if paidFromPrepaidCredit(rc) && !orgBYOKFinal && (!ended || output.chars == 0 || output.hasHiddenWork() || credentialType(rc) == models.CredentialManaged) {
 			// A dispatched prepaid stream that ended without provider-reported
 			// usage (mid-stream abort, prefill/reasoning abort before visible
 			// text deltas, hidden reasoning/tool/image work, or org-managed
@@ -1734,4 +1974,194 @@ func latestAttemptID(rc *models.RequestContext) string {
 		}
 	}
 	return ""
+}
+
+// isManagedResponsesNoTrainingPinTarget reports whether a managed native
+// /v1/responses attempt targets a gateway wire contract that honors
+// providerOptions.gateway.disallowPromptTraining. It checks the actual hop p
+// first and only falls back to targetProviderID/rc.Provider when p is nil.
+func (h *Handlers) isManagedResponsesNoTrainingPinTarget(rc *models.RequestContext, targetProviderID string, p providers.Provider) bool {
+	var hopID string
+	if p != nil {
+		if o, ok := p.(interface{ IsOpenRouter() bool }); ok && o.IsOpenRouter() {
+			return false
+		}
+		if v, ok := p.(interface{ IsVercelAPI() bool }); ok && v.IsVercelAPI() {
+			return true
+		}
+		hopID = p.ID()
+	}
+	if hopID == "" {
+		hopID = targetProviderID
+	}
+	if hopID == "" && rc != nil {
+		hopID = rc.Provider
+	}
+	if hopID == "" {
+		return false
+	}
+	if h.registry != nil {
+		for _, mp := range h.registry.ManagedProviders() {
+			if config.IsVercel(mp.Type) && mp.ID == hopID {
+				return true
+			}
+		}
+	}
+	if h.catalog != nil {
+		if cat := h.catalog.Load(); cat != nil {
+			for _, snap := range cat.Snapshots() {
+				if snap.CatalogSource == catalog.SourceVercel && snap.ProviderID == hopID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// latestAttemptIsOrgBYOK reports whether a managed request's latest dispatched
+// attempt ran on the org's own BYOK provider override. Prevents a BYOK failover
+// hop from being charged against managed credits without affecting managed API
+// key (prepaid platform key) streams.
+func latestAttemptIsOrgBYOK(rc *models.RequestContext) bool {
+	if rc == nil || credentialType(rc) != models.CredentialManaged {
+		return false
+	}
+	attempts := rc.AttemptsSnapshot()
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].NeverSent() {
+			continue
+		}
+		return attempts[i].CredentialType == models.CredentialBYOK
+	}
+	return false
+}
+
+// isManagedResponsesOpenRouterTarget reports whether a managed native
+// /v1/responses attempt targets an OpenRouter-compatible managed provider that
+// honors OpenRouter's provider routing object (data_collection, zdr, only,
+// order, allow_fallbacks) and usage.include=true.
+func (h *Handlers) isManagedResponsesOpenRouterTarget(rc *models.RequestContext, targetProviderID string, p providers.Provider) bool {
+	var hopID string
+	if p != nil {
+		if o, ok := p.(interface{ IsOpenRouter() bool }); ok && o.IsOpenRouter() {
+			return true
+		}
+		if v, ok := p.(interface{ IsVercelAPI() bool }); ok && v.IsVercelAPI() {
+			return false
+		}
+		hopID = p.ID()
+	}
+	if hopID == "" {
+		hopID = targetProviderID
+	}
+	if hopID == "" && rc != nil {
+		hopID = rc.Provider
+	}
+	if hopID == "" {
+		return false
+	}
+	if h.registry != nil {
+		for _, mp := range h.registry.ManagedProviders() {
+			if mp.Type == openRouterType && mp.ID == hopID {
+				return true
+			}
+		}
+	}
+	if h.catalog != nil {
+		if cat := h.catalog.Load(); cat != nil {
+			for _, snap := range cat.Snapshots() {
+				if snap.CatalogSource == catalog.SourceOpenRouter && snap.ProviderID == hopID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// responsesWireBodyForAttempt derives the per-hop native /v1/responses body
+// without mutating the shared request body across failover hops:
+//   - Non-managed (BYOK / platform / pool) callers keep their body intact.
+//   - Org-owned BYOK failover hops strip gateway-injected pins.
+//   - Managed hops enforce the reserved max_output_tokens ceiling,
+//     pin disallowPromptTraining on Vercel hops when data_collection != allow,
+//     and pin OpenRouter's provider object + usage.include on OpenRouter hops,
+//     stripping vendor-specific controls on all other hops.
+func (h *Handlers) responsesWireBodyForAttempt(rc *models.RequestContext, targetProviderID string, targetRP providers.ResponsesProvider, baseBody []byte) ([]byte, error) {
+	// Non-managed (BYOK / platform / pool) callers keep their request body intact,
+	// including any caller-supplied providerOptions.
+	if credentialType(rc) != models.CredentialManaged {
+		return baseBody, nil
+	}
+	if h.isOrgOwnedProvider(rc, targetProviderID, targetRP) {
+		return stripManagedResponsesNoTrainingPin(baseBody)
+	}
+	var p providers.Provider
+	if prov, ok := targetRP.(providers.Provider); ok {
+		p = prov
+	}
+	isVercel := h.isManagedResponsesNoTrainingPinTarget(rc, targetProviderID, p)
+	isOpenRouter := !isVercel && h.isManagedResponsesOpenRouterTarget(rc, targetProviderID, p)
+	outputLimit := rc.Billing.OutputLimit
+
+	needObj := outputLimit > 0 ||
+		(isVercel && rc.Routing.Effective.DataCollection != "allow") ||
+		isOpenRouter ||
+		bytes.Contains(baseBody, []byte("providerOptions"))
+	if !needObj {
+		return baseBody, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(baseBody, &obj); err != nil {
+		return nil, err
+	}
+	if obj == nil {
+		obj = make(map[string]json.RawMessage, 2)
+	}
+	// Enforce reserved output token ceiling so omitted/oversized
+	// max_output_tokens cannot generate beyond the held amount.
+	if outputLimit > 0 {
+		clamp := true
+		if raw, exists := obj["max_output_tokens"]; exists {
+			var cur int
+			if json.Unmarshal(raw, &cur) == nil && cur > 0 && cur <= outputLimit {
+				clamp = false
+			}
+		}
+		if clamp {
+			obj["max_output_tokens"] = json.RawMessage(strconv.Itoa(outputLimit))
+		}
+	}
+	switch {
+	case isVercel && rc.Routing.Effective.DataCollection != "allow":
+		delete(obj, "provider")
+		obj["providerOptions"] = json.RawMessage(`{"gateway":{"disallowPromptTraining":true}}`)
+	case isOpenRouter:
+		delete(obj, "providerOptions")
+		if rawProv, err := json.Marshal(openai.ManagedProviderObject(rc.Billing.EndpointSet, rc.Routing.Effective, false)); err == nil {
+			obj["provider"] = rawProv
+		}
+		obj["usage"] = json.RawMessage(`{"include":true}`)
+	default:
+		delete(obj, "providerOptions")
+	}
+	return json.Marshal(obj)
+}
+
+// stripManagedResponsesNoTrainingPin removes providerOptions when present so
+// non-Vercel / BYOK failover hops never receive a leaked pin.
+func stripManagedResponsesNoTrainingPin(body []byte) ([]byte, error) {
+	if !bytes.Contains(body, []byte("providerOptions")) {
+		return body, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body, nil
+	}
+	if _, ok := obj["providerOptions"]; !ok {
+		return body, nil
+	}
+	delete(obj, "providerOptions")
+	return json.Marshal(obj)
 }

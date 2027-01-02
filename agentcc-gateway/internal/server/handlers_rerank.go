@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
@@ -19,6 +20,11 @@ import (
 func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -78,7 +84,9 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Peek key org_id before resolving org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -108,34 +116,29 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
 	}
 
 	// Type-assert to RerankProvider.
@@ -145,7 +148,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support reranking", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support reranking", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -160,20 +163,32 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 			selected = append(selected, prov)
 		}
 		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.RerankRequest.Model, credentialType(rc), selected...)
-		resp, err := rp.Rerank(attemptCtx, rc.RerankRequest)
+		var sent dispatchTrace
+		resp, err := rp.Rerank(sent.trace(attemptCtx), rc.RerankRequest)
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
 		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
 			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
-		finish(resp, nil, nil)
+		finish(resp, resp.Usage, nil)
 		if units := resp.SearchUnits(); units > 0 {
 			rc.Metadata[models.RerankSearchUnitsMetadataKey] = strconv.Itoa(units)
 		}
 		recordServedBy(rc, provider)
 		rc.RerankResponse = resp
+		if credentialType(rc) == models.CredentialManaged {
+			card := rc.Billing.ReservePrice
+			if card != nil && !card.ExplicitFree && card.Request == 0 && card.Prompt > 0 && !resp.HasReportedCost() && resp.InputTokens() == 0 {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+				rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+			}
+		}
 		return nil
 	}
 

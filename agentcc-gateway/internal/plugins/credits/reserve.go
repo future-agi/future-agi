@@ -383,5 +383,29 @@ func modelOf(rc *models.RequestContext) string {
 	if rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "" {
 		return rc.DecisionRequest.UpstreamModel
 	}
+	if rc.EmbeddingRequest != nil && rc.EmbeddingRequest.Model != "" {
+		return rc.EmbeddingRequest.Model
+	}
+	if rc.ImageRequest != nil && rc.ImageRequest.Model != "" {
+		return rc.ImageRequest.Model
+	}
+	if rc.SpeechRequest != nil && rc.SpeechRequest.Model != "" {
+		return rc.SpeechRequest.Model
+	}
+	if rc.TranscriptionReq != nil && rc.TranscriptionReq.Model != "" {
+		return rc.TranscriptionReq.Model
+	}
+	if rc.TranslationReq != nil && rc.TranslationReq.Model != "" {
+		return rc.TranslationReq.Model
+	}
+	if rc.RerankRequest != nil && rc.RerankRequest.Model != "" {
+		return rc.RerankRequest.Model
+	}
+	if m := rc.Metadata["managed_model"]; m != "" {
+		return m
+	}
+	if rc.RoutedModel != "" {
+		return rc.RoutedModel
+	}
 	return rc.Model
 }

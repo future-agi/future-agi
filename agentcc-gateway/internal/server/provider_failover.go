@@ -11,6 +11,7 @@ import (
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -75,6 +76,8 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	var capacityExclusions []capacityExclusion
 	dispatched := false
 	permitted := make(map[string]bool) // by provider, the targets judged so far
+	managedVerdicts := make(map[string]eligibility.Verdict)
+	appliedProvider, appliedModel := rc.Provider, ""
 	var lastRefusal *models.APIError
 	// refuseTarget excludes target id, which may not serve model. When no
 	// target may, the caller is answered with the last refusal, which gives
@@ -102,6 +105,8 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	sent := rc.Model
 	if rc.Request != nil {
 		sent = rc.Request.Model
+	} else if m := rc.Metadata["managed_model"]; m != "" {
+		sent = m
 	}
 	modelFor := func(modelOverride string) string {
 		if modelOverride != "" {
@@ -109,6 +114,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		return sent
 	}
+	appliedModel = sent
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -166,9 +172,17 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if over := passesOver(ctx, p, rc.Model); over != nil {
 			return nil, nil, over
 		}
+		delete(managedVerdicts, id)
+		managedTarget := rc.Metadata["billing_mode"] == billingManaged &&
+			orgCfg.ManagedModelsEnabled() &&
+			h.registry.IsManaged(id) &&
+			managedEndpoint(rc) &&
+			!onOrgKeyOnly(rc) &&
+			h.managedServesFor(rc, id, modelFor(modelOverride)) &&
+			h.managedCreditAvailable(rc.Metadata["org_id"])
 		bundleAdmitted := (len(bundleOSSTargetsFromContext(callCtx)) > 0 && routing.IsBundleOSSFunding(rc.Metadata[metaBundleFundingSource])) ||
 			(rc.Flags.AdmissionDryRun == nil && models.BundleFunded(rc) && rc.Metadata[metaBundleModel] != "")
-		if !bundleAdmitted && h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
+		if !bundleAdmitted && !managedTarget && h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
 			return nil, nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}
 		// A failover target that overrides the requested model must pass the
@@ -196,6 +210,18 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 					return nil, err, nil
 				}
 			}
+		}
+		if managedTarget && p == base {
+			aclModel := rc.Model
+			if modelOverride != "" {
+				aclModel = modelOverride
+			}
+			v := h.judge(rc, orgCfg, id, modelFor(modelOverride), aclModel, false, p)
+			if !v.OK {
+				return nil, refusal(&v).apiError(), nil
+			}
+			managedVerdicts[id] = v
+			return p, nil, nil
 		}
 		if !orgRulesHoldOnFailover(callCtx, orgCfg) {
 			return p, nil, nil
@@ -239,6 +265,14 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		if hold != nil {
 			holds[id] = hold
+		}
+		if v, ok := managedVerdicts[id]; ok {
+			hopModel := modelFor(modelOverride)
+			if id != appliedProvider || hopModel != appliedModel {
+				h.applyVerdict(rc, &v)
+				h.noteEndedModel(rc, orgCfg, id, hopModel)
+				appliedProvider, appliedModel = id, hopModel
+			}
 		}
 		return lease, nil
 	})
