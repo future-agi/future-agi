@@ -226,4 +226,23 @@ describe("KeyCard provider validation error surfacing", () => {
     expect(row).toContainElement(input);
     expect(row).toHaveStyle({ alignItems: "flex-start" });
   });
+
+  it("sizes configured Edit and Delete buttons to 28px to match the API Key input height", () => {
+    renderCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        type: "text",
+        hasKey: true,
+        maskedKey: "sk-****1234",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    const editBtn = screen.getByRole("button", { name: "Edit key" });
+    const deleteBtn = screen.getByRole("button", { name: "Delete key" });
+    expect(editBtn).toHaveStyle({ height: "28px", width: "28px" });
+    expect(deleteBtn).toHaveStyle({ height: "28px", width: "28px" });
+  });
 });

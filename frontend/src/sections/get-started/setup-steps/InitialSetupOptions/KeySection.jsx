@@ -137,9 +137,7 @@ const KeySection = ({ setCurrentLabel }) => {
           gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
           gap: 1.5,
           alignContent: "start",
-          overflowY: "auto",
-          maxHeight: "436px",
-          scrollbarGutter: "stable",
+          overflow: "visible",
         }}
       >
         {providersFailed ? (

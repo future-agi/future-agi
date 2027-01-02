@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models import User
 from accounts.models.workspace import Workspace
 from agentcc.models.provider_credential import AgentccProviderCredential
+from integrations.services.credentials import CredentialManager
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import LiteLlmModelProvider
 
@@ -67,10 +69,85 @@ def test_first_checks_marks_keys_complete_for_org_or_teammate_provider_api_key(
 
 
 @pytest.mark.django_db
-def test_first_checks_non_default_workspace_sees_org_key_and_isolates_sibling_workspace(
+def test_first_checks_ignores_rejected_or_empty_provider_api_keys(
+    auth_client, user, organization, workspace
+):
+    """Rejected or empty ApiKey rows must not mark the Add model provider keys step done."""
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-rejected-key",
+        user=user,
+        auth_failed_at=timezone.now(),
+        auth_error_class="AuthenticationError",
+    )
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.ANTHROPIC.value,
+        key="",
+        config_json={},
+        user=user,
+    )
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.COHERE.value,
+        key="   ",
+        user=user,
+    )
+
+    resp = auth_client.get("/accounts/first-checks/")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"]["keys"] is False
+
+
+@pytest.mark.django_db
+def test_first_checks_ignores_unusable_or_rejected_gateway_credentials(
+    auth_client, organization
+):
+    """Empty, corrupt, or auth-rejected gateway credentials must not mark keys done."""
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="openai",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-gw-key"}),
+        extra_config={"auth_rejected": True},
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="anthropic",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": ""}),
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="cohere",
+        encrypted_credentials=b"not-a-token",
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="groq",
+        encrypted_credentials=b"",
+        is_active=True,
+        deleted=False,
+    )
+
+    resp = auth_client.get("/accounts/first-checks/")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"]["keys"] is False
+
+
+@pytest.mark.django_db
+def test_first_checks_workspace_scoping_matches_provider_status(
     auth_client, user, organization
 ):
-    """A non-default workspace ignores sibling workspace keys but honors org-level keys."""
+    """Non-default workspaces isolate sibling and null-workspace ApiKeys, while honoring their own keys and org gateway keys."""
     ws_a = Workspace.objects.create(
         name="Workspace A",
         organization=organization,
@@ -93,29 +170,63 @@ def test_first_checks_non_default_workspace_sees_org_key_and_isolates_sibling_wo
         key="synthetic-ws-b-only-key",
         user=user,
     )
+    org_key = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        provider=LiteLlmModelProvider.ANTHROPIC.value,
+        key="synthetic-org-null-workspace-key",
+        user=None,
+    )
+    ApiKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
     AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         workspace=ws_b,
         provider_name="openrouter",
-        encrypted_credentials=b"enc:v1:stub-ws-b-only",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-ws-b-gw"}),
         is_active=True,
         deleted=False,
     )
 
+    # Default workspace sees the org-level (workspace=None) ApiKey, matching GetProviderStatusView.
+    default_resp = auth_client.get("/accounts/first-checks/")
+    assert default_resp.status_code == status.HTTP_200_OK
+    assert default_resp.json()["result"]["keys"] is True
+
+    # Non-default ws_a sees neither ws_b's keys nor the null-workspace ApiKey (matches GetProviderStatusView).
     auth_client.set_workspace(ws_a)
     ws_a_before = auth_client.get("/accounts/first-checks/")
     assert ws_a_before.status_code == status.HTTP_200_OK
     assert ws_a_before.json()["result"]["keys"] is False
 
-    org_key = ApiKey.no_workspace_objects.create(
+    # An org-level gateway credential (workspace=None) is visible in non-default workspaces.
+    org_gw = AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         workspace=None,
-        provider=LiteLlmModelProvider.ANTHROPIC.value,
-        key="synthetic-org-level-fallback-key",
+        provider_name="anthropic",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-org-gw"}),
+        is_active=True,
+        deleted=False,
+    )
+    ws_a_org_gw = auth_client.get("/accounts/first-checks/")
+    assert ws_a_org_gw.status_code == status.HTTP_200_OK
+    assert ws_a_org_gw.json()["result"]["keys"] is True
+
+    # Removing the org-level gateway credential returns ws_a to False until ws_a saves its own ApiKey.
+    AgentccProviderCredential.no_workspace_objects.filter(pk=org_gw.pk).update(
+        is_active=False
+    )
+    ws_a_after_gw_disabled = auth_client.get("/accounts/first-checks/")
+    assert ws_a_after_gw_disabled.status_code == status.HTTP_200_OK
+    assert ws_a_after_gw_disabled.json()["result"]["keys"] is False
+
+    # Saving a valid key inside ws_a marks keys complete for ws_a.
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=ws_a,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-ws-a-key",
         user=None,
     )
-    ApiKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
-
     ws_a_after = auth_client.get("/accounts/first-checks/")
     assert ws_a_after.status_code == status.HTTP_200_OK
     assert ws_a_after.json()["result"]["keys"] is True

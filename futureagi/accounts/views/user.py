@@ -964,6 +964,55 @@ def _workspace_scope_queryset(
 _CHECK_NAMES = ("keys", "dataset", "evaluation", "experiment", "observe", "invite")
 
 
+def _has_nonempty_credential_value(value) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_has_nonempty_credential_value(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_nonempty_credential_value(v) for v in value)
+    return bool(value)
+
+
+def _is_usable_provider_api_key(row) -> bool:
+    if row.auth_failed_at is not None or (row.auth_error_class or "").strip():
+        return False
+    actual_key = row.actual_key
+    if isinstance(actual_key, str) and actual_key.strip():
+        return True
+    actual_json = row.actual_json
+    return isinstance(actual_json, dict) and _has_nonempty_credential_value(actual_json)
+
+
+def _is_usable_gateway_credential(cred) -> bool:
+    raw = getattr(cred, "encrypted_credentials", None)
+    if not raw:
+        return False
+    raw_bytes = bytes(raw)
+    if not raw_bytes.strip():
+        return False
+    extra = cred.extra_config if isinstance(cred.extra_config, dict) else {}
+    if (
+        extra.get("auth_rejected")
+        or extra.get("auth_failed_at")
+        or (
+            isinstance(extra.get("auth_error_class"), str)
+            and extra["auth_error_class"].strip()
+        )
+    ):
+        return False
+    try:
+        from integrations.services.credentials import (
+            CredentialManager,
+            UnreadableCredentials,
+        )
+
+        decrypted = CredentialManager.decrypt(raw_bytes)
+    except (ImportError, UnreadableCredentials, ValueError, TypeError, RuntimeError):
+        return raw_bytes.startswith(b"enc:")
+    return isinstance(decrypted, dict) and _has_nonempty_credential_value(decrypted)
+
+
 def get_user_checks(user, *, organization=None, workspace=None):
     if (
         organization is None
@@ -981,8 +1030,19 @@ def get_user_checks(user, *, organization=None, workspace=None):
     organization_id = organization.pk
 
     # Provider keys are organization/workspace credentials (matching
-    # GetProviderStatusView and runtime key resolution), not per-user records.
-    keys_qs = ApiKey.no_workspace_objects.filter(organization_id=organization_id)
+    # GetProviderStatusView's workspace visibility), not per-user records.
+    # Rejected or empty credentials do not satisfy setup completion.
+    keys_qs = (
+        ApiKey.no_workspace_objects.filter(
+            organization_id=organization_id,
+            auth_failed_at__isnull=True,
+        )
+        .filter(Q(auth_error_class__isnull=True) | Q(auth_error_class=""))
+        .filter(
+            (Q(key__isnull=False) & ~Q(key=""))
+            | (Q(config_json__isnull=False) & ~Q(config_json={}))
+        )
+    )
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
     evaluations_qs = UserEvalMetric.no_workspace_objects.filter(user=user)
     experiments_qs = ExperimentsTable.no_workspace_objects.filter(user=user)
@@ -994,12 +1054,10 @@ def get_user_checks(user, *, organization=None, workspace=None):
         experiments_qs = experiments_qs.filter(dataset__organization_id=organization_id)
         observe_qs = observe_qs.filter(organization_id=organization_id)
 
-    if workspace is not None:
-        keys_qs = keys_qs.filter(
-            _workspace_scope_q(workspace, organization_id=organization_id)
-            | Q(workspace__isnull=True, organization_id=organization_id)
-        )
-    has_provider_key = keys_qs.exists()
+    keys_qs = _workspace_scope_queryset(
+        keys_qs, workspace, organization_id=organization_id
+    )
+    has_provider_key = any(_is_usable_provider_api_key(row) for row in keys_qs)
     if not has_provider_key and organization_id:
         from agentcc.models.provider_credential import AgentccProviderCredential
 
@@ -1012,7 +1070,11 @@ def get_user_checks(user, *, organization=None, workspace=None):
             gateway_qs = gateway_qs.filter(
                 Q(workspace=workspace) | Q(workspace__isnull=True)
             )
-        has_provider_key = gateway_qs.exists()
+        else:
+            gateway_qs = gateway_qs.filter(workspace__isnull=True)
+        has_provider_key = any(
+            _is_usable_gateway_credential(cred) for cred in gateway_qs
+        )
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )

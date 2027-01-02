@@ -105,7 +105,7 @@ describe("Get Started KeySection & provider list filtering", () => {
     expect(screen.queryByTestId("key-card-palm")).not.toBeInTheDocument();
   });
 
-  it("uses maxHeight and vertical overflow on the provider cards grid instead of a cramped fixed 330px height", () => {
+  it("lets the provider cards grid flow cleanly without a clipping fixed height", () => {
     mockUseApiKeysStatus.mockReturnValue({
       isFetching: false,
       data: [
@@ -122,9 +122,9 @@ describe("Get Started KeySection & provider list filtering", () => {
 
     const grid = screen.getByTestId("provider-cards-grid");
     expect(grid).toHaveStyle({
-      maxHeight: "436px",
-      overflowY: "auto",
+      overflow: "visible",
     });
     expect(grid).not.toHaveStyle({ height: "330px" });
+    expect(grid).not.toHaveStyle({ maxHeight: "436px" });
   });
 });

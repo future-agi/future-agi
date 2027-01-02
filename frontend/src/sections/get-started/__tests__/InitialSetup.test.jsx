@@ -107,8 +107,8 @@ describe("InitialSetup step icons and completion state", () => {
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      width: "22px",
-      height: "22px",
+      width: "28px",
+      height: "28px",
     });
 
     const activeIconBox = screen.getByTestId("setup-step-icon-addKeys");
