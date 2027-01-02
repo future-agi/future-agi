@@ -12,3 +12,4 @@ from .observe_comment import ObserveComment, ObserveCommentTargetType  # noqa: F
 from .observe_media import ObserveMedia  # noqa: F401
 from .omega_deployment_link import ObserveLinkKind, OmegaDeploymentObserveLink  # noqa: F401
 from .otlp_forwarding import ProjectOtlpForwarding  # noqa: F401
+from .project_retirement import ProjectRetirement  # noqa: F401

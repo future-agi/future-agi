@@ -110,4 +110,26 @@ describe("ProjectWrapperView bulk and single delete confirmation", () => {
     expect(list).toHaveTextContent("Checkout Assistant");
     expect(list).toHaveTextContent("Support Triage");
   });
+
+  it.each([
+    [
+      "Select One",
+      "The project and its settings are removed right away. Cleanup of its traces, spans, evaluations, and scores continues in the background.",
+    ],
+    [
+      "Select Two",
+      "The projects and their settings are removed right away. Cleanup of their traces, spans, evaluations, and scores continues in the background.",
+    ],
+  ])(
+    "says what is removed now and what later after %s",
+    async (selection, copy) => {
+      render(<ProjectWrapperView />);
+
+      fireEvent.click(await screen.findByText(selection));
+      fireEvent.click(screen.getByRole("button", { name: /delete/i }));
+
+      expect(await screen.findByText(copy)).toBeInTheDocument();
+      expect(screen.queryByText(/permanently/i)).not.toBeInTheDocument();
+    },
+  );
 });

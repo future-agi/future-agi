@@ -110,6 +110,14 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_xl",
         description="Recount the Topics hours that writes have changed",
     ),
+    # Nothing else picks this work up: a project delete only records it.
+    ScheduleConfig(
+        schedule_id="retire-deleted-projects",
+        activity_name="retire_deleted_projects",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Mark the stored data of deleted projects as deleted",
+    ),
     # A unit's cost and tokens are of all its spans; units stored before they
     # were, or while the spans could not be read, get them here.
     ScheduleConfig(

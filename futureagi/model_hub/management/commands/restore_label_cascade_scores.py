@@ -16,6 +16,7 @@ from django.db.models import Count, Max, Min, Q
 
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from tracer.models.project import Project
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -167,6 +168,33 @@ class Command(BaseCommand):
             restored = 0
             left_deleted: list[uuid.UUID] = []
             with cooperative_pg_response_writer(), transaction.atomic():
+                # A deleted project's scores stay deleted. Its deletion takes
+                # the same locks, so it comes before this or finds the scores.
+                # A score without a project can still have an item that names it.
+                named = candidates.filter(tracer_project_id__isnull=False)
+                by_item = candidates.filter(
+                    tracer_project_id__isnull=True,
+                    queue_item__project_id__isnull=False,
+                )
+                live = list(
+                    Project.with_simulation.using("default")
+                    .filter(
+                        Q(pk__in=named.order_by().values("tracer_project_id"))
+                        | Q(pk__in=by_item.order_by().values("queue_item__project_id")),
+                        deleted=False,
+                    )
+                    .order_by("pk")
+                    .select_for_update(no_key=True, of=("self",))
+                    .values_list("pk", flat=True)
+                )
+                candidates = candidates.filter(
+                    Q(tracer_project_id__in=live)
+                    | Q(
+                        tracer_project_id__isnull=True,
+                        queue_item__project_id__isnull=True,
+                    )
+                    | Q(tracer_project_id__isnull=True, queue_item__project_id__in=live)
+                )
                 try:
                     with transaction.atomic():
                         restored = candidates.update(deleted=False, deleted_at=None)

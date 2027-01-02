@@ -3,12 +3,9 @@ Management command to backfill existing TraceAnnotation and ItemAnnotation
 records into the unified Score model.
 
 Trace/span Scores are stamped with ``tracer_project_id`` (and span Scores with
-an annotator also get ``trace_id``) when the source resolves to a project. Rows
-whose project cannot be resolved are written without ``tracer_project_id`` and
-stay invisible to PG annotation-label discovery until stamped, so re-run
-``backfill_score_tracer_project`` after this command if any were written. Rows
-that already exist are updated in place (``update_or_create``), which
-overwrites their value and any resolved ``trace_id`` / ``tracer_project_id``.
+an annotator also get ``trace_id``) when the source resolves to a live project.
+Skip tracer sources whose project is missing or deleted. Existing rows are
+updated in place, including their value and resolved locators.
 
 Usage:
     python manage.py backfill_scores                       # both sources
@@ -18,13 +15,16 @@ Usage:
     python manage.py backfill_scores --dry-run             # preview counts only
 """
 
+from typing import Any
+
 import structlog
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.management.base import BaseCommand
-from django.db import transaction
 
 from model_hub.models.annotation_queues import ItemAnnotation
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.score import Score
+from model_hub.services.score_projects import score_project_write
 from tracer.models.trace_annotation import TraceAnnotation
 
 logger = structlog.get_logger(__name__)
@@ -109,6 +109,7 @@ class Command(BaseCommand):
 
         created = 0
         skipped = 0
+        skipped_deleted_project = 0
         offset = 0
 
         while offset < total:
@@ -119,11 +120,6 @@ class Command(BaseCommand):
             for ta in batch:
                 obs_span = ta.observation_span
                 trace_obj = ta.trace
-
-                # Skip if BOTH observation_span and trace are NULL
-                if not obs_span and not trace_obj:
-                    skipped += 1
-                    continue
 
                 value = _trace_annotation_to_score_value(ta)
 
@@ -138,6 +134,7 @@ class Command(BaseCommand):
                 org = None
                 tracer_project_id = None
                 span_trace_id = None
+                source_kwargs: dict[str, Any]
                 if obs_span:
                     source_type = "observation_span"
                     source_kwargs = {"observation_span_id": obs_span.pk}
@@ -145,12 +142,13 @@ class Command(BaseCommand):
                     tracer_project_id = tracer_project_id_for_source(
                         source_type, obs_span
                     )
-                    if obs_span.trace and hasattr(obs_span.trace, "project"):
-                        tracer_proj = obs_span.trace.project
+                    span_trace = getattr(obs_span, "trace", None)
+                    if span_trace and hasattr(span_trace, "project"):
+                        tracer_proj = span_trace.project
                         org = tracer_proj.organization if tracer_proj else None
                         if tracer_project_id is None and tracer_proj is not None:
                             tracer_project_id = tracer_proj.pk
-                else:
+                elif trace_obj is not None:
                     source_type = "trace"
                     source_kwargs = {"trace_id": trace_obj.pk}
                     tracer_project_id = tracer_project_id_for_source(
@@ -159,6 +157,9 @@ class Command(BaseCommand):
                     if hasattr(trace_obj, "project"):
                         tracer_proj = trace_obj.project
                         org = tracer_proj.organization if tracer_proj else None
+                else:
+                    skipped += 1
+                    continue
 
                 if not org and ta.user:
                     org = ta.user.organization
@@ -168,8 +169,14 @@ class Command(BaseCommand):
                     continue
 
                 try:
-                    with transaction.atomic():
-                        Score.no_workspace_objects.update_or_create(
+                    with score_project_write(
+                        source_type, [tracer_project_id], org.pk
+                    ) as using:
+                        if using is None:
+                            skipped += 1
+                            skipped_deleted_project += 1
+                            continue
+                        Score.no_workspace_objects.using(using).update_or_create(
                             **source_kwargs,
                             label_id=ta.annotation_label.pk,
                             annotator_id=ta.user.pk if ta.user else None,
@@ -206,13 +213,14 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"TraceAnnotation backfill complete: {created} created, {skipped} skipped"
+                f" (skipped_deleted_project={skipped_deleted_project})"
             )
         )
 
     def _backfill_item_annotations(self, batch_size, dry_run):
         qs = (
             ItemAnnotation.objects.filter(deleted=False)
-            .select_related("queue_item", "label", "annotator")
+            .select_related("queue_item__workspace", "workspace", "label", "annotator")
             .order_by("created_at")
         )
         total = qs.count()
@@ -222,6 +230,7 @@ class Command(BaseCommand):
 
         created = 0
         skipped = 0
+        skipped_deleted_project = 0
         offset = 0
 
         while offset < total:
@@ -250,7 +259,11 @@ class Command(BaseCommand):
                     skipped += 1
                     continue
 
-                source_obj = getattr(qi, fk_field, None)
+                try:
+                    source_obj = getattr(qi, fk_field, None)
+                except ObjectDoesNotExist:
+                    # The collector source FK can outlive its Postgres row.
+                    source_obj = None
                 if not source_obj:
                     skipped += 1
                     continue
@@ -265,8 +278,18 @@ class Command(BaseCommand):
                     source_type, source_obj
                 )
                 try:
-                    with transaction.atomic():
-                        Score.no_workspace_objects.update_or_create(
+                    with score_project_write(
+                        source_type,
+                        [tracer_project_id],
+                        ia.organization_id,
+                        workspace=ia.workspace,
+                        item=qi,
+                    ) as using:
+                        if using is None:
+                            skipped += 1
+                            skipped_deleted_project += 1
+                            continue
+                        Score.no_workspace_objects.using(using).update_or_create(
                             **{f"{fk_field}_id": source_obj.pk},
                             label_id=ia.label.pk,
                             annotator_id=ia.annotator.pk if ia.annotator else None,
@@ -304,5 +327,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"ItemAnnotation backfill complete: {created} created, {skipped} skipped"
+                f" (skipped_deleted_project={skipped_deleted_project})"
             )
         )
