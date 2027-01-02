@@ -229,6 +229,7 @@ const EvalDetailPage = () => {
   const [code, setCode] = useState("");
   const [codeLanguage, setCodeLanguage] = useState("python");
   const [model, setModel] = useState("turing_large");
+  const [reasoningEffort, setReasoningEffort] = useState(null);
   // Drop the seeded Turing default only once denial is confirmed, so entitled
   // users keep it through the capabilities fetch (and any config load).
   useEffect(() => {
@@ -490,6 +491,7 @@ const EvalDetailPage = () => {
     setCode(nextForm.code);
     setCodeLanguage(nextForm.codeLanguage);
     setModel(nextForm.model);
+    setReasoningEffort(nextForm.reasoningEffort ?? null);
     setJevMapping(nextForm.jevMapping);
     setOutputType(nextForm.outputType);
     setPassThreshold(nextForm.passThreshold);
@@ -973,6 +975,7 @@ const EvalDetailPage = () => {
         code,
         codeLanguage,
         model: evalType === "code" ? undefined : model,
+        reasoningEffort: evalType === "code" ? undefined : reasoningEffort,
         jevMapping,
         outputType,
         passThreshold,
@@ -1005,6 +1008,7 @@ const EvalDetailPage = () => {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     jevMapping,
     outputType,
     passThreshold,
@@ -1071,6 +1075,7 @@ const EvalDetailPage = () => {
         code,
         codeLanguage,
         model,
+        reasoningEffort,
         jevMapping,
         outputType,
         passThreshold,
@@ -1189,6 +1194,7 @@ const EvalDetailPage = () => {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     outputType,
     passThreshold,
     choiceScores,
@@ -1290,6 +1296,7 @@ const EvalDetailPage = () => {
           code,
           codeLanguage,
           model,
+          reasoningEffort,
           jevMapping,
           outputType,
           passThreshold,
@@ -1370,6 +1377,7 @@ const EvalDetailPage = () => {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     outputType,
     passThreshold,
     choiceScores,
@@ -1880,6 +1888,11 @@ const EvalDetailPage = () => {
                       setModel(v);
                       markDirty();
                     }}
+                    reasoningEffort={reasoningEffort}
+                    onReasoningEffortChange={(v) => {
+                      setReasoningEffort(v);
+                      markDirty();
+                    }}
                     templateFormat={templateFormat}
                     onTemplateFormatChange={setTemplateFormat}
                     datasetColumns={datasetColumns}
@@ -1939,6 +1952,11 @@ const EvalDetailPage = () => {
                       model={model}
                       onModelChange={(v) => {
                         setModel(v);
+                        markDirty();
+                      }}
+                      reasoningEffort={reasoningEffort}
+                      onReasoningEffortChange={(v) => {
+                        setReasoningEffort(v);
                         markDirty();
                       }}
                       datasetColumns={datasetColumns}

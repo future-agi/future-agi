@@ -1,4 +1,3 @@
-import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
   Checkbox,
@@ -32,6 +31,21 @@ import React, {
   useState,
 } from "react";
 import Iconify from "src/components/iconify";
+import ProviderLogo from "src/components/provider-logo";
+import StatusBadge from "src/components/status-badge";
+import {
+  ALL_PROVIDER_CHIP,
+  DECISION_PROVIDER_CHIP,
+  FUTURE_AGI_PROVIDER_CHIP,
+  ProviderChipsBar,
+  ThinkingLevelPill,
+  buildProviderChips,
+  getOptionProviderSlug,
+  isHiddenInternalModel,
+  isTuringCatalogModel,
+  resolveModelReasoningCapabilities,
+  sanitizeReasoningEffort,
+} from "src/components/model-picker";
 import KeysDrawer from "src/components/custom-model-dropdown/KeysDrawer";
 import NoUsableModelNotice from "src/components/custom-model-dropdown/NoUsableModelNotice";
 import { useFutureAgiCreditsRoute } from "src/components/custom-model-dropdown/noUsableModel";
@@ -47,10 +61,7 @@ import {
 } from "src/hooks/useCapabilities";
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
-import ConnectedModelsPickerSection from "src/sections/gateway/providers/ConnectedModelsPickerSection";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
-import ConnectedAccountTestDialog from "src/sections/gateway/providers/ConnectedAccountTestDialog";
-import { getProviderLogoFilterSx } from "./modelLogo";
 import DecisionModelSection from "./DecisionModelSection";
 import { FagiMark, PickerRow, PickerSectionLabel } from "./ModelPickerParts";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -472,14 +483,15 @@ function SummarySubmenu({ activeSummary, onSelect }) {
         onClick={() => onSelect(null)}
         sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
       >
-        <Iconify
-          icon={!activeSummary ? "solar:check-linear" : "mdi:blank"}
-          width={14}
-          sx={{
-            color: !activeSummary ? "primary.main" : "transparent",
-            flexShrink: 0,
-          }}
-        />
+        {!activeSummary ? (
+          <Iconify
+            icon="solar:check-linear"
+            width={14}
+            sx={{ color: "text.primary", flexShrink: 0 }}
+          />
+        ) : (
+          <Box sx={{ width: 14, flexShrink: 0 }} />
+        )}
         <Box>
           <Typography
             variant="body2"
@@ -509,14 +521,15 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             selected={isSelected}
             sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
           >
-            <Iconify
-              icon={isSelected ? "solar:check-linear" : "mdi:blank"}
-              width={14}
-              sx={{
-                color: isSelected ? "primary.main" : "transparent",
-                flexShrink: 0,
-              }}
-            />
+            {isSelected ? (
+              <Iconify
+                icon="solar:check-linear"
+                width={14}
+                sx={{ color: "text.primary", flexShrink: 0 }}
+              />
+            ) : (
+              <Box sx={{ width: 14, flexShrink: 0 }} />
+            )}
             <Box>
               <Typography
                 variant="body2"
@@ -564,14 +577,15 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                 selected={isSelected}
                 sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
               >
-                <Iconify
-                  icon={isSelected ? "solar:check-linear" : "mdi:blank"}
-                  width={14}
-                  sx={{
-                    color: isSelected ? "primary.main" : "transparent",
-                    flexShrink: 0,
-                  }}
-                />
+                {isSelected ? (
+                  <Iconify
+                    icon="solar:check-linear"
+                    width={14}
+                    sx={{ color: "text.primary", flexShrink: 0 }}
+                  />
+                ) : (
+                  <Box sx={{ width: 14, flexShrink: 0 }} />
+                )}
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography
                     variant="body2"
@@ -699,6 +713,9 @@ const ModelSelector = ({
   outputType,
   choiceCount,
   excludeModels = null,
+  reasoningEffort = null,
+  onReasoningEffortChange,
+  showThinkingLevel,
 }) => {
   // For each field, pick "controlled" (parent-driven) or "uncontrolled" (local state).
   const [modeLocal, setModeLocal] = useState("agent");
@@ -730,9 +747,7 @@ const ModelSelector = ({
 
   const [modeAnchor, setModeAnchor] = useState(null);
   const [modelAnchor, setModelAnchor] = useState(null);
-  // A Connected Accounts row opens a real test run in its own dialog; eval
-  // runs keep using the catalog models.
-  const [connectedTest, setConnectedTest] = useState(null);
+  const [activeProvider, setActiveProvider] = useState(ALL_PROVIDER_CHIP);
   const modelPillRef = useRef(null);
 
   useEffect(() => {
@@ -747,6 +762,7 @@ const ModelSelector = ({
   const closeModelMenu = () => {
     setModelAnchor(null);
     setModelSearch("");
+    setActiveProvider(ALL_PROVIDER_CHIP);
   };
   const closePlusMenu = () => {
     setPlusAnchor(null);
@@ -828,8 +844,19 @@ const ModelSelector = ({
       previousModeRef.current = null;
     }
     onModelChange(value);
+    if (onReasoningEffortChange && reasoningEffort) {
+      const nextItem = apiModels.find((m) => isModelRowSelected(m, value));
+      const nextCaps = resolveModelReasoningCapabilities(nextItem || value);
+      if (
+        !nextCaps.supportsReasoning ||
+        !sanitizeReasoningEffort(reasoningEffort, nextCaps.levels)
+      ) {
+        onReasoningEffortChange(null);
+      }
+    }
     setModelAnchor(null);
     setModelSearch("");
+    setActiveProvider(ALL_PROVIDER_CHIP);
     setPlusSubmenu(null);
     closeKeysDrawer();
   };
@@ -976,6 +1003,8 @@ const ModelSelector = ({
     const query = modelSearch.trim().toLowerCase();
     return all.filter(
       (m) =>
+        !isHiddenInternalModel(m) &&
+        !isTuringCatalogModel(m) &&
         !FAGI_MODEL_VALUES.has(m.model_name) &&
         !isDecisionModel(m.model_name) &&
         m.type !== "decision" &&
@@ -1058,6 +1087,80 @@ const ModelSelector = ({
       ),
     [decisionCatalogShown, decisionGroups, modelSearch],
   );
+
+  const providerChips = useMemo(
+    () =>
+      buildProviderChips(apiModels, {
+        includeFutureAgi: filteredFagiModels.length > 0,
+        futureAgiCount: filteredFagiModels.length,
+        includeDecisionModels: filteredDecisionModels.length > 0,
+        decisionModelsCount: filteredDecisionModels.length,
+      }).map((chip) => {
+        if (chip.id === FUTURE_AGI_PROVIDER_CHIP) {
+          return { ...chip, label: "Turing" };
+        }
+        if (chip.id === DECISION_PROVIDER_CHIP) {
+          return { ...chip, label: "Decisions" };
+        }
+        return chip;
+      }),
+    [apiModels, filteredFagiModels.length, filteredDecisionModels.length],
+  );
+
+  const effectiveProvider = useMemo(() => {
+    if (activeProvider === ALL_PROVIDER_CHIP) return ALL_PROVIDER_CHIP;
+    return providerChips.some((chip) => chip.id === activeProvider)
+      ? activeProvider
+      : ALL_PROVIDER_CHIP;
+  }, [activeProvider, providerChips]);
+
+  const visibleFagiModels = useMemo(() => {
+    if (
+      effectiveProvider !== ALL_PROVIDER_CHIP &&
+      effectiveProvider !== FUTURE_AGI_PROVIDER_CHIP
+    ) {
+      return [];
+    }
+    return filteredFagiModels;
+  }, [effectiveProvider, filteredFagiModels]);
+
+  const visibleDecisionModels = useMemo(() => {
+    if (
+      effectiveProvider !== ALL_PROVIDER_CHIP &&
+      effectiveProvider !== DECISION_PROVIDER_CHIP
+    ) {
+      return [];
+    }
+    return filteredDecisionModels;
+  }, [effectiveProvider, filteredDecisionModels]);
+
+  const visibleApiModels = useMemo(() => {
+    if (
+      effectiveProvider === FUTURE_AGI_PROVIDER_CHIP ||
+      effectiveProvider === DECISION_PROVIDER_CHIP
+    ) {
+      return [];
+    }
+    if (effectiveProvider === ALL_PROVIDER_CHIP) return apiModels;
+    return apiModels.filter(
+      (m) => getOptionProviderSlug(m) === effectiveProvider,
+    );
+  }, [effectiveProvider, apiModels]);
+
+  const selectedApiModel = useMemo(
+    () => apiModels.find((m) => isModelRowSelected(m, model)) || null,
+    [apiModels, model],
+  );
+
+  const reasoningCaps = useMemo(
+    () => resolveModelReasoningCapabilities(selectedApiModel || model),
+    [selectedApiModel, model],
+  );
+
+  const thinkingVisible =
+    showThinkingLevel !== undefined
+      ? Boolean(showThinkingLevel)
+      : Boolean(onReasoningEffortChange);
 
   // When Turing models aren't enabled, callers still seed `model` with
   // "turing_large". Drop it so the pill reads "Select model" instead of
@@ -1149,6 +1252,17 @@ const ModelSelector = ({
           transition: "opacity 0.15s",
         }}
       >
+        {model && (
+          <ProviderLogo
+            model={selectedApiModel || model}
+            provider={
+              FAGI_MODEL_VALUES.has(model)
+                ? "future_agi"
+                : selectedApiModel?.providers
+            }
+            size={14}
+          />
+        )}
         <Typography
           variant="body2"
           sx={{ fontSize: "11px", color: "text.secondary" }}
@@ -1161,6 +1275,18 @@ const ModelSelector = ({
           sx={{ color: "text.disabled" }}
         />
       </ButtonBase>
+
+      {/* ── Inline Thinking Level pill (reasoning-capable models only) ── */}
+      {thinkingVisible && (
+        <ThinkingLevelPill
+          value={reasoningEffort}
+          onChange={onReasoningEffortChange}
+          levels={reasoningCaps.levels}
+          supportsReasoning={reasoningCaps.supportsReasoning}
+          modelName={modelDisplayName}
+          disabled={disabled}
+        />
+      )}
 
       {/* ── + button + config chips (hidden when showPlus=false, e.g. LLM tab) ── */}
       {showPlus && (
@@ -1459,17 +1585,11 @@ const ModelSelector = ({
           />
         </Box>
 
-        {/* Connected Accounts: test the user's own pooled accounts. Above
-            the scrolling list so paging the catalog never pushes it away. */}
-        <ConnectedModelsPickerSection
-          enabled={Boolean(modelAnchor)}
-          search={modelSearch}
-          onManage={closeModelMenu}
-          onTest={(m, models) => {
-            closeModelMenu();
-            setConnectedTest({ model: m, models });
-          }}
-          sx={{ flexShrink: 0, maxHeight: 168, overflowY: "auto", px: 0.75 }}
+        {/* Option A: Inline Provider Chips — single scroll container below */}
+        <ProviderChipsBar
+          chips={providerChips}
+          activeId={effectiveProvider}
+          onChange={setActiveProvider}
         />
 
         <Box
@@ -1491,11 +1611,11 @@ const ModelSelector = ({
             }
           }}
         >
-          {/* Section 1: Future AGI */}
-          {filteredFagiModels.length > 0 && (
+          {/* Section 1: Future AGI (Turing models only) */}
+          {visibleFagiModels.length > 0 && (
             <>
               <PickerSectionLabel>Future AGI</PickerSectionLabel>
-              {filteredFagiModels.map((m) => (
+              {visibleFagiModels.map((m) => (
                 <EvaluatorModelRow
                   key={m.value}
                   m={m}
@@ -1511,23 +1631,30 @@ const ModelSelector = ({
             </>
           )}
 
-          <DecisionModelSection
-            groups={filteredDecisionModels}
-            model={model}
-            search={modelSearch}
-            outputType={outputType}
-            choiceCount={choiceCount}
-            jevLocked={jevModelsLocked}
-            loading={decisionCatalog.isLoading}
-            error={decisionCatalog.isError}
-            hasCatalog={Boolean(decisionCatalog.data?.length)}
-            onRetry={decisionCatalog.refetch}
-            onSelect={selectModel}
-            onAddKey={openKeysDrawer}
-          />
+          {/* Section 2: Decision models (Jev + reviewed decision judges) */}
+          {(effectiveProvider === ALL_PROVIDER_CHIP ||
+            effectiveProvider === DECISION_PROVIDER_CHIP) && (
+            <DecisionModelSection
+              groups={visibleDecisionModels}
+              model={model}
+              search={modelSearch}
+              outputType={outputType}
+              choiceCount={choiceCount}
+              jevLocked={jevModelsLocked}
+              loading={decisionCatalog.isLoading}
+              error={decisionCatalog.isError}
+              hasCatalog={Boolean(decisionCatalog.data?.length)}
+              onRetry={decisionCatalog.refetch}
+              onSelect={selectModel}
+              onAddKey={openKeysDrawer}
+            />
+          )}
 
-          {/* Section 2: Your LLM Models (BYOK) */}
-          {(apiModels.length > 0 || modelsLoading) && (
+          {/* Section 3: Your LLM Models (BYOK & Managed Credits) */}
+          {(visibleApiModels.length > 0 ||
+            (modelsLoading &&
+              effectiveProvider !== FUTURE_AGI_PROVIDER_CHIP &&
+              effectiveProvider !== DECISION_PROVIDER_CHIP)) && (
             <>
               <PickerSectionLabel>Your models</PickerSectionLabel>
               {noApiModelUsable && (
@@ -1537,44 +1664,40 @@ const ModelSelector = ({
                   sx={{ px: 1.5, pb: 0.5 }}
                 />
               )}
-              {apiModels.map((m) => {
+              {visibleApiModels.map((m) => {
                 // Rows funded by Future AGI credits need no provider key; BYOK
                 // and pre-contract rows keep the is_available !== false gate.
                 const {
                   selectable: available,
+                  mode: credMode,
                   payerLabel,
                   needsProviderSetup,
                 } = getModelEligibility(m, m.is_available !== false);
+                const isManaged = available && credMode === "managed";
                 const caption = !available
                   ? needsProviderSetup
                     ? addKeyHint(m.providers)
                     : "Model access unavailable. Refresh or choose another model."
-                  : payerLabel
-                    ? [m.providers, payerLabel].filter(Boolean).join(" · ")
-                    : m.providers;
-                const logoUrl = localProviderLogo(m);
+                  : isManaged
+                    ? m.providers
+                    : payerLabel
+                      ? [m.providers, payerLabel].filter(Boolean).join(" · ")
+                      : m.providers;
                 return (
                   <PickerRow
                     key={m.model_name}
-                    icon={
-                      logoUrl ? (
-                        <Box
-                          component="img"
-                          src={logoUrl}
-                          alt=""
-                          sx={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: "4px",
-                            flexShrink: 0,
-                            ...getProviderLogoFilterSx(m.providers),
-                          }}
-                        />
-                      ) : (
-                        "solar:box-linear"
-                      )
-                    }
+                    icon={<ProviderLogo model={m} size={16} />}
                     label={m.model_name}
+                    badge={
+                      isManaged ? (
+                        <StatusBadge
+                          size="sm"
+                          role="info"
+                          dot={false}
+                          label={payerLabel || "Future AGI credits"}
+                        />
+                      ) : null
+                    }
                     meta={caption}
                     selected={isModelRowSelected(m, model)}
                     trailing={
@@ -1610,9 +1733,9 @@ const ModelSelector = ({
           {!modelsLoading &&
             !decisionCatalog.isLoading &&
             !decisionCatalog.isError &&
-            filteredFagiModels.length === 0 &&
-            filteredDecisionModels.length === 0 &&
-            apiModels.length === 0 && (
+            visibleFagiModels.length === 0 &&
+            visibleDecisionModels.length === 0 &&
+            visibleApiModels.length === 0 && (
               <Typography
                 sx={{
                   py: 3,
@@ -2180,14 +2303,7 @@ const ModelSelector = ({
           selectModel(pending.selectionId || pending.model_name);
         }}
       />
-      <ConnectedAccountTestDialog
-        open={Boolean(connectedTest)}
-        onClose={() => setConnectedTest(null)}
-        models={connectedTest?.models}
-        initialModelKey={connectedTest?.model?.id}
-        showManageLink
-      />
-    </Box>
+</Box>
   );
 };
 

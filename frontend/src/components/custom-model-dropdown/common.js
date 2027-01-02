@@ -32,6 +32,9 @@ export const normalizeModelOption = (option) => {
   const modelName =
     option.modelName ?? option.model_name ?? option.name ?? option.value ?? "";
   const type = option.type ?? option.mode ?? option.model_type;
+  const supportsReasoning =
+    option.supports_reasoning ?? option.supportsReasoning;
+  const reasoningLevels = option.reasoning_levels ?? option.reasoningLevels;
   return {
     ...option,
     modelName,
@@ -45,6 +48,14 @@ export const normalizeModelOption = (option) => {
     // model_detail.type as "chat", but an empty string matches nothing —
     // stamping "" here would drop resaved prompts from modality tabs.
     ...(type !== undefined && { type }),
+    ...(supportsReasoning !== undefined && {
+      supports_reasoning: supportsReasoning,
+      supportsReasoning,
+    }),
+    ...(Array.isArray(reasoningLevels) && {
+      reasoning_levels: reasoningLevels,
+      reasoningLevels,
+    }),
   };
 };
 

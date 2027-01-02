@@ -1,5 +1,5 @@
-import PropTypes from "prop-types";
 import React, { useEffect, useMemo } from "react";
+import PropTypes from "prop-types";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import CustomModelOptions from "src/components/custom-model-options/CustomModelOptions";
@@ -13,27 +13,16 @@ import {
   normalizeConfigurationForSave,
 } from "src/sections/workbench/createPrompt/common";
 import {
-  JUDGE_MODEL_PARAM_KEYS,
+  JUDGE_NUMERIC_PARAM_KEYS,
   pickJudgeModelParams,
 } from "../utils/judgeModelParams";
 
 /**
- * Judge-model parameter popover for LLM-as-a-Judge eval config.
+ * Judge-model numeric parameter popover (temperature, max_tokens) for eval config.
  *
- * Same params UI as the Prompt Workbench (CustomModelOptions), minus the
- * workbench-only concerns: no prompt versions, no Mixpanel prompt events,
- * and no responseFormat control — the judge pipeline owns the output
- * contract, so exposing a format toggle here could break score parsing.
- *
- * Only the sliders the judge call honors (JUDGE_MODEL_PARAM_KEYS) are shown;
- * other workbench controls (top_p, penalties, reasoning) would save values
- * the judge never sends.
- *
- * Values only leave this component on Apply (`onChange`), never on
- * close/cancel. `value` and the `onChange` payload use backend snake_case
- * keys (temperature, max_tokens) — the names the judge evaluator reads from
- * run_config.model_params — while the form itself holds the camelCase
- * slider ids `transformModelParams` produces.
+ * Thinking / reasoning_effort is surfaced inline beside ModelSelector via
+ * ThinkingLevelPill; applying slider changes here preserves any active
+ * `value.reasoning_effort` so the two controls stay cleanly in sync.
  */
 export default function EvalModelParams({
   model,
@@ -50,9 +39,6 @@ export default function EvalModelParams({
   } = useForm();
 
   const { data, isError } = useQuery({
-    // The endpoint requires a provider but ignores it for model_type "llm"
-    // (get_model_parameters dispatches straight to get_llm_parameters), so
-    // a placeholder satisfies validation for BYOK and FAGI models alike.
     queryKey: ["eval-model-params-defs", model],
     queryFn: () =>
       axios.get(endpoints.develop.modelParams, {
@@ -67,7 +53,7 @@ export default function EvalModelParams({
     const { sliders = [] } = data.data.result;
     return transformModelParams({
       sliders: sliders.filter((slider) =>
-        JUDGE_MODEL_PARAM_KEYS.includes(slider?.label),
+        JUDGE_NUMERIC_PARAM_KEYS.includes(slider?.label),
       ),
     });
   }, [data]);
@@ -87,7 +73,14 @@ export default function EvalModelParams({
 
   const handleApply = () => {
     const config = normalizeConfigurationForSave(getValues("config")) || {};
-    onChange(pickJudgeModelParams(config));
+    onChange(
+      pickJudgeModelParams({
+        ...config,
+        ...(value?.reasoning_effort
+          ? { reasoning_effort: value.reasoning_effort }
+          : {}),
+      }),
+    );
   };
 
   return (
