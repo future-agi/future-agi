@@ -165,6 +165,7 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_trace_ids,
 )
 from model_hub.services.dataset_updated_time import mark_dataset_updated
+from model_hub.services.score_projects import score_project_write
 from model_hub.utils.annotation_queue_experiment_results import (
     resolve_source_content,
 )
@@ -8132,8 +8133,18 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 organization=request.organization,
                 workspace=request_workspace,
             )
-            if queue.is_default:
-                with cooperative_pg_response_writer(), transaction.atomic():
+            with score_project_write(
+                item.source_type,
+                [tracer_project_id],
+                request.organization.pk,
+                workspace=request_workspace or queue.workspace,
+                item=item,
+            ) as using:
+                if using is None:
+                    return self._gm.bad_request(
+                        "The item's project is no longer available."
+                    )
+                if queue.is_default:
                     if not hold_queue_item(item.pk):
                         return self._gm.not_found("Queue item not found.")
                     # The answers these replace may belong to no item yet.
@@ -8142,121 +8153,110 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         [label.pk for _, label, _ in annotations_to_save],
                         project_id=tracer_project_id,
                     )
-            # Scoped by queue_item so each queue review context owns its own Score
-            # row even when the same annotator scores the same label across queues.
-            existing_by_label = {
-                score.label_id: score
-                for score in Score.no_workspace_objects.filter(
-                    **{f"{source_fk_field}_id": source_id},
-                    label_id__in=[label.pk for _, label, _ in annotations_to_save],
-                    annotator_id=request.user.pk,
-                    queue_item=item,
-                    deleted=False,
-                )
-            }
-            now = timezone.now()
-            to_create, to_update = [], []
-            changed_any = False
-            for ann_data, label, value in annotations_to_save:
-                per_label_notes = (
-                    ann_data.get("notes", label_notes_fallback)
-                    if label.allow_notes
-                    else ""
-                )
-                score = existing_by_label.get(label.pk)
-                if score is None:
-                    changed_any = True
-                    to_create.append(
-                        Score(
-                            **{f"{source_fk_field}_id": source_id},
-                            label_id=label.pk,
-                            annotator_id=request.user.pk,
-                            queue_item=item,
-                            source_type=item.source_type,
-                            value=value,
-                            score_source="human",
-                            notes=per_label_notes,
-                            organization=request.organization,
-                            # bulk_create skips the post_save tenancy backfill.
-                            # With a request workspace this is the value that
-                            # backfill would have written; with none it writes
-                            # item.workspace_id where the old path left NULL —
-                            # a deliberate improvement, not an equivalence, and
-                            # the same expression QueueItemNote uses below.
-                            workspace_id=score_workspace_id,
-                            # Denormalized trace locator for observation_span scores.
-                            **({"trace_id": span_trace_id} if span_trace_id else {}),
-                            # Denormalized tracer project id (QueueItem.project is
-                            # the tracer.Project; null for non-tracer sources).
-                            tracer_project_id=tracer_project_id or None,
-                        )
+                scores = Score.no_workspace_objects.using(using)
+                # Scoped by queue_item so each queue review context owns its own Score
+                # row even when the same annotator scores the same label across queues.
+                existing_by_label = {
+                    score.label_id: score
+                    for score in scores.filter(
+                        **{f"{source_fk_field}_id": source_id},
+                        label_id__in=[label.pk for _, label, _ in annotations_to_save],
+                        annotator_id=request.user.pk,
+                        queue_item=item,
+                        deleted=False,
                     )
-                else:
-                    needs_trace_backfill = bool(span_trace_id and not score.trace_id)
-                    needs_project_update = bool(
-                        tracer_project_id
-                        and str(score.tracer_project_id or "") != str(tracer_project_id)
+                }
+                now = timezone.now()
+                to_create, to_update = [], []
+                changed_any = False
+                for ann_data, label, value in annotations_to_save:
+                    per_label_notes = (
+                        ann_data.get("notes", label_notes_fallback)
+                        if label.allow_notes
+                        else ""
                     )
-                    value_changed = is_changed_answer([score.value], value)
-                    unchanged = (
-                        not value_changed
-                        and (score.notes or "") == (per_label_notes or "")
-                        and score.source_type == item.source_type
-                        and score.score_source == "human"
-                        and score.organization_id == request.organization.pk
-                        and not needs_trace_backfill
-                        and not needs_project_update
-                    )
-                    if unchanged:
-                        continue
-                    # Score.save() writes value_history and bulk_update skips
-                    # it. The row just read IS the previous version, so the entry
-                    # is built here rather than re-reading it as save() must.
-                    if value_changed:
+                    score = existing_by_label.get(label.pk)
+                    if score is None:
                         changed_any = True
-                        score.value_history = Score.appended_value_history(
-                            score.value,
-                            score.value_history,
-                            score.updated_at or score.created_at,
+                        to_create.append(
+                            Score(
+                                **{f"{source_fk_field}_id": source_id},
+                                label_id=label.pk,
+                                annotator_id=request.user.pk,
+                                queue_item=item,
+                                source_type=item.source_type,
+                                value=value,
+                                score_source="human",
+                                notes=per_label_notes,
+                                organization=request.organization,
+                                # bulk_create skips the post_save tenancy backfill.
+                                # With a request workspace this is the value that
+                                # backfill would have written; with none it writes
+                                # item.workspace_id where the old path left NULL —
+                                # a deliberate improvement, not an equivalence, and
+                                # the same expression QueueItemNote uses below.
+                                workspace_id=score_workspace_id,
+                                # The locator rolls a span score up to its trace.
+                                **(
+                                    {"trace_id": span_trace_id} if span_trace_id else {}
+                                ),
+                                # Denormalized tracer project id (QueueItem.project is
+                                # the tracer.Project; null for non-tracer sources).
+                                tracer_project_id=tracer_project_id or None,
+                            )
                         )
-                    score.source_type = item.source_type
-                    score.value = value
-                    score.score_source = "human"
-                    score.notes = per_label_notes
-                    score.organization = request.organization
-                    if span_trace_id and not score.trace_id:
-                        score.trace_id = span_trace_id
-                    if tracer_project_id:
-                        score.tracer_project_id = tracer_project_id
-                    # bulk_update does not honour auto_now.
-                    score.updated_at = now
-                    to_update.append(score)
+                    else:
+                        needs_trace_backfill = bool(
+                            span_trace_id and not score.trace_id
+                        )
+                        needs_project_update = bool(
+                            tracer_project_id
+                            and str(score.tracer_project_id or "")
+                            != str(tracer_project_id)
+                        )
+                        value_changed = is_changed_answer([score.value], value)
+                        unchanged = (
+                            not value_changed
+                            and (score.notes or "") == (per_label_notes or "")
+                            and score.source_type == item.source_type
+                            and score.score_source == "human"
+                            and score.organization_id == request.organization.pk
+                            and not needs_trace_backfill
+                            and not needs_project_update
+                        )
+                        if unchanged:
+                            continue
+                        # Score.save() writes value_history and bulk_update skips
+                        # it. The row just read IS the previous version, so the entry
+                        # is built here rather than re-reading it as save() must.
+                        if value_changed:
+                            changed_any = True
+                            score.value_history = Score.appended_value_history(
+                                score.value,
+                                score.value_history,
+                                score.updated_at or score.created_at,
+                            )
+                        score.source_type = item.source_type
+                        score.value = value
+                        score.score_source = "human"
+                        score.notes = per_label_notes
+                        score.organization = request.organization
+                        if span_trace_id and not score.trace_id:
+                            score.trace_id = span_trace_id
+                        if tracer_project_id:
+                            score.tracer_project_id = tracer_project_id
+                        # bulk_update does not honour auto_now.
+                        score.updated_at = now
+                        to_update.append(score)
 
-            # no_workspace_objects for the writes too, not just the read above:
-            # bulk_update filters through the manager's queryset, and the default
-            # manager scopes by the request workspace — which would silently skip
-            # exactly the NULL/mismatched-workspace rows this manager exists to
-            # reach, reporting them as submitted.
-            #
-            # The old per-label update_or_create took a FOR UPDATE row lock and
-            # serialised concurrent writers; this read is unlocked. Only the same
-            # annotator can collide (annotator_id is in every applicable unique
-            # key), so the exposure is one user double-submitting an item: the
-            # update path is last-writer-wins and can lose one value_history
-            # entry, and the create path drops the loser's value below.
-            with cooperative_pg_response_writer(), transaction.atomic():
-                # An answer taken back since the read can have taken the item.
-                if queue.is_default and not hold_queue_item(item.pk):
-                    return self._gm.not_found("Queue item not found.")
+                # Preserve the workspace-independent scope for both bulk writes.
                 if to_create:
                     # A concurrent submit of the same label can win the race; the
                     # partial unique index on (source, label, annotator,
                     # queue_item) WHERE NOT deleted makes that a no-op, not a 500.
-                    Score.no_workspace_objects.bulk_create(
-                        to_create, ignore_conflicts=True
-                    )
+                    scores.bulk_create(to_create, ignore_conflicts=True)
                 if to_update:
-                    Score.no_workspace_objects.bulk_update(
+                    scores.bulk_update(
                         to_update,
                         [
                             "source_type",
@@ -10662,7 +10662,18 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
             if validated_entries and source_id and source_fk_field:
                 score_workspace = getattr(request, "workspace", None) or item.workspace
-                with cooperative_pg_response_writer(), transaction.atomic():
+                with score_project_write(
+                    item.source_type,
+                    [import_tracer_project_id],
+                    request.organization.pk,
+                    workspace=getattr(request, "workspace", None) or queue.workspace,
+                    item=item,
+                ) as using:
+                    if using is None:
+                        return self._gm.bad_request(
+                            "The item's project is no longer available."
+                        )
+                    scores = Score.no_workspace_objects.using(using)
                     if queue.is_default:
                         if not hold_queue_item(item.pk):
                             return self._gm.not_found("Queue item not found.")
@@ -10674,7 +10685,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         )
                     original_values_by_label: dict[Any, Any] = (
                         dict(
-                            Score.no_workspace_objects.filter(
+                            scores.filter(
                                 **{f"{source_fk_field}_id": source_id},
                                 label_id__in=[
                                     label.pk for label, _, _ in validated_entries
@@ -10695,7 +10706,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         # we'd hit the per-queue uniqueness constraint as soon as
                         # the same (source, label, annotator) is imported into a
                         # second queue.
-                        Score.no_workspace_objects.update_or_create(
+                        scores.update_or_create(
                             **{f"{source_fk_field}_id": source_id},
                             label_id=label.pk,
                             annotator_id=annotator.pk,

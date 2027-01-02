@@ -72,19 +72,23 @@ import {
 import { paths } from "src/routes/paths";
 import { useConnectorAppCommands } from "src/sections/gateway/connectors/connector-app-commands";
 
-// One fixed order: the current area first, then Go to, then actions, then
-// what the search finds (glossary terms, datasets, runs, rows).
 const SEARCH_RESULT_GROUPS = ["Glossary", "Datasets", "Runs", "Rows"];
 const ACTION_GROUPS = COMMAND_GROUPS.filter(
   (g) => !["Recent", "Go to", ...SEARCH_RESULT_GROUPS].includes(g),
 );
-const groupOrder = (area) => [
-  AREA_LABEL[area],
-  "Recent",
-  "Go to",
-  ...ACTION_GROUPS,
-  ...SEARCH_RESULT_GROUPS,
-];
+const groupOrder = (area, query) => {
+  // Scores only sort within groups. For an exact mode name, put the theme
+  // toggle ahead of matching connector apps in Go to.
+  const themeFirst = /^(light|dark)$/i.test(query);
+  return [
+    AREA_LABEL[area],
+    "Recent",
+    ...(themeFirst ? ["Settings"] : []),
+    "Go to",
+    ...ACTION_GROUPS.filter((g) => !themeFirst || g !== "Settings"),
+    ...SEARCH_RESULT_GROUPS,
+  ];
+};
 const PER_GROUP = {
   Datasets: 6,
   Runs: 8,
@@ -470,7 +474,7 @@ export default function CommandPalette({ host = "app" }) {
     );
     rankCommands(runs, q).forEach((c) => add("Runs", c));
     rows.forEach((c) => add("Rows", c));
-    const list = groupOrder(area)
+    const list = groupOrder(area, q)
       .filter((g) => out.has(g))
       .map((g) => ({
         group: g,

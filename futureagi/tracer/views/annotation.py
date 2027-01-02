@@ -4,7 +4,7 @@ from typing import Any
 import structlog
 from clickhouse_driver.errors import NetworkError, SocketTimeoutError
 from django.contrib.auth import get_user_model
-from django.db import connection, transaction
+from django.db import connections, transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework import status
@@ -20,6 +20,7 @@ from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.choices import AnnotationTypeChoices, QueueItemSourceType
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.services.score_projects import score_project_write
 from model_hub.utils.annotation_queue_helpers import (
     _CH_TRACE_ID_BATCH,
     _org_workspace_project_scope,
@@ -55,9 +56,6 @@ from tracer.services.clickhouse.query_service import (
     AnalyticsQueryService,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.derived_metrics.pg_response_hooks import (
-    cooperative_pg_response_writer,
-)
 
 logger = structlog.get_logger(__name__)
 
@@ -753,7 +751,11 @@ class BulkAnnotationView(APIView):
                 results["notes_to_create"],
                 request.user,
                 prefetch_data["span_map"],
+                organization_id=_get_request_organization(request).pk,
+                workspace=getattr(request, "workspace", None),
             )
+            if save_results is None:
+                return self._gm.bad_request("A source project is no longer available.")
 
             # A span under review takes nothing of its records.
             under_review = save_results["spans_under_review"]
@@ -1735,6 +1737,9 @@ class BulkAnnotationView(APIView):
         notes_to_create,
         user,
         span_map,
+        *,
+        organization_id=None,
+        workspace=None,
     ):
         """Perform bulk operations to save Score objects and notes."""
         annotations_created = 0
@@ -1752,12 +1757,19 @@ class BulkAnnotationView(APIView):
         # moments ago, and a collector span has no Postgres row at all.
         spans_by_pk = {str(span.pk): span for span in span_map.values()}
         if to_create or to_update or notes_to_create:
-            # The revision writer, then the queue items, then the answers, as
-            # every save takes them.
-            with cooperative_pg_response_writer(), transaction.atomic():
-                pending_span_ids = {
-                    str(score.observation_span_id) for score in to_create + to_update
-                } | {str(note.span_id) for note in notes_to_create}
+            pending_span_ids = {
+                str(score.observation_span_id) for score in to_create + to_update
+            } | {str(note.span_id) for note in notes_to_create}
+            projects = {spans_by_pk[span_id].project_id for span_id in pending_span_ids}
+            projects.update(score.tracer_project_id for score in to_create + to_update)
+            with score_project_write(
+                "observation_span",
+                projects,
+                organization_id or user.organization_id,
+                workspace=workspace,
+            ) as using:
+                if using is None:
+                    return None
                 under_review = _hold_spans_under_review(
                     {span_id: spans_by_pk[span_id] for span_id in pending_span_ids},
                     user,
@@ -1779,6 +1791,7 @@ class BulkAnnotationView(APIView):
                         if str(note.span_id) not in under_review
                     ]
 
+                connection = connections[using]
                 if connection.vendor == "postgresql":
                     lock_keys = sorted(
                         {
@@ -1816,7 +1829,8 @@ class BulkAnnotationView(APIView):
                         recheck_q |= pair_q
 
                     locked_existing = list(
-                        Score.objects.select_for_update(of=("self",))
+                        Score.objects.using(using)
+                        .select_for_update(of=("self",))
                         .filter(
                             recheck_q,
                             default_review_q,
@@ -1875,14 +1889,14 @@ class BulkAnnotationView(APIView):
                     to_create = list(remaining_by_key.values())
 
                 if to_create:
-                    Score.objects.bulk_create(to_create)
+                    Score.objects.using(using).bulk_create(to_create)
                     annotations_created = len(to_create)
 
                 if to_update:
                     now = timezone.now()
                     for obj in to_update:
                         obj.updated_at = now
-                    Score.objects.bulk_update(
+                    Score.objects.using(using).bulk_update(
                         to_update,
                         [
                             "value",
@@ -1896,7 +1910,7 @@ class BulkAnnotationView(APIView):
 
                 # Bulk create notes
                 if notes_to_create:
-                    SpanNotes.objects.bulk_create(notes_to_create)
+                    SpanNotes.objects.using(using).bulk_create(notes_to_create)
                     notes_created = len(notes_to_create)
 
         # Auto-create queue items for default queues and auto-complete

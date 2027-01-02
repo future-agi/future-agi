@@ -666,6 +666,76 @@ def test_a_new_target_previews_the_columns_and_rows_it_will_create(actors):
     ).exists()
 
 
+def test_copy_estimate_counts_visible_rows_without_staging_a_batch(actors):
+    a, _, client, _, _ = actors
+    source = a["dataset"]
+    Row.no_workspace_objects.bulk_create(
+        [Row(dataset=source, order=i) for i in range(101)]
+    )
+    Row.no_workspace_objects.create(dataset=source, order=101, deleted=True)
+    Row.no_workspace_objects.create(
+        dataset=source, order=102, metadata={"status": "archived"}
+    )
+    body = copy_body(a, source, estimate_only=True)
+    body["source"].update(version="latest", column_map={"question": "prompt"})
+
+    batch_error = b"Select at most 100 rows per import batch."
+    response = client.post(URL, body, format="json")
+    assert response.status_code == 200, response.content
+    assert batch_error not in response.content
+    result = response.json()["result"]
+    assert result["v1"]["rows"] == 101
+    assert result["columns"] == [{"name": "prompt", "data_type": "text"}]
+    assert "preview_id" not in result and "items" not in result
+
+    # A real batch for the same source must still be refused, never truncated.
+    body["estimate_only"] = False
+    response = client.post(URL, body, format="json")
+    assert response.status_code == 400, response.content
+    assert batch_error in response.content
+    assert not DatasetImportJob.objects.filter(user=a["user"]).exists()
+
+
+def test_copy_estimate_counts_only_selected_rows(actors):
+    a, _, client, _, _ = actors
+    source = seeded_source(a)
+    row = Row.no_workspace_objects.get(dataset=source, order=0)
+    body = copy_body(a, source, estimate_only=True)
+    body["source"]["row_ids"] = [str(row.id)]
+    response = client.post(URL, body, format="json")
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["v1"]["rows"] == 1
+
+
+def test_dataset_copy_commit_enforces_the_batch_limit(actors):
+    a, _, client, _, _ = actors
+    source = a["dataset"]
+    Row.no_workspace_objects.bulk_create(
+        [Row(dataset=source, order=i) for i in range(100)]
+    )
+    body = copy_body(a, source)
+    preview = client.post(URL, body, format="json")
+    assert preview.status_code == 200, preview.content
+    result = preview.json()["result"]
+    ids = [item["temp_id"] for item in result["items"]]
+    assert len(ids) == 100
+    commit = commit_of(body, result)
+    commit["temp_ids"] = [*ids, "100"]
+    refused = client.post(URL, commit, format="json")
+    assert refused.status_code == 400, refused.content
+    errors = refused.json()["details"]["temp_ids"]
+    assert any("no more than 100" in message for message in errors)
+    assert DatasetImportJob.objects.get(pk=result["preview_id"]).state == "preview"
+    assert not Dataset.no_workspace_objects.filter(
+        name=body["target"]["new"]["name"]
+    ).exists()
+
+    commit["temp_ids"] = ids
+    accepted = client.post(URL, commit, format="json")
+    assert accepted.status_code == 202, accepted.content
+    assert accepted.json()["result"]["result"]["rows_created"] == 100
+
+
 def test_committing_a_new_target_creates_the_dataset_with_its_rows(actors):
     a, _, client, _, _ = actors
     source = seeded_source(a)

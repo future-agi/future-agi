@@ -87,8 +87,8 @@ const DeleteProject = ({
             : "Are you sure you want to delete this project?"}
         </Typography>
         <Typography variant="body2" sx={{ mt: 1 }}>
-          All traces, spans, evaluations, and scores in this project will be
-          permanently removed.
+          The project and its settings are removed right away. Cleanup of its
+          traces, spans, evaluations, and scores continues in the background.
         </Typography>
       </DialogContent>
       <DialogActions

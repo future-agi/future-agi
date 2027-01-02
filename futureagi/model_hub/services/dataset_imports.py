@@ -26,6 +26,7 @@ from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.dataset_imports import DatasetImportJob, DatasetImportSource
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Row
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_schema import (
     SchemaMismatch,
     check_added_rows,
@@ -1269,6 +1270,14 @@ def prepare_new_target_preview(request, data):
         "note": "Imported from a dataset",
     }
     if data["estimate_only"]:
+        # Match Add as new without loading cells or staging an import batch.
+        row_ids = data["source"].get("row_ids")
+        if row_ids:
+            # authorize_source already checked every selected row.
+            v1["rows"] = len(set(row_ids))
+        else:
+            source_rows = Row.no_workspace_objects.filter(dataset=origin, deleted=False)
+            v1["rows"] = shown_rows(source_rows).count()
         return {
             "columns": column_result,
             "estimate": None,
