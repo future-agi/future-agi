@@ -692,7 +692,7 @@ func entitlementFromPlatformMetadata(r *http.Request, md map[string]string, hasF
 
 // handleAdminBundleUsage serves GET /-/bundle/usage for control-plane & EE
 // services (protected by checkAdminAuth).
-// Query params: subject, org_id, user_id, tier, promo, model, account_age_days.
+// Query params: subject, org_id, user_id, tier, promo, promo_expires_at, model, account_age_days.
 func (s *Server) handleAdminBundleUsage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -750,7 +750,16 @@ func (s *Server) handleAdminBundleUsage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	resp, err := s.buildBundleUsageResponse(r.Context(), subject, orgID, polPtr, rawTier, isPromo, "", filterModel)
+	promoExpOverride := ""
+	if rawExp := strings.TrimSpace(q.Get("promo_expires_at")); rawExp != "" {
+		parsedExp, err := time.Parse(time.RFC3339, rawExp)
+		if err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_promo_expires_at", "promo_expires_at must be RFC3339"))
+			return
+		}
+		promoExpOverride = parsedExp.UTC().Format(time.RFC3339)
+	}
+	resp, err := s.buildBundleUsageResponse(r.Context(), subject, orgID, polPtr, rawTier, isPromo, promoExpOverride, filterModel)
 	if err != nil {
 		if errors.Is(err, redisstate.ErrInvalidBundleRequest) {
 			models.WriteError(w, models.ErrBadRequest("invalid_bundle_query", "Invalid subject or org_id format"))
@@ -778,6 +787,7 @@ func (s *Server) handleAdminBundleCampaignUsage(w http.ResponseWriter, r *http.R
 		models.WriteError(w, bundleQuotaUnavailableError())
 		return
 	}
+	snap.PromoTranchesConfigured = s.bundlePolicies != nil && len(s.bundlePolicies.PromoTranches()) > 0
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -1175,6 +1185,7 @@ func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Reque
 		models.WriteError(w, bundleQuotaUnavailableError())
 		return
 	}
+	snap.PromoTranchesConfigured = s.bundlePolicies != nil && len(s.bundlePolicies.PromoTranches()) > 0
 	writeJSON(w, http.StatusOK, snap)
 }
 

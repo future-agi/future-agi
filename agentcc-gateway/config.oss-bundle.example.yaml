@@ -147,6 +147,15 @@ routing:
     taste_campaign_cap_usd: 1000
     taste_daily_cap_usd: 100
     promo_expires_at: "2030-06-15T00:00:00Z"
+    # Required to enable runtime promo_expires_at overrides via POST /-/bundle/campaign-limits
+    # and to pin extended promotional seats to the final tranche bucket.
+    promo_tranches:
+      - id: tranche-1
+        start: "2030-06-01T00:00:00Z"
+        end: "2030-06-08T00:00:00Z"
+      - id: tranche-2
+        start: "2030-06-08T00:00:00Z"
+        end: "2030-06-15T00:00:00Z"
 
     # Operator-defined tier policies (commercial pricing and per-model allowances
     # live exclusively in deployment configuration, never hardcoded in gateway OSS).

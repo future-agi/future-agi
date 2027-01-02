@@ -730,4 +730,9 @@ func TestBundleCatalog_ExtendedPromoRetainsLastTrancheAndMonthBucket(t *testing.
 	if got, gotEnd := BundleWeekWindowForScheduleWithExpiry(inT1, true, tranches, extendedExp); got != "tranche-1:promo" || !gotEnd.Equal(t1End) {
 		t.Fatalf("in-tranche week window = (%q, %s), want (tranche-1:promo, %s)", got, gotEnd, t1End)
 	}
+	// Inside the final configured tranche, an extended seat expiry reports the extended reset timestamp.
+	inFinal := time.Date(2030, 1, 20, 0, 0, 0, 0, time.UTC)
+	if got, gotEnd := BundleWeekWindowForScheduleWithExpiry(inFinal, true, tranches, extendedExp); got != "tranche-2:promo" || !gotEnd.Equal(extendedExp) {
+		t.Fatalf("in-final-tranche extended week window = (%q, %s), want (tranche-2:promo, %s)", got, gotEnd, extendedExp)
+	}
 }

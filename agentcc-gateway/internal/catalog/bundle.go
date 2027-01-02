@@ -1644,7 +1644,7 @@ func LastPromoTrancheEnd(tranches []BundlePromoTranche) (time.Time, bool) {
 // weekly tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC
 // reset timestamp for now.
 //
-// When isPromo is true and now has passed the final configured tranche's End
+// When isPromo is true and now is inside or past the final configured tranche
 // (e.g., an extended promotional campaign), it stays pinned to
 // "<lastTranche.ID>:promo" instead of falling back to ISO-week buckets so no
 // fresh weekly allowance is granted, and resets at max(lastTranche.End, effectivePromoExpiry).
@@ -1653,15 +1653,20 @@ func BundleWeekWindowForScheduleWithExpiry(now time.Time, isPromo bool, tranches
 	epoch := "paid"
 	if isPromo {
 		epoch = "promo"
+		last, hasLast := lastValidPromoTranche(tranches)
 		for _, tr := range tranches {
 			if tr.ID != "" && !u.Before(tr.Start.UTC()) && u.Before(tr.End.UTC()) {
-				return fmt.Sprintf("%s:promo", tr.ID), tr.End.UTC()
+				resetsAt := tr.End.UTC()
+				if hasLast && resetsAt.Equal(last.End.UTC()) && !effectivePromoExpiry.IsZero() && effectivePromoExpiry.UTC().After(resetsAt) {
+					resetsAt = effectivePromoExpiry.UTC()
+				}
+				return fmt.Sprintf("%s:promo", tr.ID), resetsAt
 			}
 		}
-		if last, ok := lastValidPromoTranche(tranches); ok && !u.Before(last.End.UTC()) {
+		if hasLast && !u.Before(last.End.UTC()) {
 			resetsAt := last.End.UTC()
-			if eff := effectivePromoExpiry.UTC(); eff.After(resetsAt) {
-				resetsAt = eff
+			if !effectivePromoExpiry.IsZero() && effectivePromoExpiry.UTC().After(resetsAt) {
+				resetsAt = effectivePromoExpiry.UTC()
 			}
 			return fmt.Sprintf("%s:promo", last.ID), resetsAt
 		}

@@ -1703,6 +1703,7 @@ type BundleCampaignUsageSnapshot struct {
 	OverrideReason                string                          `json:"override_reason,omitempty"`
 	OverrideUpdatedAt             string                          `json:"override_updated_at,omitempty"`
 	ExpiredUnsettledCount         int64                           `json:"expired_unsettled_count,omitempty"`
+	PromoTranchesConfigured       bool                            `json:"promo_tranches_configured"`
 	PromoFrozen                   bool                            `json:"promo_frozen"`
 	ComputedAt                    string                          `json:"computed_at"`
 }

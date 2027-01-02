@@ -3089,12 +3089,36 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 		return rec
 	}
 
+	getCampaignUsage := func(tok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/-/bundle/campaign-usage", nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		srv.adminRouter.ServeHTTP(rec, req)
+		return rec
+	}
+
 	// 1. Unauthenticated request refused 401/403.
 	if rec := postLimits("", `{"promo_cap_usd":20000,"reason":"unauth"}`); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
 		t.Fatalf("unauthenticated POST /-/bundle/campaign-limits: status=%d want 401/403", rec.Code)
 	}
 
-	// 1b. promo_expires_at override without configured promo_tranches returns 400 promo_tranches_required.
+	// 1b. Before promo_tranches are configured, GET /-/bundle/campaign-usage reports
+	//     promo_tranches_configured=false and promo_expires_at override returns 400.
+	recCU0 := getCampaignUsage(adminTok)
+	if recCU0.Code != http.StatusOK {
+		t.Fatalf("GET /-/bundle/campaign-usage failed: %d %s", recCU0.Code, recCU0.Body.String())
+	}
+	var camp0 struct {
+		PromoTranchesConfigured *bool `json:"promo_tranches_configured"`
+	}
+	if err := json.Unmarshal(recCU0.Body.Bytes(), &camp0); err != nil {
+		t.Fatal(err)
+	}
+	if camp0.PromoTranchesConfigured == nil || *camp0.PromoTranchesConfigured {
+		t.Fatalf("expected explicit promo_tranches_configured=false before SetPromoTranches, got %s", recCU0.Body.String())
+	}
 	if rec := postLimits(adminTok, `{"promo_expires_at":"`+promoExp1+`","reason":"no tranches"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "promo_tranches_required") {
 		t.Fatalf("expected 400 promo_tranches_required without promo_tranches, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -3137,10 +3161,37 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	if err := json.Unmarshal(recOK.Body.Bytes(), &camp); err != nil {
 		t.Fatal(err)
 	}
-	if camp.PromoCapMicros != 25_000_000_000 || camp.ConfiguredPromoCapMicros != 10_000_000_000 ||
+	if !camp.PromoTranchesConfigured ||
+		camp.PromoCapMicros != 25_000_000_000 || camp.ConfiguredPromoCapMicros != 10_000_000_000 ||
 		camp.TasteCapMicros != 4_000_000_000 || camp.TasteDayCapMicros != 250_000_000 ||
 		camp.PromoExpiresAtOverride != promoExp1 || camp.OverrideReason != "expand capacity" {
 		t.Fatalf("unexpected campaign snapshot: %+v", camp)
+	}
+	recCU1 := getCampaignUsage(adminTok)
+	if recCU1.Code != http.StatusOK {
+		t.Fatalf("GET /-/bundle/campaign-usage after SetPromoTranches failed: %d %s", recCU1.Code, recCU1.Body.String())
+	}
+	var camp1 redisstate.BundleCampaignUsageSnapshot
+	if err := json.Unmarshal(recCU1.Body.Bytes(), &camp1); err != nil {
+		t.Fatal(err)
+	}
+	if !camp1.PromoTranchesConfigured {
+		t.Fatalf("expected promo_tranches_configured=true on GET /-/bundle/campaign-usage, got %+v", camp1)
+	}
+	// Admin usage endpoint accepts promo_expires_at and reports extended reset inside final tranche.
+	admUsageReq := httptest.NewRequest(http.MethodGet, "/-/bundle/usage?subject=org-cl:u-cl-ext&tier=tier_c&promo=true&promo_expires_at="+promoExp1, nil)
+	admUsageReq.Header.Set("Authorization", "Bearer "+adminTok)
+	admUsageRec := httptest.NewRecorder()
+	srv.adminRouter.ServeHTTP(admUsageRec, admUsageReq)
+	if admUsageRec.Code != http.StatusOK {
+		t.Fatalf("GET /-/bundle/usage failed: %d %s", admUsageRec.Code, admUsageRec.Body.String())
+	}
+	var admUsage BundleUsageResponse
+	if err := json.Unmarshal(admUsageRec.Body.Bytes(), &admUsage); err != nil {
+		t.Fatal(err)
+	}
+	if admUsage.WindowWeeklyResetsAt != promoExp1 {
+		t.Fatalf("in-final-tranche admin usage window_weekly_resets_at = %q, want %q", admUsage.WindowWeeklyResetsAt, promoExp1)
 	}
 	if recBadPartial := postLimits(adminTok, `{"taste_daily_cap_usd":4500,"reason":"too high"}`); recBadPartial.Code != http.StatusBadRequest {
 		t.Fatalf("partial taste_daily_cap_usd > retained taste_cap_usd: status=%d want 400; body=%s", recBadPartial.Code, recBadPartial.Body.String())
@@ -3219,7 +3270,7 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	if err := json.Unmarshal(recReset.Body.Bytes(), &afterReset); err != nil {
 		t.Fatal(err)
 	}
-	if afterReset.PromoCapMicros != 10_000_000_000 || afterReset.PromoExpiresAtOverride != "" {
+	if !afterReset.PromoTranchesConfigured || afterReset.PromoCapMicros != 10_000_000_000 || afterReset.PromoExpiresAtOverride != "" {
 		t.Fatalf("unexpected snapshot after reset: %+v", afterReset)
 	}
 }
