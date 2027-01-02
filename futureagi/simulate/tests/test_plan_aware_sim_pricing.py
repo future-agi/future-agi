@@ -701,7 +701,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("0.03"),
+        max_credits=Decimal("0.025"),
         payload={},
     )
     # 10,000 text tokens = $0.0200; 1 hour of 2 vCPU + 4 GiB RAM = $0.0072 on V2.
