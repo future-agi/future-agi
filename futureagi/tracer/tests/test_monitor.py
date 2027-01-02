@@ -827,6 +827,48 @@ class TestUserAlertMonitorListAPI:
         data = get_result(response)
         assert "table" in data or "metadata" in data
 
+    def test_list_monitors_names_no_project_of_another_workspace(
+        self, auth_client, organization, user, observe_project, user_alert_monitor
+    ):
+        """A rule from before rules had a workspace stands in the default one."""
+        from accounts.models.workspace import Workspace
+
+        other = Workspace.objects.create(
+            name="Secret",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        hidden = Project.no_workspace_objects.create(
+            name="Acquisition of Globex",
+            organization=organization,
+            workspace=other,
+            model_type=observe_project.model_type,
+            trace_type="observe",
+        )
+        UserAlertMonitor.no_workspace_objects.filter(pk=user_alert_monitor.pk).update(
+            workspace=None, project=hidden
+        )
+        UserAlertMonitorLog.objects.create(
+            alert=UserAlertMonitor.no_workspace_objects.get(pk=user_alert_monitor.pk),
+            message="Too slow",
+            type="critical",
+        )
+        for tool, rows in (
+            ("list_alert_rules", "table"),
+            ("list_fired_alerts", "results"),
+        ):
+            answer = auth_client.post(
+                "/mcp/internal/tool-call/",
+                {"tool_name": tool, "params": {}},
+                format="json",
+            )
+            assert answer.status_code == status.HTTP_200_OK, answer.content
+            [row] = answer.data["result"]["data"][rows]
+            assert row["project_id"] is None and row["project_name"] is None, tool
+            assert "Globex" not in answer.content.decode()
+
     def test_list_monitors_empty(self, auth_client, observe_project):
         """List returns empty when no monitors exist."""
         UserAlertMonitor.objects.filter(project=observe_project).delete()

@@ -1113,12 +1113,8 @@ class AgentAlertLogSerializer(serializers.ModelSerializer):
 
     rule_id = serializers.UUIDField(source="alert_id", read_only=True)
     rule_name = serializers.CharField(source="alert.name", read_only=True)
-    project_id = serializers.UUIDField(
-        source="alert.project_id", read_only=True, allow_null=True
-    )
-    project_name = serializers.CharField(
-        source="alert.project.name", read_only=True, allow_null=True
-    )
+    project_id = serializers.SerializerMethodField()
+    project_name = serializers.SerializerMethodField()
     resolved_by = serializers.CharField(
         source="resolved_by.name", read_only=True, allow_null=True
     )
@@ -1141,6 +1137,14 @@ class AgentAlertLogSerializer(serializers.ModelSerializer):
             "resolved_at",
             "resolved_by",
         ]
+
+    def get_project_id(self, log) -> str | None:
+        """None for a project of another workspace; the view says which are shown."""
+        shown = log.project_is_shown and log.alert.project_id
+        return str(log.alert.project_id) if shown else None
+
+    def get_project_name(self, log) -> str | None:
+        return log.alert.project.name if self.get_project_id(log) else None
 
 
 class UserAlertMonitorLogWriteSerializer(serializers.ModelSerializer):
