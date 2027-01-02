@@ -1,6 +1,6 @@
 """GET/PATCH current workspace escalation settings."""
 
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
@@ -19,7 +19,10 @@ from tracer.services.feed_escalation_settings import (
     settings_response,
     update_policy,
 )
-from tracer.views.feed._permissions import ErrorFeedLicenseRequired
+from tracer.views.feed._permissions import (
+    ErrorFeedLicenseRequired,
+    RefusesSupportSession,
+)
 
 RESPONSES = {
     200: FeedEscalationSettingsApiResponseSerializer,
@@ -32,6 +35,13 @@ RESPONSES = {
 class FeedEscalationSettingsView(ErrorFeedLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _workspace(self, request):
         workspace = getattr(request, "workspace", None)
