@@ -176,6 +176,12 @@ func TestEveryV1RouteRequiresAKeyOnEverySpellingOfItsPath(t *testing.T) {
 					}
 					return
 				}
+				if rt.Method == "POST" && (rt.Pattern == "/v1/auth/device/start" || rt.Pattern == "/v1/auth/device/poll") && name == "canonical" {
+					if w.Code == http.StatusUnauthorized || w.Code >= http.StatusInternalServerError {
+						t.Fatalf("public canonical RFC 8628 route %s = %d %s", rt.Pattern, w.Code, w.Body)
+					}
+					return
+				}
 				if w.Code != http.StatusUnauthorized {
 					t.Fatalf("%s %s with no key: status %d, want 401. Body: %s",
 						rt.Method, target, w.Code, w.Body.String())

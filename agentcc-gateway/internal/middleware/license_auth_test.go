@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -538,5 +539,32 @@ func TestLicenseAuthChecksTheModelTheHandlerReads(t *testing.T) {
 		if served != "" && served != "turing_small" {
 			t.Errorf("%s: the handler was given model %q, outside the token's scope", body, served)
 		}
+	}
+}
+
+func TestLicenseAuthPassesVerifiedBundleTUIPrincipalWithoutElevation(t *testing.T) {
+	_, publicPEM := testRSAKeyPair(t)
+	called := false
+	handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if IsLicenseAuthorized(r.Context()) || GetLicenseClaims(r.Context()) != nil {
+			t.Error("BundleTUIPrincipal must not be elevated to license authorization")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"github__list_issues"}`))
+	req.Header.Set("Authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.sig")
+	tuiKey := &auth.APIKey{
+		ID:       "tui_org-a:usr-1",
+		Source:   "tui_jwt",
+		Status:   "active",
+		Metadata: map[string]string{"org_id": "org-a", "user_id": "usr-1", "bundle_auth_method": "tui_jwt"},
+	}
+	req = req.WithContext(auth.WithBundleTUIPrincipal(req.Context(), tuiKey))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if !called || rr.Code != http.StatusOK {
+		t.Fatalf("expected verified BundleTUIPrincipal to pass through LicenseAuth, called=%v status=%d body=%s", called, rr.Code, rr.Body.String())
 	}
 }

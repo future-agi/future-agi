@@ -241,7 +241,7 @@ func TestMCPStreamOutlivesDefaultTimeout(t *testing.T) {
 	}
 	cancel()
 
-	if prefixes := mcpTimeoutPrefixes(srv.cfg); strings.Join(prefixes, ",") != "/mcp,/mcp/,/.well-known/oauth-protected-resource/" {
+	if prefixes := mcpTimeoutPrefixes(srv.cfg); strings.Join(prefixes, ",") != "/mcp,/mcp/,/.well-known/oauth-protected-resource/,/v1/tools/execute" {
 		t.Fatalf("timeout prefixes = %v", prefixes)
 	}
 	if mcpTimeoutPrefixes(newMCPTestServer(t, false, nil).cfg) != nil {

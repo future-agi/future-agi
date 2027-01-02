@@ -74,6 +74,14 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 
 	deps := s.Deps()
 	if deps.ToolPrices == nil {
+		if cc.Principal.DisallowManagedBilling {
+			return &Denial{
+				Type:       models.ErrTypePermission,
+				Code:       "bundle_wallet_fallback_disabled",
+				Message:    "Platform-managed MCP tools require wallet fallback (billing_mode=bundle_then_wallet) or an org API key",
+				HTTPStatus: http.StatusForbidden,
+			}
+		}
 		return nil
 	}
 
@@ -111,6 +119,18 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 
 	if billedMicros <= 0 {
 		return nil
+	}
+	if cc.Principal.DisallowManagedBilling {
+		cc.Billing.ReserveMicros = 0
+		cc.Billing.UpstreamMicros = 0
+		cc.Billing.BilledMicros = 0
+		cc.Billing.MarkupMicros = 0
+		return &Denial{
+			Type:       models.ErrTypePermission,
+			Code:       "bundle_wallet_fallback_disabled",
+			Message:    "Platform-managed paid MCP tools require wallet fallback (billing_mode=bundle_then_wallet) or an org API key",
+			HTTPStatus: http.StatusForbidden,
+		}
 	}
 
 	holders := []Holder{deps.SpendGuard, deps.KeyLimits, deps.Credits}

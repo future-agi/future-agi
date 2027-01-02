@@ -7,9 +7,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
@@ -199,10 +201,75 @@ func (s *Server) denial(r *http.Request, f *authFailure) *Denial {
 	return s.unauthorized(r, f.code, f.message)
 }
 
-// resolveCaller resolves who is calling r, in the contract's order: a bearer
-// the verifier accepts, then a virtual key, then nothing (401 unless the
+var (
+	tuiOrgIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	tuiUserIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@|+=-]{0,127}$`)
+)
+
+// resolveBundleTUI converts a cryptographically verified HS256 TUI/CLI login
+// session principal attached by tuiJWTAuthMiddleware into an MCP callerAuth
+// bound strictly to its org and personal user identity. Untrusted or forged
+// JWTs never attach auth.BundleTUIPrincipal and continue through verifyBearer.
+func (s *Server) resolveBundleTUI(r *http.Request, tuiKey *auth.APIKey) (*callerAuth, *authFailure) {
+	if tuiKey == nil || tuiKey.Source != "tui_jwt" || tuiKey.Status != "active" || tuiKey.IsExpired() || !tuiKey.IsActive() {
+		return nil, &authFailure{AuthInvalidToken, "invalid or expired TUI session"}
+	}
+	if strings.TrimSpace(tuiKey.Metadata["bundle_auth_method"]) != "tui_jwt" {
+		return nil, &authFailure{AuthInvalidToken, "invalid TUI session principal"}
+	}
+	if strings.EqualFold(strings.TrimSpace(tuiKey.Metadata["bundle_tier"]), "inactive") {
+		return nil, &authFailure{AuthInvalidToken, "TUI session seat is inactive"}
+	}
+	keyID := strings.TrimSpace(tuiKey.ID)
+	orgID := strings.TrimSpace(tuiKey.Metadata["org_id"])
+	userID := strings.TrimSpace(tuiKey.Metadata["user_id"])
+	if keyID == "" || !tuiOrgIDPattern.MatchString(orgID) || !tuiUserIDPattern.MatchString(userID) {
+		return nil, &authFailure{AuthInvalidToken, "TUI session missing valid org or user identity"}
+	}
+	if len(tuiKey.AllowedIPs) > 0 {
+		var ip net.IP
+		if r != nil {
+			ip = net.ParseIP(clientIP(r))
+		}
+		if ip == nil || !ipacl.CheckIP(ip, tuiKey.AllowedIPs) {
+			return nil, &authFailure{AuthIPNotAllowed, "session is not authorized from this IP address"}
+		}
+	}
+	var groups []string
+	if rawGroups := strings.TrimSpace(tuiKey.Metadata["bundle_groups"]); rawGroups != "" {
+		for _, part := range strings.Split(rawGroups, ",") {
+			if g := strings.TrimSpace(part); g != "" {
+				groups = append(groups, g)
+			}
+		}
+	}
+	bm, bmSet := keyscope.ParseBillingMode(tuiKey.Metadata)
+	allowsWallet := bmSet && bm.AllowsWalletFallback()
+	allowed, denied := tuiKey.MCPToolLists()
+	return &callerAuth{
+		principal: Principal{
+			Kind:                   PrincipalKey,
+			KeyID:                  keyID,
+			OrgID:                  orgID,
+			UserID:                 userID,
+			Groups:                 groups,
+			TokenID:                strings.TrimSpace(tuiKey.Metadata["bundle_token_family"]),
+			EndUsers:               false,
+			DisallowManagedBilling: !allowsWallet,
+		},
+		allowedTools: allowed,
+		deniedTools:  denied,
+	}, nil
+}
+
+// resolveCaller resolves who is calling r, in the contract's order: a verified
+// TUI/CLI login principal already authenticated by tuiJWTAuthMiddleware, else a
+// bearer the verifier accepts, then a virtual key, then nothing (401 unless the
 // identity serves the request keyless: servesKeyless). s.keyAuth is set.
 func (s *Server) resolveCaller(r *http.Request) (*callerAuth, *authFailure) {
+	if tuiKey := auth.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		return s.resolveBundleTUI(r, tuiKey)
+	}
 	token := requestAPIKey(r)
 	if bearer, ok := bearerToken(r); ok {
 		c, handled, fail := s.verifyBearer(r, bearer)

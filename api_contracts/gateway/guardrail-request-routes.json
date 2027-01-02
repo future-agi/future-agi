@@ -332,6 +332,14 @@
     {
       "pattern": "POST /v1/tools/execute",
       "why": "Tool execution via configured connector/tool provider, not a model request"
+    },
+    {
+      "pattern": "POST /v1/auth/device/start",
+      "why": "RFC 8628 device authorization grant initiation; no model request is sent"
+    },
+    {
+      "pattern": "POST /v1/auth/device/poll",
+      "why": "RFC 8628 device authorization grant token polling; no model request is sent"
     }
   ],
   "not_served": [

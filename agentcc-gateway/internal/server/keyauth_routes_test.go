@@ -115,6 +115,13 @@ func TestKeyAuthGuardsEveryRegisteredRoute(t *testing.T) {
 		}
 		guarded[method+" "+path] = true
 		for _, key := range []string{"", routeTestAdminToken, "not-a-gateway-key"} {
+			if key == "" && method == "POST" && (path == "/v1/auth/device/start" || path == "/v1/auth/device/poll") {
+				response := serveRouteTest(srv, method, path, "")
+				if response.Code == http.StatusUnauthorized || response.Code >= http.StatusInternalServerError {
+					t.Errorf("public RFC 8628 route %s %s with no key = %d %s", method, path, response.Code, response.Body.String())
+				}
+				continue
+			}
 			response := serveRouteTest(srv, method, path, key)
 			// The line's gate says what is wrong with the key (none sent, or
 			// not recognized) in place of dev's "Invalid or missing API key".

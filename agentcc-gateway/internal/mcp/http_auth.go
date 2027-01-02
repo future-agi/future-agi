@@ -8,6 +8,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -53,6 +54,15 @@ func (s *Server) authenticateHTTP(w http.ResponseWriter, r *http.Request) (*http
 	w.Header().Set(HeaderRequestID, id)
 	r = r.WithContext(models.WithRequestID(r.Context(), id))
 	if s.keyAuth == nil {
+		if tuiKey := auth.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+			caller, fail := s.resolveBundleTUI(r, tuiKey)
+			if fail != nil {
+				writeRPCDenial(w, json.RawMessage("null"), s.denial(r, fail))
+				return nil, false
+			}
+			ctx := withToolLists(withCallerAuth(r.Context(), caller), caller.allowedTools, caller.deniedTools)
+			return s.admissionAuthenticate(w, r.WithContext(ctx))
+		}
 		return s.admissionAuthenticate(w, r.WithContext(withCallerAuth(r.Context(), &callerAuth{anonymous: true})))
 	}
 	caller, fail := s.resolveCaller(r)

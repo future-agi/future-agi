@@ -1400,9 +1400,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Requests the key gate refuses never reach the pipeline; the tracing
 	// plugin, when there is one, still exports a span for each.
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
-	if cfg.OSSBundleActive() {
-		handler = s.tuiJWTAuthMiddleware(cfg)(handler)
-	}
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go). It admits up to the ceiling: only the per-org
 	// gate behind it knows which organizations may use the slots past
@@ -1422,8 +1419,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		clientIPs.ReadIPACLTrustedProxies(cfg.IPACL.TrustedProxies)
 	}
 	middleware.LogTrustedProxyWarnings(cfg)
-	handler = middleware.TrustedClientIP(clientIPs)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
+	if cfg.OSSBundleActive() {
+		// Verify HS256 TUI/CLI session JWTs before LicenseAuth so license-auth
+		// deployments do not misclassify valid TUI JWTs as invalid RS256 license
+		// tokens on /v1/* (unverified/RS256 tokens fall through to LicenseAuth).
+		handler = s.tuiJWTAuthMiddleware(cfg)(handler)
+	}
+	handler = middleware.TrustedClientIP(clientIPs)(handler)
 	// In front of every reader of a gateway key. The internal service gate is
 	// further out and still sees the header as it was sent.
 	handler = middleware.CanonicalBearerScheme(handler)
