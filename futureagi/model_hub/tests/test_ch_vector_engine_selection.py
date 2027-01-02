@@ -15,14 +15,17 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _reset_clustered_cache():
-    """The clustered-detection result is cached on the class. Reset between
-    tests so each test sees its own forced value.
+    """The clustered-detection result and the tables already ensured are cached
+    on the class. Reset between tests so each test sees its own forced value
+    and sends its own statement.
     """
     from agentic_eval.core.database import ch_vector
 
     ch_vector.ClickHouseVectorDB._is_clustered_cached = None
+    ch_vector.ClickHouseVectorDB._ensured_tables.clear()
     yield
     ch_vector.ClickHouseVectorDB._is_clustered_cached = None
+    ch_vector.ClickHouseVectorDB._ensured_tables.clear()
 
 
 @pytest.fixture
@@ -286,3 +289,70 @@ def test_create_table_default_cluster_resolves_to_env_or_deployment_default(
     captured_sql_client.create_table("feedbacks")
     sql = _last_ddl(captured_sql_client)
     assert "ON CLUSTER 'cluster'" in sql
+
+
+def _create_statements(captured_sql_client) -> list[str]:
+    return [
+        call.args[0]
+        for call in captured_sql_client.client.execute.call_args_list
+        if "CREATE TABLE IF NOT EXISTS" in call.args[0]
+    ]
+
+
+def test_create_table_is_sent_once_per_table(captured_sql_client):
+    """Every vector write asks for its table first, and on a cluster the
+    statement waits for every replica: a process sends it once per table.
+    """
+    _force_clustered(captured_sql_client, clustered=True)
+
+    for table in ("feedbacks", "feedbacks", "ground_truths", "feedbacks"):
+        captured_sql_client.create_table(table)
+
+    statements = _create_statements(captured_sql_client)
+    assert len(statements) == 2
+    assert "EXISTS feedbacks " in statements[0]
+    assert "EXISTS ground_truths " in statements[1]
+
+
+def test_create_table_is_sent_again_after_a_failure(captured_sql_client):
+    from agentic_eval.core.database import ch_vector
+
+    ch_vector.ClickHouseVectorDB._is_clustered_cached = True
+    captured_sql_client.client.execute.side_effect = [RuntimeError("replica"), None]
+
+    with pytest.raises(RuntimeError, match="replica"):
+        captured_sql_client.create_table("feedbacks")
+    captured_sql_client.create_table("feedbacks")
+
+    assert len(_create_statements(captured_sql_client)) == 2
+
+
+@pytest.mark.parametrize("change", ["dropped", "interval over", "other database"])
+def test_create_table_is_sent_again_when_the_table_may_be_missing(
+    captured_sql_client, monkeypatch, change
+):
+    from agentic_eval.core.database import ch_vector
+
+    _force_clustered(captured_sql_client, clustered=False)
+    captured_sql_client.create_table("feedbacks")
+
+    if change == "dropped":
+        captured_sql_client.drop_table("feedbacks")
+    elif change == "interval over":
+        monkeypatch.setattr(ch_vector, "_TABLE_ENSURED_SECONDS", 0.0)
+    else:
+        monkeypatch.setenv("CH_DATABASE", "another_database")
+    captured_sql_client.create_table("feedbacks")
+
+    assert len(_create_statements(captured_sql_client)) == 2
+
+
+def test_create_table_with_an_explicit_target_is_always_sent(captured_sql_client):
+    """Migration commands replace tables between their calls."""
+    _force_clustered(captured_sql_client, clustered=True)
+
+    captured_sql_client.create_table("feedbacks", cluster="cluster")
+    captured_sql_client.create_table("feedbacks", cluster="cluster")
+    captured_sql_client.create_table("feedbacks")
+
+    assert len(_create_statements(captured_sql_client)) == 3

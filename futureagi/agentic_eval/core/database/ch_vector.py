@@ -27,6 +27,10 @@ _VECTOR_READ_MAX_THREADS = 4
 _VECTOR_READ_MAX_RESULT_ROWS = 1_000_000
 _VECTOR_READ_MAX_RESULT_BYTES = 512 * 1024 * 1024
 _VECTOR_READ_ADMISSION_SLOTS = 4
+# How long a process trusts that a table it ensured is still there. Every vector
+# write ensures its table first, and on a cluster that statement waits for every
+# replica. The limit lets a removed table, or a new replica, get one again.
+_TABLE_ENSURED_SECONDS = 3600.0
 _VECTOR_NATIVE_CLIENT_LOCKS_GUARD = threading.Lock()
 _VECTOR_NATIVE_CLIENT_LOCKS = weakref.WeakKeyDictionary()
 _VECTOR_UNWEAKREFABLE_NATIVE_CLIENT_LOCK = threading.Lock()
@@ -268,6 +272,9 @@ class ClickHouseVectorDB:
     # answer across every instance.
     _is_clustered_cached: bool | None = None
     _read_admission = threading.BoundedSemaphore(_VECTOR_READ_ADMISSION_SLOTS)
+    # Per (host, port, database, table): the statement that last ensured the
+    # table in this process, and when.
+    _ensured_tables: dict[tuple, tuple[str, float]] = {}
 
     def __init__(
         self,
@@ -467,6 +474,11 @@ class ClickHouseVectorDB:
     def _is_clustered(self) -> bool:
         return self.is_clustered(self.client)
 
+    @staticmethod
+    def _ensured_key(table_name: str) -> tuple:
+        target = get_clickhouse_client_kwargs()
+        return target["host"], target["port"], target["database"], table_name
+
     def drop_table(self, table_name: str) -> None:
         """
         DROPS a table after use is over. DO NOT USE if not required.
@@ -476,6 +488,7 @@ class ClickHouseVectorDB:
         """
         start_time = datetime.now()
         self.client.execute(drop_table_query)
+        self._ensured_tables.pop(self._ensured_key(table_name), None)
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
         logger.info(f"create query took {elapsed_time:.2f} seconds to execute")
@@ -532,12 +545,25 @@ class ClickHouseVectorDB:
         ) ENGINE = {engine}
         ORDER BY id
         """
+        # Migration commands name a database, cluster or Keeper path and swap
+        # tables between calls, so their statement is always sent.
+        runtime_call = not (cluster or database or keeper_table_name)
+        ensured_key = self._ensured_key(table_name)
+        statement, ensured_at = self._ensured_tables.get(ensured_key, ("", 0.0))
+        if (
+            runtime_call
+            and statement == create_table_query
+            and time.monotonic() - ensured_at < _TABLE_ENSURED_SECONDS
+        ):
+            return
         start_time = datetime.now()
 
         self.client.execute(
             create_table_query,
             settings={"data_type_default_nullable": 0},
         )
+        if runtime_call:
+            self._ensured_tables[ensured_key] = (create_table_query, time.monotonic())
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
         logger.info(
@@ -993,9 +1019,13 @@ class ClickHouseVectorDB:
         exclude_keys: list[str] | None = None,
         *,
         before_write=None,
+        mark_existing_deleted: bool = True,
     ) -> list[str]:
         """
         Bulk upserts multiple vectors into the specified table in a single query.
+
+        ``mark_existing_deleted=False`` only inserts: for rows whose unique key
+        was just generated, so no stored row can match it.
 
         Args:
             table_name: Name of the table to insert into
@@ -1057,13 +1087,14 @@ class ClickHouseVectorDB:
         update_query += metadata_filter_query
 
         # Execute the update query
-        start_time = datetime.now()
-        if before_write is not None:
-            before_write()
-        self.client.execute(update_query)
-        end_time = datetime.now()
-        elapsed_time = (end_time - start_time).total_seconds()
-        logger.info(f"Bulk ALTER query took {elapsed_time:.2f} seconds to execute")
+        if mark_existing_deleted:
+            start_time = datetime.now()
+            if before_write is not None:
+                before_write()
+            self.client.execute(update_query)
+            end_time = datetime.now()
+            elapsed_time = (end_time - start_time).total_seconds()
+            logger.info(f"Bulk ALTER query took {elapsed_time:.2f} seconds to execute")
 
         # Prepare the bulk insert
         insert_query = f"INSERT INTO {table_name} (id, eval_id, vector, metadata.key, metadata.value) VALUES"

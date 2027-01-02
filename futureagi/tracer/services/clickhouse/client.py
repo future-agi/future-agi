@@ -14,6 +14,11 @@ from typing import Any
 
 from django.conf import settings
 
+from tfc.utils.clickhouse_auth import (
+    CH_AUTH_MODE_TOKEN,
+    normalize_ch_auth_mode,
+    read_ch_token_file,
+)
 from tracer.services.clickhouse.application_read_policy import (
     application_read_settings,
     is_application_read,
@@ -196,20 +201,32 @@ class ClickHouseClient:
         pool_size: int | None = None,
         read_timeout_ceiling_ms: int | None = None,
         allow_query_settings_with_server_readonly: bool = False,
+        token_file: str | None = None,
     ):
         """
         Initialize ClickHouse client with connection settings.
 
         If parameters are not provided, they are read from Django settings.
+        ``token_file`` replaces ``password``: the login token is read from that
+        file again whenever a connection is handed out, so it can be rotated.
         """
         ch_settings = getattr(settings, "CLICKHOUSE", {})
 
         self.host = ch_settings.get("CH_HOST") if host is None else host
         self.port = int(ch_settings.get("CH_PORT", 9000) if port is None else port)
         self.user = ch_settings.get("CH_USERNAME", "default") if user is None else user
-        self.password = (
+        self.password: str = (
             ch_settings.get("CH_PASSWORD", "") if password is None else password
         )
+        if (
+            password is None
+            and token_file is None
+            and normalize_ch_auth_mode(ch_settings.get("CH_AUTH_MODE"))
+            == CH_AUTH_MODE_TOKEN
+        ):
+            # An unset path stays "" so the first connection says what is missing.
+            token_file = ch_settings.get("CH_TOKEN_FILE") or ""
+        self.token_file = token_file
         self.database = (
             ch_settings.get("CH_DATABASE", "default") if database is None else database
         )
@@ -285,6 +302,12 @@ class ClickHouseClient:
         """Check if ClickHouse connection is configured."""
         return bool(self.host)
 
+    def _login_password(self) -> str:
+        """The password for the next login."""
+        if self.token_file is None:
+            return self.password
+        return read_ch_token_file(self.token_file)
+
     def _create_client(
         self,
         *,
@@ -312,7 +335,7 @@ class ClickHouseClient:
                 host=self.host,
                 port=self.port,
                 user=self.user,
-                password=self.password,
+                password=self._login_password(),
                 database=self.database,
                 connect_timeout=self.connect_timeout,
                 send_receive_timeout=(
@@ -329,10 +352,13 @@ class ClickHouseClient:
         """Acquire a ClickHouse client connection from the pool."""
         try:
             client = self._pool.get_nowait()
-            return client
         except queue.Empty:
             # Pool is empty — create a new connection
             return self._create_client()
+        if self.token_file is not None:
+            # A pooled driver reconnects by itself with the password it holds.
+            client.connection.password = self._login_password()
+        return client
 
     def _return_client(self, client: CHDriver) -> None:
         """Return a ClickHouse client connection to the pool."""

@@ -1039,12 +1039,57 @@ def test_persisted_runs_keep_their_own_budget(native_run_ch, auth_client, saved,
         for sql, used in native_statements
         if sql.startswith("SELECT") and sql != clock_sql
     ]
-    assert len(reads) == 3
+    # Two bounds reads find how far back the capture must read spans. They run
+    # as in the committed refresh: no row limit, the store's time and memory.
+    bounds = [used for sql, used in reads if " FROM spans " in sql]
+    assert bounds == [WRITE_SETTINGS] * 2
+    assert len(reads) == 5
     for table in ("inputs", "results", "commits"):
         budgets = [
             used for sql, used in reads if f" FROM derived_metric_{table} " in sql
         ]
         assert budgets == [QUERY_SETTINGS], table
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persisted_run_reads_only_the_spans_its_window_needs(
+    native_run_ch, auth_client, saved, scope, monkeypatch
+):
+    """Older spans of the project do not count against the row limit, and a span
+    whose newer revision left the window still stays out of the result."""
+    now = timezone.now()
+    in_window = now - timedelta(hours=1)
+    seed_two_sessions(native_run_ch, scope, in_window)
+    # Counted, this span would change the ratio from 1/2 to 2/3.
+    seed_span(native_run_ch, scope, "moved", uuid4(), uuid4(), in_window)
+    native_run_ch.execute(
+        "INSERT INTO spans (id, project_id, org_id, trace_id, trace_session_id, "
+        "end_user_id, start_time, created_at, updated_at, _version, attrs_number) "
+        "SELECT id, project_id, org_id, trace_id, trace_session_id, end_user_id, "
+        "start_time - toIntervalDay(3), created_at, updated_at, 2, attrs_number "
+        "FROM spans WHERE id = 'moved'"
+    )
+    # Twice the row limit below, which still allows the few index granules (8,192
+    # rows each) that a bounded read may touch beside its own rows.
+    old = (now - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S.%f")
+    native_run_ch.execute(
+        "INSERT INTO spans (id, project_id, org_id, trace_id, start_time, "
+        "created_at, updated_at) SELECT concat('old-', toString(number)), "
+        "toUUID(%(project)s), toUUID(%(org)s), toString(number), "
+        "toDateTime64(%(old)s, 6, 'UTC'), toDateTime64(%(old)s, 6, 'UTC'), "
+        "toDateTime64(%(old)s, 6, 'UTC') FROM numbers(200000)",
+        {"project": str(scope.project), "org": str(scope.organization), "old": old},
+    )
+    monkeypatch.setitem(QUERY_SETTINGS, "max_rows_to_read", 100_000)
+
+    with patch("tracer.views.derived_metric._enqueue"), using(native_run_ch):
+        response = auth_client.post(
+            f"{ROOT}{saved['id']}/runs/", window(), format="json"
+        )
+        execute_run(response.data["id"])
+        run = DerivedMetricRun.objects.get(pk=response.data["id"])
+        assert run.status == "complete", run.error
+        assert service.read_results(run)["results"][0]["value"] == 0.5
 
 
 @pytest.mark.django_db

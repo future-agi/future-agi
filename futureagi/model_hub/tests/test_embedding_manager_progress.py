@@ -109,6 +109,62 @@ def test_each_row_persisted_via_its_own_upsert_call(manager_module):
         assert len(kwargs["metadata_list"]) == 1
 
 
+def test_only_a_row_with_its_own_item_id_replaces_a_stored_one(manager_module):
+    """``data_formatter`` gives the other row a new id, which no stored row can
+    hold, so there is nothing to replace for it."""
+    patcher, _cls, instance = _patch_db()
+    try:
+        with (
+            patch.object(
+                manager_module.EmbeddingManager,
+                "input_checker",
+                return_value={"q": "text"},
+            ),
+            patch.object(manager_module.model_manager, "_use_serving", True),
+            patch.object(
+                type(manager_module.model_manager),
+                "text_model",
+                new_callable=lambda: property(lambda _self: _stub_text_model),
+            ),
+        ):
+            manager_module.EmbeddingManager().parallel_process_metadata(
+                eval_id="ev-1",
+                metadatas=[{"q": "a"}, {"q": "b", "item_id": "row-7"}],
+                inputs_formater=["q"],
+                table_name=manager_module.GROUND_TRUTH_TABLE_NAME,
+                organization_id="org-1",
+                workspace_id="ws-1",
+            )
+    finally:
+        patcher.stop()
+
+    replaces = {
+        call.kwargs["metadata_list"][0]["q"]: call.kwargs["mark_existing_deleted"]
+        for call in instance.bulk_upsert_vectors.call_args_list
+    }
+    assert replaces == {"a": False, "b": True}
+
+
+@pytest.mark.parametrize("mark_existing_deleted", [True, False])
+def test_bulk_upsert_replaces_only_when_asked(mark_existing_deleted):
+    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+
+    db = object.__new__(ClickHouseVectorDB)
+    db.client = MagicMock()
+
+    db.bulk_upsert_vectors(
+        table_name="syn",
+        eval_id="kb-1",
+        vectors=[[0.1]],
+        metadata_list=[{"item_id": "a"}],
+        unique_keys=["item_id"],
+        mark_existing_deleted=mark_existing_deleted,
+    )
+
+    verbs = [call.args[0].split()[0] for call in db.client.execute.call_args_list]
+    assert verbs == (["ALTER", "INSERT"] if mark_existing_deleted else ["INSERT"])
+
+
 def test_failing_row_does_not_abort_remaining_rows(manager_module):
     rows = [{"q": "a"}, {"q": "boom"}, {"q": "c"}]
     seen = []

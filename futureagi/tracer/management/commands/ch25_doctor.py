@@ -172,7 +172,16 @@ class Command(BaseCommand):
                 self.stdout.write(f"iteration {it}: buckets_diff={counts.get('buckets_diff', '?')} "
                                   f"short(ch<pg)={len(shorts)}")
                 if not shorts:
-                    self.stdout.write(self.style.SUCCESS("no short buckets — CH is complete."))
+                    if counts.get("status") == "pass":
+                        self.stdout.write(self.style.SUCCESS(
+                            "no short buckets — CH is complete."))
+                    else:
+                        # Buckets with extra CH rows, or no report at all.
+                        self.stdout.write(self.style.WARNING(
+                            "no short buckets, but the counts do not match "
+                            f"(buckets_diff={counts.get('buckets_diff', '?')}). "
+                            "--fix only copies missing spans; it cannot retire "
+                            "an extra row."))
                     break
                 for b in shorts:
                     self._rebackfill_bucket(b)
@@ -212,7 +221,7 @@ class Command(BaseCommand):
         else:
             why = []
             if not data_ok:
-                why.append("CH parity gaps (run with --fix)")
+                why.append("CH parity gaps (--fix copies missing spans only)")
             if prereqs:
                 why.append(f"{len(prereqs)} unmet FK prerequisite(s)")
             self.stdout.write(self.style.ERROR("✗ NOT SAFE — " + "; ".join(why)))

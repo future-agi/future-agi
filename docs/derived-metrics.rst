@@ -448,7 +448,9 @@ created while paging, and an unknown or out-of-scope cursor is rejected.
 The single-slot exact-aggregation worker executes each bounded plan with native
 ClickHouse abort budgets: 60 seconds/statement, 512 MiB query memory, 20 million
 source rows / 8 GiB read, one million groups and two threads. Abort modes are “throw”,
-never partial-success truncation. For a session or user metric with evaluation
+never partial-success truncation. A run reads no span that starts before the earliest
+one its window needs. Two reads find that start; they have the same time and memory
+budgets but no row budget. For a session or user metric with evaluation
 inputs, the evaluation-target map holds one group per span plus one per session,
 so the group budget covers both in the window. Uncertainty first aggregates by
 (rollup group, sampling stratum); that intermediate cardinality is subject to the

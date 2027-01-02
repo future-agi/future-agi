@@ -487,6 +487,7 @@ def _input_capture_not_submitted(run):
 def _compute_tracked(run, store):
     from tracer.services.derived_metrics.deletion_protocol import serialized_project
     from tracer.services.derived_metrics.snapshots import SUBMISSION_PROTOCOL, _write
+    from tracer.services.derived_metrics.span_evidence import _span_window_floor
 
     _require_enrolled_run(run)
     definition = run.definition
@@ -511,6 +512,10 @@ def _compute_tracked(run, store):
             run.as_of,
             definition.filters + run.filters,
             run.source_run_id,
+            # Without the floor this reads every span of the project.
+            start_floor=_span_window_floor(
+                store, scope, run.window_start, run.window_end
+            ),
         )
         # Persist the immutable input namespace BEFORE dispatch. Expiry can then
         # address even a capture whose native acknowledgement is lost.

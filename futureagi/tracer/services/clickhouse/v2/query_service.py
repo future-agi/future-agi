@@ -6,6 +6,7 @@ import threading
 
 from django.conf import settings
 
+from tfc.utils.clickhouse_auth import CH_AUTH_MODE_TOKEN, normalize_ch_auth_mode
 from tracer.services.clickhouse.client import ClickHouseClient
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -27,11 +28,16 @@ def get_v2_query_client() -> ClickHouseClient:
         with _client_lock:
             if _client is None:
                 config = get_v2_config()
+                token_login = (
+                    normalize_ch_auth_mode(config.get("auth_mode"))
+                    == CH_AUTH_MODE_TOKEN
+                )
                 _client = ClickHouseClient(
                     host=config["host"],
                     port=config["tcp_port"],
                     user=config["user"],
                     password=config["password"],
+                    token_file=config.get("token_file") if token_login else None,
                     database=config["database"],
                     server_enforced_readonly=config["server_enforced_readonly"],
                     read_timeout_ceiling_ms=(
