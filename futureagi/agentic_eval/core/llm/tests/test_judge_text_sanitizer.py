@@ -401,3 +401,14 @@ def test_a_pdf_link_of_somebody_else_stays():
     block = {"type": "file", "file": {"file_id": f"{EXTERNAL_HTTP_URL}.pdf"}}
     messages = [{"role": "user", "content": [block]}]
     assert sanitize_judge_messages(messages) == messages
+
+
+def test_a_long_unterminated_data_uri_is_rejected_quickly():
+    # A parameter list with no comma used to backtrack at every semicolon.
+    text = "before data:image/png" + ";a" * 28 + " after"
+    start = time.perf_counter()
+    cleaned = withhold_judge_text_references(
+        text, own_storage_predicate=lambda _url: False
+    )
+    assert time.perf_counter() - start < 0.5
+    assert cleaned == text

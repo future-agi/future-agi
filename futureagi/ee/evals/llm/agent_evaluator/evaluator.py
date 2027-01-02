@@ -770,16 +770,69 @@ def _openai_media_block(url_type: str, content_type: str, b64_data: str) -> dict
 _EVAL_INPUT_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 # Video extensions must fall through to content sniffing, not image attachment.
-_EVAL_INPUT_IMAGE_EXT_RE = re.compile(
-    r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?|$)",
-    re.IGNORECASE,
+# These are scanned in one linear pass by _eval_input_media_type: the previous
+# https?://\S+\.ext(\?|$) regexes retried the tail from every "http://" in a
+# long non-whitespace value, taking quadratic time on a long answer.
+_EVAL_INPUT_MEDIA_KIND = {
+    "png": "image",
+    "jpg": "image",
+    "jpeg": "image",
+    "gif": "image",
+    "webp": "image",
+    "svg": "image",
+    "mp3": "audio",
+    "wav": "audio",
+    "m4a": "audio",
+    "flac": "audio",
+    "ogg": "audio",
+    "aac": "audio",
+    "wma": "audio",
+    "pdf": "pdf",
+}
+_EVAL_INPUT_MEDIA_EXT_RE = re.compile(
+    r"\.(" + "|".join(_EVAL_INPUT_MEDIA_KIND) + r")", re.IGNORECASE
 )
-_EVAL_INPUT_AUDIO_EXT_RE = re.compile(
-    r"https?://\S+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?|$)",
-    re.IGNORECASE,
-)
-_EVAL_INPUT_PDF_EXT_RE = re.compile(r"https?://\S+\.pdf(\?|$)", re.IGNORECASE)
+_EVAL_INPUT_HTTP_RE = re.compile(r"https?://", re.IGNORECASE)
+_NON_SPACE_RUN_RE = re.compile(r"\S+")
 _EVAL_INPUT_SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
+
+
+def _eval_input_media_type(value: str) -> str | None:
+    """Return image/audio/pdf for a media URL value, in one linear pass.
+
+    Preserves the old ``https?://\\S+\\.ext(\\?|$)`` searches and their
+    image > audio > pdf priority without rescanning the tail from every
+    ``http://`` in a long non-whitespace run.
+    """
+    text_length = len(value)
+    found: set[str] = set()
+    for run in _NON_SPACE_RUN_RE.finditer(value):
+        run_start, run_end = run.span()
+        scheme = _EVAL_INPUT_HTTP_RE.search(value, run_start, run_end)
+        if scheme is None:
+            continue
+        search_from = scheme.end() + 1
+        if search_from >= run_end:
+            continue
+        for extension in _EVAL_INPUT_MEDIA_EXT_RE.finditer(value, search_from, run_end):
+            extension_end = extension.end()
+            if extension_end < run_end:
+                if value[extension_end] != "?":
+                    continue
+            elif not (
+                run_end == text_length
+                or (run_end == text_length - 1 and value.endswith("\n"))
+            ):
+                continue
+            kind = _EVAL_INPUT_MEDIA_KIND[extension.group(1).lower()]
+            if kind == "image":
+                return "image"
+            found.add(kind)
+    for kind in ("audio", "pdf"):
+        if kind in found:
+            return kind
+    return None
+
 
 # Anchored patterns — match when the whole value IS a media URL.
 _RENDER_AUDIO_URL_RE = re.compile(
@@ -1137,19 +1190,10 @@ class AgentEvaluator:
                 continue
             if not isinstance(val, str) or not val.strip() or val in image_urls:
                 continue
-            if _EVAL_INPUT_IMAGE_EXT_RE.search(val):
+            media_type = _eval_input_media_type(val)
+            if media_type:
                 image_urls.append(val)
-                url_media_types[val] = "image"
-                url_to_key[val] = key
-                continue
-            if _EVAL_INPUT_AUDIO_EXT_RE.search(val):
-                image_urls.append(val)
-                url_media_types[val] = "audio"
-                url_to_key[val] = key
-                continue
-            if _EVAL_INPUT_PDF_EXT_RE.search(val):
-                image_urls.append(val)
-                url_media_types[val] = "pdf"
+                url_media_types[val] = media_type
                 url_to_key[val] = key
                 continue
             _remaining[key] = val
