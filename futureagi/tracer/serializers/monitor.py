@@ -1,5 +1,6 @@
 import json
 import math
+import re
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
@@ -1107,6 +1108,10 @@ class UserAlertMonitorLogSerializer(serializers.ModelSerializer):
         exclude = ["deleted_at", "deleted", "alert", "updated_at"]
 
 
+# How tracer.utils.monitor names the project: "Metric 'x' for Project 'y'(5.00) ...".
+_PROJECT_IN_MESSAGE = re.compile(r"\s+for project '.*'\s*(?=\()", re.I | re.S)
+
+
 class AgentAlertLogSerializer(serializers.ModelSerializer):
     """A fired alert for an agent: the rule and project it belongs to, and the
     name of the person who resolved it instead of their account."""
@@ -1115,6 +1120,8 @@ class AgentAlertLogSerializer(serializers.ModelSerializer):
     rule_name = serializers.CharField(source="alert.name", read_only=True)
     project_id = serializers.SerializerMethodField()
     project_name = serializers.SerializerMethodField()
+    message = serializers.SerializerMethodField()
+    link = serializers.SerializerMethodField()
     resolved_by = serializers.CharField(
         source="resolved_by.name", read_only=True, allow_null=True
     )
@@ -1145,6 +1152,18 @@ class AgentAlertLogSerializer(serializers.ModelSerializer):
 
     def get_project_name(self, log) -> str | None:
         return log.alert.project.name if self.get_project_id(log) else None
+
+    def get_message(self, log) -> str:
+        """The text names the project as well. Without it the metric, its value and the
+        threshold stay."""
+        if log.alert.project_id is None or log.project_is_shown:
+            return log.message
+        text, found = _PROJECT_IN_MESSAGE.subn(" ", log.message)
+        return text if found else "The alert fired."
+
+    def get_link(self, log) -> str | None:
+        is_shown = log.alert.project_id is None or log.project_is_shown
+        return log.link if is_shown else None
 
 
 class UserAlertMonitorLogWriteSerializer(serializers.ModelSerializer):

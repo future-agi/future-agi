@@ -852,7 +852,11 @@ class TestUserAlertMonitorListAPI:
         )
         UserAlertMonitorLog.objects.create(
             alert=UserAlertMonitor.no_workspace_objects.get(pk=user_alert_monitor.pk),
-            message="Too slow",
+            message=(
+                "Metric 'Slow (p95) 'answers'' for Project 'Acquisition of Globex'"
+                "(5.00) breached the critical threshold (greater_than 1.0)."
+            ),
+            link=f"https://app.example.com/dashboard/observe/{hidden.pk}/",
             type="critical",
         )
         for tool, rows in (
@@ -868,6 +872,35 @@ class TestUserAlertMonitorListAPI:
             [row] = answer.data["result"]["data"][rows]
             assert row["project_id"] is None and row["project_name"] is None, tool
             assert "Globex" not in answer.content.decode()
+            assert str(hidden.pk) not in answer.content.decode()
+        assert row["message"] == (
+            "Metric 'Slow (p95) 'answers'' (5.00) breached the critical threshold "
+            "(greater_than 1.0)."
+        )
+        assert row["link"] is None
+
+    @pytest.mark.parametrize(
+        ("message", "said"),
+        [
+            (
+                "Metric 'm' for project 'Plan (B) 'x'' (5.00) is outside its expected "
+                "range (1.00 to 2.00; mean 1.50 over the last 9 hours).",
+                "Metric 'm' (5.00) is outside its expected range (1.00 to 2.00; mean "
+                "1.50 over the last 9 hours).",
+            ),
+            ("Plan (B) 'x' is slow", "The alert fired."),
+        ],
+    )
+    def test_an_alert_text_loses_only_the_project(self, message, said):
+        from types import SimpleNamespace
+
+        from tracer.serializers.monitor import AgentAlertLogSerializer
+
+        rule = SimpleNamespace(project_id=uuid.uuid4())
+        log = SimpleNamespace(alert=rule, message=message, project_is_shown=False)
+        assert AgentAlertLogSerializer().get_message(log) == said
+        log.project_is_shown = True
+        assert AgentAlertLogSerializer().get_message(log) == message
 
     def test_list_monitors_empty(self, auth_client, observe_project):
         """List returns empty when no monitors exist."""
