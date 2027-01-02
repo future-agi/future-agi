@@ -184,6 +184,45 @@ def test_first_checks_rejected_settings_key_shadows_valid_gateway_key(
 
 
 @pytest.mark.django_db
+def test_first_checks_non_default_ws_org_settings_key_shadows_gateway_key(
+    auth_client, user, organization
+):
+    """In a non-default workspace, an invalid org-level Settings key still shadows Gateway."""
+    ws_non_default = Workspace.objects.create(
+        name="Non-Default Shadow Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    org_key = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-rejected-org-openai",
+        user=None,
+        auth_failed_at=timezone.now(),
+        auth_error_class="AuthenticationError",
+    )
+    ApiKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        provider_name="openai",
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-valid-org-gateway-openai"}
+        ),
+        is_active=True,
+        deleted=False,
+    )
+
+    auth_client.set_workspace(ws_non_default)
+    resp = auth_client.get("/accounts/first-checks/")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"]["keys"] is False
+
+
+@pytest.mark.django_db
 def test_first_checks_ignores_unusable_corrupt_or_rejected_gateway_credentials(
     auth_client, organization
 ):
@@ -309,7 +348,7 @@ def test_first_checks_workspace_scoping_matches_provider_status(
     org_gw = AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         workspace=None,
-        provider_name="anthropic",
+        provider_name="groq",
         encrypted_credentials=CredentialManager.encrypt(
             {"api_key": "synthetic-org-gw"}
         ),

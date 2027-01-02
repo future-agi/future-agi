@@ -1143,7 +1143,16 @@ def get_user_checks(user, *, organization=None, workspace=None):
         effective_gateway = _effective_gateway_credentials(
             list(gateway_qs.order_by(*key_order)), workspace
         )
-        shadowed_providers = frozenset(effective_keys.keys())
+        shadowed_set = set(effective_keys.keys())
+        if workspace is not None:
+            org_level_providers = ApiKey.no_workspace_objects.filter(
+                organization_id=organization_id,
+                workspace__isnull=True,
+            ).values_list("provider", flat=True)
+            shadowed_set.update(
+                (p or "").strip().lower() for p in org_level_providers if p
+            )
+        shadowed_providers = frozenset(shadowed_set)
         has_provider_key = any(
             _is_usable_gateway_credential(cred, shadowed_providers=shadowed_providers)
             for cred in effective_gateway.values()
