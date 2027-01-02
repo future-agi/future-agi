@@ -6,13 +6,13 @@ import re
 import tempfile
 import threading
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 from urllib.parse import urlsplit
 
 import structlog
 from django.db import close_old_connections
 
-from agentic_eval.core.database.ch_vector import ANY_DISTANCE
 from agentic_eval.core.embeddings.embedding_manager import (
     EmbeddingManager,
     log_performance,
@@ -362,25 +362,18 @@ class KBIndexer:
 
     def get_data_subset_kb_id(
         self, query: list[str], kb_id: str, top_k: int = 4
-    ) -> str:
-        """
+    ) -> list[dict[str, Any]]:
+        """The ``top_k`` chunks closest to the texts in ``query``, each chunk once.
 
-        Args:
-            query: Query to find relevant chunks
-            kb_id: Original document ID
+        The nearest one of every text comes first, then the second nearest. No
+        distance tells a useful chunk from others, see ``kb_search``.
         """
-        input_cols = [KB_INDEX_COL_NAME] * len(query)
-        metadata = self.embedding_manager.retrieve_avg_rag_based_examples(
-            inputs=query,
-            table_name=KB_TABLE_NAME,
-            eval_id=kb_id,
-            input_cols=input_cols,
-            top_k=top_k,
-            # No distance tells an answer from other text, see ``kb_search``.
-            threshold=ANY_DISTANCE,
-        )
-
-        return metadata
+        ranked = [self.search(kb_id, text, top_k) for text in query]
+        chunks: dict[str, dict[str, Any]] = {}
+        for place in zip_longest(*ranked):
+            for chunk in filter(None, place):
+                chunks.setdefault(chunk[KB_INDEX_COL_NAME], chunk)
+        return list(chunks.values())[:top_k]
 
     def search(
         self,

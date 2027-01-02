@@ -20,6 +20,7 @@ from ai_tools.registry import register_tool
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
+    from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
     from model_hub.models.develop_dataset import KnowledgeBaseFile
 
 logger = structlog.get_logger(__name__)
@@ -32,7 +33,10 @@ MAX_NAME_CHARS = 80
 # shown and the reader decides. Measured on ten documents (manuals, price lists,
 # tables, contracts, short rows; English and German): the piece with the answer to
 # 56 questions lies at 0.27 to 1.03, the closest piece for 20 questions without an
-# answer at 0.56 to 1.09. A limit of 0.25 hid nearly every answer.
+# answer at 0.56 to 1.09. A limit of 0.25 hid nearly every answer. The store wants
+# a limit; a cosine distance is never larger than this one.
+ANY_DISTANCE = 2.0
+
 CLOSEST_PIECES = (
     "These are the closest pieces of this knowledge base, the nearest first. Close does "
     "not mean that they hold the answer: read them, and name this knowledge base as a "
@@ -223,6 +227,15 @@ def _none_found(params: KBSearchInput, context: ToolContext) -> ToolResult:
     return ToolResult(content=content, is_error=True, error_code="NOT_FOUND")
 
 
+def _holds_text(manager: EmbeddingManager, kb_id: str) -> bool:
+    """Whether the knowledge base has pieces that a search can show."""
+    [[pieces]] = manager.db_client.execute_read(
+        "SELECT count() FROM syn WHERE eval_id = %(kb_id)s AND deleted = 0",
+        {"kb_id": kb_id},
+    )
+    return bool(pieces)
+
+
 class KBSearchInput(PydanticBaseModel):
     query: str = Field(
         description="Search query to find relevant content in the knowledge base"
@@ -262,7 +275,6 @@ class KBSearchTool(BaseTool):
                     return _which_one(params, found, total)
                 kb_id = str(found[0].pk)
 
-            from agentic_eval.core.database.ch_vector import ANY_DISTANCE
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
             manager = EmbeddingManager()
@@ -276,9 +288,12 @@ class KBSearchTool(BaseTool):
                 top_k=params.top_k,
                 threshold=ANY_DISTANCE,
                 filter_by={"organization_id": str(context.organization_id)},
-                raise_errors=True,
             )
 
+            if not results and _holds_text(manager, kb_id):
+                # Every piece is near enough, so this search failed: the retrieval
+                # logs its errors and then returns as if it had found nothing.
+                raise RuntimeError("No piece came back from a base that has some")
             if not results:
                 return ToolResult(
                     content=NOTHING_TO_READ,

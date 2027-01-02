@@ -17,7 +17,7 @@ import tempfile
 
 import pytest
 
-from agentic_eval.core.database.ch_vector import ANY_DISTANCE, ClickHouseVectorDB
+from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
@@ -464,70 +464,24 @@ class TestSearchAndDelete:
 
         assert indexer.get_subset_kb_id("query", "kb-1") == []
 
-    def test_get_data_subset_passes_top_k_and_threshold(self, indexer):
-        indexer.get_data_subset_kb_id(["a", "b"], "kb-1", top_k=7)
-
-        kwargs = indexer._test_embedding_manager.retrieve_avg_rag_based_examples.call_args.kwargs
-        assert kwargs["top_k"] == 7
-        # No piece is left out for being far: the nearest ones are taken.
-        assert kwargs["threshold"] == ANY_DISTANCE
-        # one input_col per query
-        assert kwargs["input_cols"] == [KB_INDEX_COL_NAME] * 2
-
-    def test_get_data_subset_takes_the_nearest_pieces_once(self, indexer, mocker):
-        """Runs the real retrieval over a faked vector search for two inputs."""
-        manager = object.__new__(EmbeddingManager)
-        mocker.patch(
-            "agentic_eval.core.embeddings.embedding_manager.serving_available",
-            return_value=True,
-        )
+    def test_get_data_subset_takes_the_nearest_chunks_of_every_text(self, indexer):
         found = {
-            "question": [("far", 0.9), ("both", 0.5)],
-            "answer": [("near", 0.3), ("both", 0.4)],
+            "question": ["q1", "both", "q3"],
+            "answer": ["a1", "q3", "both"],
+            "context": [],
         }
-        mocker.patch.object(
-            manager,
-            "retrieve_rag_based_examples",
-            side_effect=lambda inp, *args, **kwargs: [
-                {"similarity": distance, "metadata": {KB_INDEX_COL_NAME: piece}}
-                for piece, distance in found[inp]
-            ],
-        )
-        indexer.embedding_manager = manager
-
-        pieces = indexer.get_data_subset_kb_id(["question", "answer"], "kb-1", top_k=3)
-
-        assert [(p["chunk_text"], p["similarity"]) for p in pieces] == [
-            ("near", 0.3),
-            ("both", 0.4),
-            ("far", 0.9),
+        retrieve = indexer._test_embedding_manager.retrieve_avg_rag_based_examples
+        retrieve.side_effect = lambda **kwargs: [
+            {KB_INDEX_COL_NAME: chunk} for chunk in found[kwargs["inputs"][0]]
         ]
-        assert len(indexer.get_data_subset_kb_id(["question"], "kb-1", top_k=1)) == 1
 
-    @pytest.mark.parametrize("fault", ["embedding", "query", "no answer"])
-    def test_a_failed_search_can_be_told_from_an_empty_one(self, mocker, fault):
-        manager = object.__new__(EmbeddingManager)
-        manager.db_client = mocker.Mock()
-        search = manager.db_client.vector_similarity_search_with_threshold
-        models = mocker.patch(
-            "agentic_eval.core.embeddings.embedding_manager.model_manager"
-        )
-        models._use_serving = True
-        models.text_model.return_value = [0.1]
-        if fault == "embedding":
-            models.text_model.side_effect = ConnectionError("no serving")
-        elif fault == "query":
-            search.side_effect = ConnectionError("no store")
-        else:
-            search.return_value = None
-        asked = ("question", KB_TABLE_NAME, "kb-1", KB_INDEX_COL_NAME)
+        chunks = indexer.get_data_subset_kb_id(list(found), "kb-1", top_k=3)
 
-        with pytest.raises((ConnectionError, RuntimeError)):
-            manager.retrieve_rag_based_examples(
-                *asked, threshold=ANY_DISTANCE, raise_errors=True
-            )
-        # Everyone else keeps going without examples, as before.
-        assert not manager.retrieve_rag_based_examples(*asked, threshold=ANY_DISTANCE)
+        assert [c[KB_INDEX_COL_NAME] for c in chunks] == ["q1", "a1", "both"]
+        assert retrieve.call_count == 3
+        # No chunk is left out for being far away.
+        assert all(not c.kwargs.get("threshold") for c in retrieve.call_args_list)
+        assert indexer.get_data_subset_kb_id([], "kb-1") == []
 
     def test_search_embeds_the_whole_query_and_returns_top_k(self, indexer, mocker):
         """Runs the real retrieval over a faked vector search, nearest first."""

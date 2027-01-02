@@ -16,7 +16,6 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from agentic_eval.core.database.ch_vector import ANY_DISTANCE
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tools.web import kb_search
@@ -34,6 +33,7 @@ def embedding_manager(monkeypatch):
     module_name = "agentic_eval.core.embeddings.embedding_manager"
     module = ModuleType(module_name)
     manager = MagicMock()
+    manager.db_client.execute_read.return_value = [(0,)]
     module.EmbeddingManager = MagicMock(return_value=manager)
     monkeypatch.setitem(sys.modules, module_name, module)
     return manager
@@ -70,9 +70,8 @@ def test_kb_search_scopes_retrieval_by_tool_context_org(
         meta_data_col="chunk_text",
         input_type="text",
         top_k=3,
-        threshold=ANY_DISTANCE,
+        threshold=kb_search.ANY_DISTANCE,
         filter_by={"organization_id": str(organization_id)},
-        raise_errors=True,
     )
     assert not result.is_error
     assert result.data == {
@@ -655,19 +654,23 @@ def test_the_nearest_piece_comes_first_and_a_far_one_is_still_shown(
     # A low number would tell the reader to skip a piece that holds the answer.
     assert "0.03" not in result.content and "0.52" not in result.content
     _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    assert kwargs["threshold"] == ANY_DISTANCE == 2
+    assert kwargs["threshold"] == 2
 
 
+@pytest.mark.parametrize("found", [[], None])
+@pytest.mark.parametrize("pieces", [[(3,)], ConnectionError("http://store:9000")])
 def test_a_search_that_failed_is_not_one_that_found_nothing(
-    indexed_kb, tool_context, embedding_manager
+    indexed_kb, tool_context, embedding_manager, found, pieces
 ):
-    embedding_manager.retrieve_rag_based_examples.side_effect = ConnectionError(
-        "http://serving:8080 refused"
-    )
+    """The retrieval hides its errors. A base that has pieces always shows some."""
+    embedding_manager.retrieve_rag_based_examples.return_value = found
+    embedding_manager.db_client.execute_read.side_effect = [pieces]
     caller = _member_context(tool_context, indexed_kb.kb.workspace)
 
     result = _search(indexed_kb.kb, caller)
 
+    _, params = embedding_manager.db_client.execute_read.call_args.args
+    assert params == {"kb_id": str(indexed_kb.kb.id)}
     assert result.is_error and result.error_code == "KB_SEARCH_ERROR"
     assert kb_search.NOT_SEARCHED in result.content
-    assert "serving" not in result.content
+    assert "store" not in result.content

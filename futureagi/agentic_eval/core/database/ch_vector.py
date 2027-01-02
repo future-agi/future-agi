@@ -15,9 +15,6 @@ from tracer.services.clickhouse.server_readonly import ensure_read_statement
 
 logger = structlog.get_logger(__name__)
 
-# cosineDistance is never larger, so this limit lets every piece through.
-ANY_DISTANCE = 2.0
-
 
 # The vector store keeps its own native client because it is also responsible
 # for DDL and embedding writes, and because its connection is sourced directly
