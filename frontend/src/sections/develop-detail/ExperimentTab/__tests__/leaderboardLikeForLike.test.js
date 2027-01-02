@@ -241,5 +241,33 @@ describe("SDK upload content-equivalent dataset versions", () => {
         null,
       )?.label,
     ).toBe("#2");
+
+    // Multi-trial runs compare scored trials against progress.trial_total:
+    // 4/4 scored passes across 2 rows must not beat a genuinely complete 4/6 run.
+    const fullMultiTrial = run("#4", 4 / 6, {
+      ordinal: 4,
+      dataset_version: { id: "ver-cur", content_hash: hash },
+      progress: { done: 3, total: 3, trial_total: 6 },
+      success_rate: null,
+    });
+    const partialMultiTrial = run("#5", 1.0, {
+      ordinal: 5,
+      dataset_version: { id: "ver-cur", content_hash: hash },
+      progress: { done: 3, total: 3, trial_total: 6 },
+      success_rate: null,
+    });
+    const multiTrialRateOf = (r) =>
+      r.run_id === partialMultiTrial.run_id
+        ? { rate: 1.0, passed: 4, total: 4 }
+        : r.run_id === fullMultiTrial.run_id
+          ? { rate: 4 / 6, passed: 4, total: 6 }
+          : null;
+    expect(
+      bestLikeForLike(
+        [partialMultiTrial, fullMultiTrial],
+        multiTrialRateOf,
+        null,
+      )?.label,
+    ).toBe("#4");
   });
 });

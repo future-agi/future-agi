@@ -339,7 +339,14 @@ export function bestLikeForLike(runs, rateOf, baseline) {
       : isNum(info?.n)
         ? info.n
         : null;
-    const expected = hasKnownTotal(r) ? r.progress.total : maxTotal;
+    const expected =
+      isNum(r?.progress?.trial_total) && r.progress.trial_total > 0
+        ? r.progress.trial_total
+        : hasKnownTotal(r)
+          ? isNum(r?.trials) && r.trials > 1
+            ? r.progress.total * r.trials
+            : r.progress.total
+          : maxTotal;
     return scored == null || !(expected > 0) || scored >= expected;
   };
   const fullyScoredPool = fullPool.filter(isFullyScored);
