@@ -998,14 +998,13 @@ def test_a_client_that_keeps_the_servers_read_only_mode_is_not_sent_evidence(
 
 
 @pytest.mark.django_db
-def test_the_trace_row_list_is_unavailable_on_a_client_with_server_read_only_mode(
+def test_the_trace_row_list_serves_strict_on_a_client_with_server_read_only_mode(
     auth_client, observe_project, organization, workspace, monkeypatch
 ):
     from tracer.tests.test_recording_responses_tracer import (
         _linked_trace,
         _trace_list_response,
         _TraceStore,
-        assert_unavailable,
     )
     from tracer.tests.test_simulation_call_recordings import _call_with_own_urls
 
@@ -1018,7 +1017,10 @@ def test_the_trace_row_list_is_unavailable_on_a_client_with_server_read_only_mod
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert response.status_code == 200, response.content
+    assert "://" not in response.content.decode()
+    assert response.json()["recordings_withheld"] is True
+    assert response["X-FI-Recordings-Withheld"] == "true"
     assert driver.sent == []
     assert store.calls == []
 

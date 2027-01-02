@@ -2920,6 +2920,7 @@ import type {
   TraceEvalNamesResponseApi,
   TraceGraphDataRequestApi,
   TraceIndexQueryApi,
+  TraceListPaginatedResponseApi,
   TraceListTopicQueryApi,
   TraceNavigationResponseApi,
   TraceObserveIndexQueryApi,
@@ -3116,7 +3117,6 @@ import type {
   TracerTraceGetTraceExportDataParams,
   TracerTraceGetTraceIdByIndexObserveParams,
   TracerTraceGetTraceIdByIndexParams,
-  TracerTraceList200,
   TracerTraceListParams,
   TracerTraceListTracesOfSessionParams,
   TracerTraceListTracesParams,
@@ -175501,19 +175501,27 @@ export const tracerTraceSessionQueryCreate = async (
 };
 
 export type tracerTraceListResponse200 = {
-  data: TracerTraceList200;
+  data: TraceListPaginatedResponseApi;
   status: 200;
+};
+
+export type tracerTraceListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
 };
 
 export type tracerTraceListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 503>;
 };
 
 export type tracerTraceListResponseSuccess = tracerTraceListResponse200 & {
   headers: ApiResponseHeaders;
 };
-export type tracerTraceListResponseError = tracerTraceListResponseDefault & {
+export type tracerTraceListResponseError = (
+  | tracerTraceListResponse503
+  | tracerTraceListResponseDefault
+) & {
   headers: ApiResponseHeaders;
 };
 

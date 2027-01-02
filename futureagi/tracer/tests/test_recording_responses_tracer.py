@@ -11,7 +11,8 @@ every span of each, with the evidence read (a size probe, then the evidence
 statement), under a wall of its own: each statement goes to the store with
 its own settings and what is left of the wall as its server-side cap, none is
 sent once the wall has run out, and a page whose gate fails or ends past the
-wall is unavailable (503), as is a trace comparison whose gate fails.
+wall is served with no URL at all in any row; a trace comparison whose gate
+fails is unavailable (503).
 
 The trace detail serves a withheld trace without recordings in every part
 of each span entry, its eval scores, annotations and eval rollup included,
@@ -42,7 +43,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from clickhouse_driver.errors import NetworkError
+from clickhouse_driver.errors import NetworkError, ServerException
 from django.db import OperationalError
 from rest_framework import status
 
@@ -277,15 +278,21 @@ def _add_trace(project, store, name, spans, row=None, project_version=None):
     return trace_id
 
 
-def _trace_list_response(client, project):
-    return client.get("/tracer/trace/", {"project_id": str(project.id), "limit": 50})
+def _trace_list_response(client, project, **extra):
+    return client.get(
+        "/tracer/trace/", {"project_id": str(project.id), "limit": 50, **extra}
+    )
 
 
 def _trace_rows(client, project):
     """The trace rows of the project's list page, by name."""
+    from tracer.views import trace as trace_views
+
     response = _trace_list_response(client, project)
     assert response.status_code == status.HTTP_200_OK, response.content
     body = response.json()
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD not in body
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER not in response
     return {row["name"]: row for row in body.get("result", body)["results"]}
 
 
@@ -312,6 +319,22 @@ def assert_unavailable(response):
     served = response.content.decode()
     for url in WITHHELD_URLS:
         assert url not in served
+
+
+def assert_served_strict(response):
+    """No verdict was reached: the page is still served, marked degraded,
+    every row with no URL at all and the rest of it as stored."""
+    from tracer.views import trace as trace_views
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response[trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER] == "true"
+    body = response.json()
+    assert body[trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD] is True
+    rows = body.get("result", body)["results"]
+    assert rows
+    for row in rows:
+        _assert_no_url(row)
+        assert row["metadata"]["note"] == "kept"
 
 
 def _fail_lookups(monkeypatch):
@@ -425,6 +448,7 @@ def test_the_trace_row_list_serves_a_trace_marked_in_resources_only_without_urls
     assert "SETTINGS " in probe["sql"]
     assert 0 < probe["timeout_ms"] <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
     assert probe["timeout_ms"] <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
+    assert probe["timeout_ms"] <= trace_views.TRACE_LIST_RECORDING_GATE_WALL_MS
 
 
 def test_the_trace_row_list_serves_unmarked_traces_as_stored_without_calls(
@@ -447,18 +471,18 @@ def test_the_trace_row_list_serves_unmarked_traces_as_stored_without_calls(
     [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
     ids=["deadline", "network"],
 )
-def test_the_trace_row_list_is_unavailable_where_its_resource_mark_probe_fails(
+def test_the_trace_row_list_serves_strict_where_its_resource_mark_probe_fails(
     auth_client, observe_project, store, error
 ):
     # No simulation call in the organization, so nothing but the probe could
     # start a read: where it fails the page is not served as if no trace were
-    # marked.
+    # marked, but with no URL at all.
     _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
     store.error = error
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
 def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
@@ -487,9 +511,14 @@ def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
         assert isinstance(cap, int)
         assert 0 < cap <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
         assert cap <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
+        assert cap <= trace_views.TRACE_LIST_RECORDING_GATE_WALL_MS
+    assert (
+        trace_views.TRACE_LIST_RECORDING_GATE_WALL_MS
+        < trace_views.TRACE_LIST_WALL_DEADLINE_MS
+    )
 
 
-def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
+def test_the_trace_row_list_serves_strict_where_its_gate_runs_out_of_time(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     from tracer.views import trace as trace_views
@@ -501,7 +530,7 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
     # No statement is sent past the wall.
     assert store.calls == []
 
@@ -511,7 +540,7 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
     [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
     ids=["deadline", "network"],
 )
-def test_the_trace_row_list_is_unavailable_where_its_trace_read_fails(
+def test_the_trace_row_list_serves_strict_where_its_trace_read_fails(
     auth_client, observe_project, organization, workspace, store, error
 ):
     call = _call_with_own_urls(organization, workspace, "traces")
@@ -520,10 +549,10 @@ def test_the_trace_row_list_is_unavailable_where_its_trace_read_fails(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
-def test_the_trace_row_list_is_unavailable_where_a_recording_lookup_fails(
+def test_the_trace_row_list_serves_strict_where_a_recording_lookup_fails(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     call = _call_with_own_urls(organization, workspace, "traces")
@@ -532,10 +561,10 @@ def test_the_trace_row_list_is_unavailable_where_a_recording_lookup_fails(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
-def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
+def test_the_trace_row_list_serves_strict_where_its_gate_ends_past_its_wall(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     from tracer.views import trace as trace_views
@@ -554,11 +583,276 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
     # The evidence read of the page's one trace: its size probe, then its
     # evidence statement.
     assert len(store.calls) == 2
     assert store.statements() == ["probe", "evidence"]
+
+
+BUSY_PAGE_ROWS = 20
+
+
+def _busy_page(project, store, organization, workspace):
+    """A page every row of which holds a URL that names no recording, in an
+    organization with a simulation call: every trace needs a verdict."""
+    linked_call(organization, workspace, "full")
+    for index in range(BUSY_PAGE_ROWS):
+        _add_trace(
+            project, store, f"docs-{index}", [{"call.status": "ended"}], _docs_row()
+        )
+
+
+def test_the_trace_row_list_serves_a_busy_page_of_plain_urls_as_stored(
+    auth_client, observe_project, organization, workspace, store
+):
+    _busy_page(observe_project, store, organization, workspace)
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert len(rows) == BUSY_PAGE_ROWS
+    for row in rows.values():
+        assert_served_as_stored(row, _docs_row())
+    # One read for the whole page, not one per row.
+    assert store.statements() == ["probe", "evidence"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ServerException("Timeout exceeded", code=159),
+        NetworkError("store unavailable"),
+    ],
+    ids=["clickhouse-timeout", "network"],
+)
+def test_the_trace_row_list_serves_a_busy_page_strict_where_its_read_fails(
+    auth_client, observe_project, organization, workspace, store, error
+):
+    _busy_page(observe_project, store, organization, workspace)
+    store.error = error
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_served_strict(response)
+    body = response.json()
+    assert len(body.get("result", body)["results"]) == BUSY_PAGE_ROWS
+
+
+def test_the_trace_row_list_caps_evidence_reads_to_its_own_short_budget(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    from tracer.views import trace as trace_views
+
+    assert (
+        trace_views.TRACE_LIST_RECORDING_GATE_WALL_MS
+        < trace_views.TRACE_LIST_WALL_DEADLINE_MS
+    )
+    _busy_page(observe_project, store, organization, workspace)
+    monkeypatch.setattr(trace_views, "TRACE_LIST_RECORDING_GATE_WALL_MS", 750)
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert len(rows) == BUSY_PAGE_ROWS
+    assert store.statements() == ["probe", "evidence"]
+    for sent in store.calls:
+        assert 0 < sent["timeout_ms"] <= 750
+
+    store.calls.clear()
+    monkeypatch.setattr(trace_views, "TRACE_LIST_RECORDING_GATE_WALL_MS", 1)
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_served_strict(response)
+    assert store.calls == []
+
+
+def test_the_trace_row_list_backs_off_after_a_failed_gate_and_isolates_scopes(
+    auth_client, observe_project, organization, workspace, store
+):
+    from django.core.cache import cache
+
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    cache.clear()
+    _busy_page(observe_project, store, organization, workspace)
+    other_project = Project.objects.create(
+        name="Other Observe Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+    )
+    _add_trace(
+        other_project, store, "other-docs", [{"call.status": "ended"}], _docs_row()
+    )
+
+    store.error = ServerException("Timeout exceeded", code=159)
+    first = _trace_list_response(auth_client, observe_project)
+    assert_served_strict(first)
+    assert store.statements() == ["probe"]
+
+    # Next page on the same project skips ClickHouse immediately during backoff.
+    store.error = None
+    store.calls.clear()
+    second = _trace_list_response(auth_client, observe_project)
+    assert_served_strict(second)
+    assert store.calls == []
+
+    # A different project in the same organization is unaffected by the backoff.
+    other_rows = _trace_rows(auth_client, other_project)
+    assert_served_as_stored(other_rows["other-docs"], _docs_row())
+    assert store.statements() == ["probe", "evidence"]
+
+    # Once the backoff expires, the original project reads normally again.
+    cache.clear()
+    store.calls.clear()
+    recovered = _trace_rows(auth_client, observe_project)
+    assert len(recovered) == BUSY_PAGE_ROWS
+    assert store.statements() == ["probe", "evidence"]
+
+
+def test_the_trace_row_list_serves_a_url_free_page_normal_during_backoff(
+    auth_client, observe_project, organization, workspace, store
+):
+    from django.core.cache import cache
+
+    from tracer.views import trace as trace_views
+
+    cache.clear()
+    linked_call(organization, workspace, "full")
+    busy_id = _add_trace(
+        observe_project, store, "busy", [{"call.status": "ended"}], _docs_row()
+    )
+    free_row = _url_free_row()
+    free_id = _add_trace(
+        observe_project, store, "free", [{"call.status": "ended"}], free_row
+    )
+
+    store.error = ServerException("Timeout exceeded", code=159)
+    failed = _trace_list_response(auth_client, observe_project, trace_ids=busy_id)
+    assert_served_strict(failed)
+
+    # A page whose rows hold no URL needs no verdict and is not marked degraded.
+    store.error = None
+    store.calls.clear()
+    clean = _trace_list_response(auth_client, observe_project, trace_ids=free_id)
+    assert clean.status_code == status.HTTP_200_OK, clean.content
+    body = clean.json()
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD not in body
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER not in clean
+    rows = {row["name"]: row for row in body.get("result", body)["results"]}
+    assert_served_as_stored(rows["free"], free_row)
+    assert store.calls == []
+
+
+def test_the_trace_row_list_preserves_proven_non_simulation_urls_when_lookup_fails(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    from django.core.cache import cache
+
+    from tracer.views import trace as trace_views
+
+    cache.clear()
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}], _docs_row())
+    _fail_lookups(monkeypatch)
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response[trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER] == "true"
+    body = response.json()
+    assert body[trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD] is True
+    rows = {row["name"]: row for row in body.get("result", body)["results"]}
+    _assert_no_url(rows["linked"])
+    assert rows["linked"]["metadata"]["note"] == "kept"
+    assert_served_as_stored(rows["plain"], _docs_row())
+
+
+def test_tracer_trace_list_openapi_contract_documents_degraded_markers(
+    auth_client, observe_project, organization, workspace, store
+):
+    from django.core.cache import cache
+    from django.urls import path as url_path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+    from rest_framework.views import APIView
+
+    from tracer.views import trace as trace_views
+
+    class _RootAnchorView(APIView):
+        def get(self, request):
+            return None
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="tracer trace list", default_version="v1"),
+        patterns=[
+            url_path("tracer/trace/", trace_views.TraceView.as_view({"get": "list"})),
+            url_path("anchor/", _RootAnchorView.as_view()),
+        ],
+    ).get_schema(request=None, public=True)
+    document = schema.as_odict() if hasattr(schema, "as_odict") else dict(schema)
+    operation = document["paths"]["/tracer/trace/"]["get"]
+
+    assert operation["operationId"] == "tracer_trace_list"
+    assert operation["tags"] == ["tracer"]
+    query_params = {
+        param["name"] for param in operation["parameters"] if param.get("in") == "query"
+    }
+    assert {"page", "limit"} <= query_params
+
+    ok_response = operation["responses"]["200"]
+    assert ok_response["schema"]["$ref"] == "#/definitions/TraceListPaginatedResponse"
+    header_schema = ok_response["headers"][
+        trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER
+    ]
+    assert header_schema["type"] == "string"
+    assert header_schema["description"]
+    assert "503" in operation["responses"]
+    assert "default" in operation["responses"]
+
+    definitions = document["definitions"]
+    envelope = definitions["TraceListPaginatedResponse"]
+    assert set(envelope["required"]) == {"count", "results"}
+    props = envelope["properties"]
+    assert props["count"]["type"] == "integer"
+    assert props["next"]["type"] == "string"
+    assert props["next"]["format"] == "uri"
+    assert props["next"]["x-nullable"] is True
+    assert props["previous"]["type"] == "string"
+    assert props["previous"]["format"] == "uri"
+    assert props["previous"]["x-nullable"] is True
+    assert props["results"]["type"] == "array"
+    assert props["results"]["items"]["$ref"] == "#/definitions/Trace"
+    assert props["total_pages"]["type"] == "integer"
+    assert props["current_page"]["type"] == "integer"
+    assert props["recordings_withheld"]["type"] == "boolean"
+    assert "recordings_withheld" not in envelope["required"]
+    assert "Trace" in definitions
+
+    cache.clear()
+    linked_call(organization, workspace, "full")
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}], _docs_row())
+
+    normal = _trace_list_response(auth_client, observe_project)
+    assert normal.status_code == status.HTTP_200_OK, normal.content
+    normal_body = normal.json()
+    assert set(normal_body) <= set(props)
+    assert set(envelope["required"]) <= set(normal_body)
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD not in normal_body
+    assert trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER not in normal
+
+    store.error = ServerException("Timeout exceeded", code=159)
+    degraded = _trace_list_response(auth_client, observe_project)
+    assert degraded.status_code == status.HTTP_200_OK, degraded.content
+    degraded_body = degraded.json()
+    assert set(degraded_body) <= set(props)
+    assert set(envelope["required"]) <= set(degraded_body)
+    assert degraded_body[trace_views.TRACE_LIST_RECORDING_WITHHELD_FIELD] is True
+    assert degraded[trace_views.TRACE_LIST_RECORDING_WITHHELD_HEADER] == "true"
 
 
 # --- Trace row list: rows strict mode leaves as they are ---------------------------

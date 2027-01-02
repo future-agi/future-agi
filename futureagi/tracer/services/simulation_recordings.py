@@ -546,6 +546,14 @@ class RecordingLookupUnavailable(ApplicationPostgresReadError):
     never with the payload as it would be without the gate.
     """
 
+    def __init__(
+        self,
+        *args: object,
+        clear_trace_keys: frozenset[TraceKey] = frozenset(),
+    ) -> None:
+        super().__init__(*args)
+        self.clear_trace_keys: frozenset[TraceKey] = clear_trace_keys
+
 
 @contextmanager
 def recording_lookups():
@@ -3096,6 +3104,30 @@ def withhold_trace_spans(
     return trace_urls
 
 
+def _proven_clear_trace_keys(
+    evidence: TraceEvidence,
+    keys: Sequence[TraceKey | None],
+    metadata: Sequence[Any],
+) -> frozenset[TraceKey]:
+    """Traces whose ClickHouse evidence proved no simulation link or mark and
+    whose own row metadata names none either."""
+    linked_keys = {
+        key
+        for key, row_metadata in zip(keys, metadata, strict=True)
+        if key is not None
+        and spans_name_a_link([({}, row_metadata)], provider_ids=True)
+    }
+    return frozenset(
+        key
+        for key in keys
+        if key is not None
+        and key not in linked_keys
+        and key not in evidence.strict
+        and key in evidence.elements
+        and not evidence.elements[key]
+    )
+
+
 def withhold_trace_headers(
     organization,
     headers: Iterable[Any],
@@ -3103,6 +3135,7 @@ def withhold_trace_headers(
     memo: dict | None = None,
     *,
     deadline: ReadDeadline,
+    before_read: Callable[[], None] | None = None,
 ) -> None:
     """Serve the trace rows of a page in strict mode where their trace is
     withheld, as the trace detail serves its header.
@@ -3144,6 +3177,8 @@ def withhold_trace_headers(
     )
     if not any_needed:
         return
+    if before_read is not None:
+        before_read()
     metadata = [row.get("metadata") for row in rows]
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
@@ -3173,16 +3208,24 @@ def withhold_trace_headers(
             deadline=deadline,
             missing="strict",
         )
-    gate = TracePageRecordingGate(
-        organization,
-        attributes,
-        keys,
-        span_metadata=metadata,
-        evidence=evidence,
-        memo=memo,
-    )
-    for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
-        gate.payload(row, row_attributes, key)
+    try:
+        gate = TracePageRecordingGate(
+            organization,
+            attributes,
+            keys,
+            span_metadata=metadata,
+            evidence=evidence,
+            memo=memo,
+        )
+        for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
+            gate.payload(row, row_attributes, key)
+    except RecordingLookupUnavailable as exc:
+        if evidence is not None:
+            raise RecordingLookupUnavailable(
+                *exc.args,
+                clear_trace_keys=_proven_clear_trace_keys(evidence, keys, metadata),
+            ) from exc
+        raise
 
 
 def trace_header_is_withheld(
