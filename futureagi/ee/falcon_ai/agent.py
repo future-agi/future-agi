@@ -1497,9 +1497,10 @@ class AgentLoop:
                     continue
                 digest = args_digest(_canonical_tool_args(exec_info["args"]))
                 if (
-                    exec_info["tool_name"],
-                    digest,
-                ) in self._confirmed_destructive_calls:
+                    exec_info["tool_name"] in MEMBER_REMOVAL_TOOLS
+                    and (exec_info["tool_name"], digest)
+                    in self._confirmed_destructive_calls
+                ):
                     # The person was asked about exactly this call and said yes.
                     continue
                 candidate_effects = await database_sync_to_async(

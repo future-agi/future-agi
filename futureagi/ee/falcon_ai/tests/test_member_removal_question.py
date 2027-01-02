@@ -20,11 +20,13 @@ LOOK = ("", [("list_users", {})])
 SAYS = {
     "remove_user": (
         "- Remove `bob@example.com` from the whole organization, "
-        "not only from this workspace."
+        "not only from this workspace. "
+        "Without another active organization they can no longer sign in."
     ),
     "deactivate_user": (
         "- Deactivate `bob@example.com` in the whole organization, not only in this "
-        "workspace. They lose access to all of its workspaces, and their data is kept."
+        "workspace. They lose access to all of its workspaces, and their data is kept. "
+        "Without another active organization they can no longer sign in."
     ),
 }
 
@@ -173,6 +175,22 @@ def test_of_somebody_outside_the_organization_only_the_id_is_shown(
     )
     said = describe_member_removal(tool, {"user_id": str(former.pk)}, falcon_context)
     assert "former@" not in said
+
+
+@pytest.mark.django_db
+def test_an_address_is_shown_unchanged_or_not_at_all(falcon_context):
+    plain = _member("o'neil+eu@example.com", falcon_context.organization)
+    said = describe_member_removal(
+        "remove_user", {"user_id": str(plain.pk)}, falcon_context
+    )
+    assert "`o'neil+eu@example.com`" in said
+
+    odd = _member("o`neil@example.com", falcon_context.organization)
+    said = describe_member_removal(
+        "remove_user", {"user_id": str(odd.pk)}, falcon_context
+    )
+    assert f"user `{odd.pk}`" in said
+    assert "neil" not in said
 
 
 @pytest.mark.django_db

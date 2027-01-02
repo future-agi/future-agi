@@ -31,6 +31,7 @@ ACCESS_CHANGE_TOOL_NAMES = frozenset(
 
 # Both take a person out of the whole organization.
 MEMBER_REMOVAL_TOOLS = frozenset({"deactivate_user", "remove_user"})
+SIGN_IN = "Without another active organization they can no longer sign in"
 
 _MEMBER_ROLE_TOOLS = frozenset(
     {
@@ -359,15 +360,19 @@ def describe_member_removal(tool_name: str, args: Any, tool_context: Any) -> str
     """
     user_id, email = _member_to_remove(args, tool_context)
     who = f"user `{user_id}`" if user_id else "a user who cannot be identified"
-    if email:
-        # As code, so that no sign in it is read as formatting.
-        who = "`{}`".format(" ".join(email.split()).replace("`", "'"))
+    if email and not re.search(r"[`\s]", email):
+        # As code, so that no sign in it is read as formatting. An address that cannot
+        # stand there unchanged is not shown, and the ID says who it is.
+        who = f"`{email}`"
     if tool_name == "deactivate_user":
         return (
             f"Deactivate {who} in the whole organization, not only in this workspace. "
-            "They lose access to all of its workspaces, and their data is kept"
+            f"They lose access to all of its workspaces, and their data is kept. {SIGN_IN}"
         )
-    return f"Remove {who} from the whole organization, not only from this workspace"
+    return (
+        f"Remove {who} from the whole organization, not only from this workspace. "
+        f"{SIGN_IN}"
+    )
 
 
 def confirms_member_removals(
