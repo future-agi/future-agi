@@ -365,16 +365,17 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 		out = append(out, models.EnrichedModelObject{ID: auto, Object: "model", OwnedBy: "agentcc", Mode: "chat"})
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
-		for _, m := range h.managedModelObjects(orgCfg) {
-			if !keyAllowsProvider(key, m.OwnedBy) {
+		for _, entry := range h.managedModelEntries(orgCfg) {
+			m := entry.model
+			if !keyAllowsProvider(key, entry.providerID) {
 				continue
 			}
-			displayID, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID)
+			displayID, allowed := resolveAllowedModelID(key, entry.providerID, m.ID)
 			if !allowed || seen[displayID] {
 				continue
 			}
 			seen[displayID] = true
-			ov := orgdb.Override(orgCfg, m.OwnedBy, m.ID)
+			ov := orgdb.Override(orgCfg, entry.providerID, m.ID)
 			m.ID = displayID
 			applyOrgLimitsAndSwitches(&m, ov)
 			out = append(out, m)
@@ -632,10 +633,29 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	models.WriteError(w, models.ErrNotFound("model_not_found", "Model '"+modelID+"' not found"))
 }
 
+// managedProviderLabel is the white-labeled external owner/provider identifier
+// exposed to callers for managed catalog models and managed upstream errors so
+// internal managed vendor names never leak.
+const managedProviderLabel = "future_agi"
+
+type managedModelEntry struct {
+	providerID string
+	model      models.EnrichedModelObject
+}
+
 // managedModelObjects lists the managed catalog for /v1/models, priced as the
 // org pays for it. Only callable listings with supported current model and
 // endpoint prices are offered (catalog.ServesManaged).
 func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.EnrichedModelObject {
+	entries := h.managedModelEntries(orgs...)
+	out := make([]models.EnrichedModelObject, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.model
+	}
+	return out
+}
+
+func (h *Handlers) managedModelEntries(orgs ...*tenant.OrgConfig) []managedModelEntry {
 	var org *tenant.OrgConfig
 	if len(orgs) > 0 {
 		org = orgs[0]
@@ -645,7 +665,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		return nil
 	}
 	factor := 1 + h.managedMarkupPercent/100
-	var out []models.EnrichedModelObject
+	var out []managedModelEntry
 	for _, snap := range cat.Snapshots() {
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
@@ -661,7 +681,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				ID:              m.ID,
 				Object:          "model",
 				Created:         m.Created,
-				OwnedBy:         snap.ProviderID,
+				OwnedBy:         managedProviderLabel,
 				Mode:            string(cmp.Or(m.Mode, modeldb.ModeChat)),
 				MaxInputTokens:  m.ContextLength,
 				MaxOutputTokens: m.MaxOutputTokens,
@@ -689,7 +709,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				PromptCaching:   info.Capabilities.PromptCaching,
 				Reasoning:       info.Capabilities.Reasoning,
 			}
-			out = append(out, em)
+			out = append(out, managedModelEntry{providerID: snap.ProviderID, model: em})
 		}
 	}
 	return out

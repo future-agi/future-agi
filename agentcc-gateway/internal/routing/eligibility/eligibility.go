@@ -70,6 +70,11 @@ type Input struct {
 	// a customer key on FutureAGI's managed provider, without the org's own
 	// credentials for it.
 	Managed bool
+	// UnpinnedNativePassThrough is set for native pass-through dispatches
+	// (such as native /v1/responses where rc.Request == nil) that bypass
+	// rewriteUpstreamRouting and cannot pin per-request no-training options
+	// on the wire.
+	UnpinnedNativePassThrough bool
 	// Aggregator marks an OpenRouter-type upstream, which the gateway sends a
 	// provider object: on a managed attempt the pinned one, carrying the
 	// effective data policy; on a BYOK attempt the caller's own.

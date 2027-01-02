@@ -78,6 +78,7 @@ type vercelModelEntry struct {
 		Output []string `json:"output"`
 	} `json:"modalities"`
 	SupportedParameters []string       `json:"supported_parameters"`
+	NoTraining          string         `json:"no_training,omitempty"`
 	Pricing             map[string]any `json:"pricing"`
 }
 
@@ -124,7 +125,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 
 	out := make(map[string]*catalog.Model, len(resp.Data))
 	for _, d := range resp.Data {
-		if d.ID == "" {
+		if d.ID == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(d.ID)), "vercel/") {
 			continue
 		}
 		ctxLen := d.ContextWindow
@@ -175,7 +176,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 			Prices:           prices,
 			PriceTiers:       tiers,
 			SupportedParams:  d.SupportedParameters,
-			DataCollection:   catalog.DataCollectionUnknown,
+			DataCollection:   vercelDataCollection(m.Mode, d.NoTraining),
 		}}
 		out[d.ID] = m
 	}
@@ -367,5 +368,102 @@ func vercelNumber(v any) (float64, bool) {
 		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
 	default:
 		return 0, false
+	}
+}
+
+// vercelDataCollection maps the upstream no_training summary ("all", "some",
+// "none") to catalog.Endpoint.DataCollection. Strict ZDR is intentionally never
+// populated here (Endpoint.ZDR remains nil so ZDR policies fail closed).
+//
+// Models with no_training "all" or "some" are marked DataCollectionDeny only
+// for chat-compatible modes where managed dispatch pins
+// providerOptions.gateway.disallowPromptTraining=true on the wire. Non-chat
+// modes (including evaluation / System One) never send providerOptions.gateway
+// and stay fail-closed.
+func vercelDataCollection(mode modeldb.ModelMode, noTraining string) string {
+	switch strings.ToLower(strings.TrimSpace(noTraining)) {
+	case "none":
+		return catalog.DataCollectionAllow
+	case "all", "some":
+		if mode == "" || mode == modeldb.ModeChat {
+			return catalog.DataCollectionDeny
+		}
+		return catalog.DataCollectionUnknown
+	default:
+		return catalog.DataCollectionUnknown
+	}
+}
+
+// VercelEndpoint is one row of GET /v1/models/endpoints.
+type VercelEndpoint struct {
+	ModelID       string `json:"model_id"`
+	Provider      string `json:"provider"`
+	HasNoTraining *bool  `json:"has_no_training"`
+	HasZDR        *bool  `json:"has_zdr"`
+}
+
+// ParseVercelEndpoints reads a GET /v1/models/endpoints response.
+func ParseVercelEndpoints(body []byte) ([]VercelEndpoint, error) {
+	var resp struct {
+		Data []VercelEndpoint `json:"data"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("parsing vercel endpoints: %w", err)
+	}
+	return resp.Data, nil
+}
+
+// ApplyVercelEndpoints reconciles parsed models against /v1/models/endpoints
+// conservatively. If a model has listed endpoints and none disallow prompt
+// training, its DataCollection is downgraded to DataCollectionAllow. Unknown
+// chat models with at least one no-training endpoint are marked
+// DataCollectionDeny (enforced on the wire via disallowPromptTraining). Non-chat
+// modes never become DataCollectionDeny, and ZDR always stays nil.
+func ApplyVercelEndpoints(models map[string]*catalog.Model, endpoints []VercelEndpoint) {
+	if len(models) == 0 || len(endpoints) == 0 {
+		return
+	}
+	type agg struct {
+		seen          bool
+		anyNoTraining bool
+	}
+	byModel := make(map[string]agg, len(endpoints))
+	for _, ep := range endpoints {
+		if ep.ModelID == "" {
+			continue
+		}
+		cur := byModel[ep.ModelID]
+		cur.seen = true
+		if ep.HasNoTraining != nil && *ep.HasNoTraining {
+			cur.anyNoTraining = true
+		}
+		byModel[ep.ModelID] = cur
+	}
+	for id, m := range models {
+		st, ok := byModel[id]
+		if !ok || !st.seen || m == nil {
+			continue
+		}
+		pinnableChat := m.Mode == "" || m.Mode == modeldb.ModeChat
+		for i := range m.Endpoints {
+			ep := &m.Endpoints[i]
+			if ep.Source != catalog.SourceVercel {
+				continue
+			}
+			ep.ZDR = nil
+			if !st.anyNoTraining {
+				ep.DataCollection = catalog.DataCollectionAllow
+				continue
+			}
+			if !pinnableChat {
+				if ep.DataCollection == catalog.DataCollectionDeny {
+					ep.DataCollection = catalog.DataCollectionUnknown
+				}
+				continue
+			}
+			if ep.DataCollection == catalog.DataCollectionUnknown {
+				ep.DataCollection = catalog.DataCollectionDeny
+			}
+		}
 	}
 }

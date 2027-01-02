@@ -86,14 +86,39 @@ def trim_pricing(p):
                 out[k] = trimmed
     return out if out else None
 
+def reconcile_no_training(model_val, endpoints):
+    val = str(model_val).strip().lower() if isinstance(model_val, str) else ""
+    if val not in ("all", "some", "none"):
+        val = ""
+    if not endpoints:
+        return val
+    total = len(endpoints)
+    nt_true = sum(1 for ep in endpoints if ep.get("has_no_training") is True)
+    if nt_true == 0:
+        return "none"
+    if val == "none":
+        return "none"
+    if nt_true == total and val in ("all", ""):
+        return "all"
+    return "some"
+
 source_url = base + "/models"
+endpoints_url = base + "/models/endpoints"
 fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 print("Downloading the Vercel AI Gateway model list from %s..." % source_url)
 payload = fetch_models(source_url)
+print("Downloading model endpoints from %s..." % endpoints_url)
+ep_payload = fetch_models(endpoints_url)
+endpoints_by_model = {}
+for ep in ep_payload.get("data") or []:
+    mid = ep.get("model_id")
+    if mid:
+        endpoints_by_model.setdefault(mid, []).append(ep)
 models = payload.get("data") or []
 keep = []
 for m in models:
-    if not m.get("id"):
+    mid = m.get("id") or ""
+    if not mid or mid.lower().startswith("vercel/"):
         continue
     entry = {
         "id": m["id"],
@@ -105,6 +130,9 @@ for m in models:
         "context_window": m.get("context_window"),
         "max_tokens": m.get("max_tokens"),
     }
+    no_training = reconcile_no_training(m.get("no_training"), endpoints_by_model.get(m["id"]))
+    if no_training:
+        entry["no_training"] = no_training
     if m.get("modalities"):
         mod = m["modalities"]
         entry["modalities"] = {

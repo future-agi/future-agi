@@ -109,3 +109,37 @@ func TestCapReadsTheStepsThePromptCanReach(t *testing.T) {
 		})
 	}
 }
+
+func TestCapForwardedManagedNoTrainingPinOnly(t *testing.T) {
+	rc := capMoneyRequest(t, "org", "key-a", true)
+	rc.Request.Extra = map[string]json.RawMessage{
+		"providerOptions": json.RawMessage(`{"gateway":{"disallowPromptTraining":true}}`),
+	}
+	// Pre-rewrite check must still refuse caller/plugin-added providerOptions.
+	if e := RecheckCapChat(rc); e == nil {
+		t.Fatal("pre-rewrite RecheckCapChat accepted providerOptions")
+	}
+	// Post-rewrite check accepts ONLY the exact server-owned no-training pin.
+	if e := RecheckForwardedCapChat(rc); e != nil {
+		t.Fatalf("RecheckForwardedCapChat refused managed no-training pin: %v", e)
+	}
+	// Any other providerOptions payload (e.g. caching or ZDR) remains refused.
+	for _, raw := range []string{
+		`{"gateway":{"disallowPromptTraining":true,"caching":"auto"}}`,
+		`{"gateway":{"zeroDataRetention":true}}`,
+		`{"openai":{"store":true}}`,
+	} {
+		rc.Request.Extra = map[string]json.RawMessage{"providerOptions": json.RawMessage(raw)}
+		if e := RecheckForwardedCapChat(rc); e == nil {
+			t.Fatalf("RecheckForwardedCapChat accepted arbitrary providerOptions %s", raw)
+		}
+	}
+	// BYOK never accepts providerOptions after quotation.
+	byok := capMoneyRequest(t, "org", "key-a", false)
+	byok.Request.Extra = map[string]json.RawMessage{
+		"providerOptions": json.RawMessage(`{"gateway":{"disallowPromptTraining":true}}`),
+	}
+	if e := RecheckForwardedCapChat(byok); e == nil {
+		t.Fatal("BYOK RecheckForwardedCapChat accepted providerOptions")
+	}
+}
