@@ -247,6 +247,42 @@ export const PY_RUN_AGENT = Object.freeze([
   '    return f"Echo: {row[INPUT_COLUMN]}"',
 ]);
 
+/** Harness constants + `run_agent(row)` for short script and Jupyter notebook. */
+export function pyHarnessConstants(harness) {
+  if (!harness?.argv?.length) return [];
+  const envEntries = Object.entries(harness.env ?? {});
+  const timeoutS = Number(harness.timeoutS) || 600;
+  return [
+    `COMMAND = [${harness.argv.map(codeLit).join(", ")}]`,
+    ...(envEntries.length
+      ? [
+          `ENV = {${envEntries.map(([k, v]) => `${codeLit(k)}: ${codeLit(v)}`).join(", ")}}`,
+        ]
+      : []),
+    'WORKDIR = os.environ.get("AGENT_WORKDIR") or None',
+    `TIMEOUT_S = ${timeoutS}`,
+  ];
+}
+
+export function pyHarnessRunAgent(harness) {
+  const hasEnv = Object.keys(harness?.env ?? {}).length > 0;
+  const envArg = hasEnv ? ", env={**os.environ, **ENV}" : "";
+  return [
+    "def run_agent(row):",
+    '    task = str(row.get(INPUT_COLUMN) or "").strip()',
+    "    if not task:",
+    '        raise ValueError(f"missing {INPUT_COLUMN}")',
+    '    cmd = [part.replace("{task}", task) for part in COMMAND]',
+    "    proc = subprocess.run(",
+    `        cmd, cwd=WORKDIR${envArg}, stdin=subprocess.DEVNULL,`,
+    "        capture_output=True, text=True, timeout=TIMEOUT_S,",
+    "    )",
+    "    if proc.returncode != 0:",
+    '        raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+    "    return proc.stdout.strip()",
+  ];
+}
+
 /** Every page of the dataset (get_examples returns at most 200 rows). */
 export function pyFetchRows(p, start = "rows, more = [], True") {
   return [
@@ -323,33 +359,47 @@ const heading = (ids) =>
     ? `the dataset ${codeLit(shortName(ids.datasetName))}`
     : "your dataset";
 
-/** `run_experiment.py`: at most 35 lines, only the SDK. */
+/** `run_experiment.py`: short Python script (~30-42 lines), only the SDK. */
 export function shortPythonScript(p = {}) {
   const ids = shortIds(p);
+  const harness = p.harness?.argv?.length ? p.harness : null;
+  const withLabel =
+    harness && !ids.runLabel ? { ...p, runLabel: harness.name } : p;
   const env = [
-    ...pyBaseUrl(p),
+    ...pyBaseUrl(withLabel),
     ...(ids.collectorUrl
       ? [
           `os.environ.setdefault("FI_TRACES_URL", ${codeLit(ids.collectorUrl)})  # for a traced agent`,
         ]
       : []),
   ];
+  const subject = harness
+    ? harness.custom
+      ? "your command"
+      : harness.name
+    : "your agent";
+  const imports = harness
+    ? ["import os", "import subprocess", "", "from fi.platform import Client"]
+    : [
+        ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
+        "from fi.platform import Client",
+      ];
   return [
-    `# Runs your agent on ${heading(ids)} and uploads the results.`,
+    `# Runs ${subject} on ${heading(ids)} and uploads the results.`,
     `# ${PY_SDK_INSTALL} (${PY_SDK_NEEDS.replace(/^Needs futureagi |\.$/g, "")}), then set FI_API_KEY and FI_SECRET_KEY.`,
-    ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
-    "from fi.platform import Client",
+    ...imports,
     "",
     ...env,
-    ...pyConstants(p),
+    ...pyConstants(withLabel),
+    ...pyHarnessConstants(harness),
     "",
-    ...PY_RUN_AGENT,
+    ...(harness ? pyHarnessRunAgent(harness) : PY_RUN_AGENT),
     "",
     "client = Client()",
-    ...pyFetchRows(p, "rows, items, more = [], [], True"),
-    ...pyRunRows(p),
-    ...pyUpload(p),
-    pyResultsUrl(p),
+    ...pyFetchRows(withLabel, "rows, items, more = [], [], True"),
+    ...pyRunRows(withLabel),
+    ...pyUpload(withLabel),
+    pyResultsUrl(withLabel),
     "print(f\"Uploaded {len(items)} results to run {result['run_id']}\\nResults: {url}\")",
     "",
   ].join("\n");

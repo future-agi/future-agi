@@ -11,8 +11,120 @@ import {
 } from "../recipe/recipeModel";
 import { RECORD_FILES, parserLines, parserOf } from "./harnessParsers";
 import { lit } from "./lines";
+import { codeLit } from "./sdkShort";
 
 export const HARNESS_AGENT_FILE = "agent.py";
+
+// Flags only needed by the full standalone trajectory parser (run_and_upload.py).
+const STREAM_FLAG_PAIRS = new Set([
+  "--llm-history-file",
+  "--analytics-log",
+  "--chat-history-file",
+  "--input-history-file",
+]);
+const FI_PATH_FLAG_PAIRS = new Set(["--config-file", "--mcp-config", "-o"]);
+const STREAM_FLAGS = new Set(["--json", "--no-analytics"]);
+
+/** Strip trajectory/streaming flags that only the full standalone parser reads. */
+function plainTextArgv(argv, harnessId) {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+    if (arg === "--output-format" && next === "stream-json") {
+      i += 1;
+      continue;
+    }
+    if (arg === "--verbose" && harnessId === "claude_code") continue;
+    if (STREAM_FLAGS.has(arg)) continue;
+    if (STREAM_FLAG_PAIRS.has(arg) && i + 1 < argv.length) {
+      i += 1;
+      continue;
+    }
+    if (
+      FI_PATH_FLAG_PAIRS.has(arg) &&
+      typeof next === "string" &&
+      next.startsWith(".fi/")
+    ) {
+      i += 1;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+/**
+ * Pure harness spec for the short CLI/SDK/notebook runners: plain-text argv,
+ * CLI-relevant env vars (no `.fi/` temp files), install line, and timeout.
+ */
+export function harnessShortSpec({ entry, recipe } = {}) {
+  const r =
+    recipe && Object.keys(recipe).length
+      ? recipe
+      : defaultRecipe(entry ?? { id: "custom_command" }, null);
+  const id = entry?.id ?? r.harness ?? "custom_command";
+  const { argv, env } = commandPreview(r, { task: "{task}" });
+  const cliEnv = Object.fromEntries(
+    Object.entries(env).filter(
+      ([key, val]) =>
+        /^(?!FI_)|^FI_MODEL$/.test(key) &&
+        !(typeof val === "string" && val.startsWith(".fi/")),
+    ),
+  );
+  return {
+    id,
+    name: entry?.name ?? "your harness",
+    custom: Boolean(entry?.custom || id === "custom_command"),
+    install: installLine(r),
+    argv: plainTextArgv(argv, id),
+    env: cliEnv,
+    timeoutS: Number(r?.budget?.timeout_s) || 600,
+  };
+}
+
+/**
+ * Short ~20-line `agent.py` for `fagi eval run` or `python -m fi.experiments run`:
+ * calls the chosen harness CLI once per row and returns its stdout answer.
+ */
+export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
+  const spec = harnessShortSpec({ entry, recipe });
+  const envEntries = Object.entries(spec.env);
+  const envConst = envEntries.length
+    ? [
+        `ENV = {${envEntries.map(([k, v]) => `${codeLit(k)}: ${codeLit(v)}`).join(", ")}}`,
+      ]
+    : [];
+  const envArg = envEntries.length ? ", env={**os.environ, **ENV}" : "";
+  const label = spec.custom ? "your command" : spec.name;
+  return [
+    `# Runs ${label} on one dataset row for \`fagi eval run\` or \`python -m fi.experiments run\`.`,
+    "# Edit COMMAND to change the model, permissions or flags; set AGENT_WORKDIR for a repo.",
+    "import os",
+    "import subprocess",
+    "",
+    `COMMAND = [${spec.argv.map(codeLit).join(", ")}]`,
+    ...envConst,
+    `INPUT_COLUMN = ${codeLit(inputColumn || "input")}`,
+    'WORKDIR = os.environ.get("AGENT_WORKDIR") or None',
+    `TIMEOUT_S = ${spec.timeoutS}`,
+    "",
+    "",
+    "def target(row):",
+    '    task = str(row.get(INPUT_COLUMN) or "").strip()',
+    "    if not task:",
+    '        raise ValueError(f"missing {INPUT_COLUMN}")',
+    '    cmd = [part.replace("{task}", task) for part in COMMAND]',
+    "    proc = subprocess.run(",
+    `        cmd, cwd=WORKDIR${envArg}, stdin=subprocess.DEVNULL,`,
+    "        capture_output=True, text=True, timeout=TIMEOUT_S,",
+    "    )",
+    "    if proc.returncode != 0:",
+    '        raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+    "    return proc.stdout.strip()",
+    "",
+  ].join("\n");
+}
 
 // OpenHands reads its settings from this file: work in the try's folder (its
 // default is a container) and save the steps parse_try() reads.

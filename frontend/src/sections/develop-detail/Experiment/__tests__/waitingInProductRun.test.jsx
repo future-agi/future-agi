@@ -289,7 +289,7 @@ describe("WaitingForResultsPanel command guidance", () => {
     expect(copied().every(Boolean)).toBe(true);
   });
 
-  it("starts a local harness run with its runner, which holds this run's ids", async () => {
+  it("starts a local harness run with CLI, short script/notebook, and collapsed standalone runner", async () => {
     await show({
       entryId: "claude_code",
       kind: "harness",
@@ -302,13 +302,25 @@ describe("WaitingForResultsPanel command guidance", () => {
       },
     });
     expect(screen.getByTestId("run-command-line").textContent).toBe(
-      `python run_harness_and_upload.py --workdir . --run ${RUN}`,
+      `fagi eval run --dataset-id dataset-1 --run-id ${RUN} agent.py:target`,
     );
     expect(screen.getByTestId("run-upload-command").textContent).toBe(
       `fagi experiments upload --file results.jsonl --run-id ${RUN} --wait`,
     );
+    expect(screen.getByTestId("run-harness-agent-download")).toBeInTheDocument();
+    expect(screen.getByTestId("run-harness-download-script")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("run-harness-download-notebook"),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("persisted-run-status")).toBeInTheDocument();
     expect(screen.getByTestId("open-experiment")).toBeInTheDocument();
+    // Standalone harness runner stays closed until opened.
+    const toggle = screen.getByTestId("run-harness-standalone-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("run-standalone-command").textContent).toBe(
+      `python run_harness_and_upload.py --workdir . --run ${RUN}`,
+    );
     fireEvent.click(screen.getByTestId("run-harness-download"));
     const [fileName, file] = downloadText.mock.lastCall;
     expect(fileName).toBe("run_harness_and_upload.py");

@@ -17,6 +17,11 @@ import {
   shortWayFor,
   shortWayGapsLine,
 } from "../snippets/sdkShort";
+import { HARNESSES } from "../catalogEntries";
+import {
+  harnessShortSpec,
+  shortHarnessAgentFile,
+} from "../snippets/harnessAgent";
 
 const IDS = {
   datasetId: "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06",
@@ -425,5 +430,73 @@ describe("which short way starts a run", () => {
     ).toBe(
       "This run's settings for changed params apply only with the standalone script.",
     );
+  });
+});
+
+describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
+  const compilePy = (code) =>
+    spawnSync(
+      "python3",
+      ["-I", "-c", "import sys; compile(sys.stdin.read(), 't.py', 'exec')"],
+      { input: code, encoding: "utf8" },
+    );
+
+  it.each(HARNESSES.map((entry) => [entry.id, entry]))(
+    "produces short, valid Python without stream-json or .fi/ flags for %s",
+    (_id, entry) => {
+      const harness = harnessShortSpec({ entry });
+      expect(harness.argv).not.toContain("--json");
+      expect(harness.argv).not.toContain("stream-json");
+      expect(
+        harness.argv.some((a) => typeof a === "string" && a.startsWith(".fi/")),
+      ).toBe(false);
+      expect(
+        Object.values(harness.env).some(
+          (v) => typeof v === "string" && v.startsWith(".fi/"),
+        ),
+      ).toBe(false);
+
+      const agent = shortHarnessAgentFile({
+        entry,
+        inputColumn: IDS.inputColumn,
+      });
+      expect(lines(agent).length).toBeLessThanOrEqual(28);
+      expect(agent).toContain("def target(row):");
+      const agentRes = compilePy(agent);
+      expect(agentRes.stderr).toBe("");
+      expect(agentRes.status).toBe(0);
+
+      const script = shortScript({ ...IDS, harness });
+      expect(lines(script.code).length).toBeLessThanOrEqual(48);
+      expect(script.code).toContain("from fi.platform import Client");
+      expect(script.code).toContain("subprocess.run(");
+      const pyRes = compilePy(script.code);
+      expect(pyRes.stderr).toBe("");
+      expect(pyRes.status).toBe(0);
+    },
+  );
+
+  it("executes a harness short script and uploads subprocess stdout per row", () => {
+    const harness = {
+      id: "custom_command",
+      name: "Custom command",
+      custom: true,
+      install: null,
+      argv: [
+        "python3",
+        "-c",
+        "import sys; print('HARNESS:' + sys.argv[1])",
+        "{task}",
+      ],
+      env: {},
+      timeoutS: 30,
+    };
+    const out = runScript(
+      shortScript({ ...IDS, runId: RUN, rowIds: ["r1", "r2"], harness }),
+    );
+    expect(out.items).toEqual([
+      { row_id: "r1", output: "HARNESS:r1" },
+      { row_id: "r2", output: "HARNESS:r2" },
+    ]);
   });
 });

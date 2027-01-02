@@ -57,6 +57,10 @@ import {
   steps as harnessSteps,
 } from "src/sections/common/RunSources/snippets/prototypeHarness";
 import {
+  harnessShortSpec,
+  shortHarnessAgentFile,
+} from "src/sections/common/RunSources/snippets/harnessAgent";
+import {
   CLI_INSTALL,
   CLI_NEEDS,
   CLI_RESULTS_LINE,
@@ -210,10 +214,23 @@ const UploadResults = ({ ids }) => (
 UploadResults.propTypes = { ids: PropTypes.object.isRequired };
 
 /**
- * A harness run on the user's machine: its runner (the ids are inside), the
- * command that starts this run, and the upload of results made another way.
+ * A harness run on the user's machine: starts with CLI + short script /
+ * Jupyter notebook + results upload, with the standalone runner collapsed.
  */
 const HarnessRun = ({ entry, ids, recipe, command }) => {
+  const harnessSpec = useMemo(
+    () => harnessShortSpec({ entry, recipe }),
+    [entry, recipe],
+  );
+  const shortAgent = useMemo(
+    () =>
+      shortHarnessAgentFile({
+        entry,
+        recipe,
+        inputColumn: ids?.inputColumn,
+      }),
+    [entry, recipe, ids?.inputColumn],
+  );
   const steps = useMemo(
     () => harnessSteps({ entry, ids: { ...ids, recipe } }),
     [entry, ids, recipe],
@@ -221,32 +238,77 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
   const codeOf = (id) => steps.find((s) => s.id === id)?.code ?? "";
   return (
     <Stack spacing={0.75}>
-      <CodeLine text={command} testId="run-command-line" copy="Copy command" />
-      <Hint testId="run-command-about">
-        {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
-      </Hint>
-      <Button
-        size="small"
-        variant="outlined"
-        onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
-        startIcon={
-          <Iconify icon="solar:download-minimalistic-linear" width={14} />
-        }
-        data-testid="run-harness-download"
-        sx={{ typography: "s2", alignSelf: "flex-start" }}
-      >
-        {`Download ${HARNESS_FILE}`}
-      </Button>
       <CodeLine
-        text={codeOf("install")}
-        testId="run-install-line"
-        copy="Copy install commands"
+        text={cliCommands(ids).local}
+        testId="run-command-line"
+        copy="Copy command"
       />
-      <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+      <Hint testId="run-command-about">
+        {`Save the short agent.py wrapper below and run this command in its folder to run ${entry.name} on every row and fill this run.`}
+      </Hint>
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => downloadText("agent.py", shortAgent, "text/x-python")}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
+          data-testid="run-harness-agent-download"
+          sx={{ typography: "s2" }}
+        >
+          Download agent.py
+        </Button>
+        <CopyButton value={shortAgent} tooltip="Copy short agent.py" />
+      </Stack>
+      {harnessSpec.install ? (
+        <CodeLine
+          text={harnessSpec.install}
+          testId="run-harness-cli-install"
+          copy={`Copy the ${entry.name} install command`}
+        />
+      ) : null}
+      <ShortRunDownloads
+        ids={ids}
+        lang="python"
+        harness={harnessSpec}
+        testId="run-harness"
+      />
       <Typography typography="s2" fontWeight="fontWeightMedium">
         Already have the results?
       </Typography>
       <UploadResults ids={ids} />
+      <StandaloneDisclosure
+        testId="run-harness"
+        label={`Need the standalone harness runner (${HARNESS_FILE})?`}
+      >
+        <CodeLine
+          text={command}
+          testId="run-standalone-command"
+          copy="Copy command"
+        />
+        <Hint>
+          {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
+        </Hint>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
+          data-testid="run-harness-download"
+          sx={{ typography: "s2", alignSelf: "flex-start" }}
+        >
+          {`Download ${HARNESS_FILE}`}
+        </Button>
+        <CodeLine
+          text={codeOf("install")}
+          testId="run-install-line"
+          copy="Copy install commands"
+        />
+        <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+      </StandaloneDisclosure>
     </Stack>
   );
 };

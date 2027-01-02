@@ -1,5 +1,6 @@
-// Agent harness in a launch build: picking one opens the script that runs it on
-// the customer's machine, and never adds a run the server would have to start.
+// Agent harness in a launch build: picking one opens the CLI | SDK flow
+// (plus optional short script and Jupyter notebook downloads) with the full
+// standalone runner collapsed, and never adds a run the server must start.
 import React from "react";
 import {
   cleanup,
@@ -55,7 +56,7 @@ afterEach(() => {
 });
 
 describe("Agent harness", () => {
-  it("opens a harness's agent.py beside the runner that uploads its answers", () => {
+  it("opens on CLI | SDK with short script and notebook downloads, keeping the full runner collapsed", () => {
     open();
     fireEvent.click(screen.getByTestId("source-card-harness"));
     fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
@@ -63,29 +64,61 @@ describe("Agent harness", () => {
     expect(screen.getByTestId("sdk-door-harness")).toHaveTextContent(
       "Future AGI does not start Claude Code",
     );
-    expect(agentFile()).toContain('"claude",');
-    expect(agentFile()).toContain('INPUT_COLUMN = "body"');
-    const script = screen.getByTestId("sdk-door-script").textContent;
-    expect(script).toContain('DATASET_ID = "ds-1"');
-    // agent.py records the CLI's steps through the runner's tracer.
-    expect(script).toContain("set_global_tracer_provider=True");
-    expect(screen.getByTestId("sdk-door-command")).toHaveTextContent(
-      "python run_and_upload.py --agent agent.py:target",
-    );
+    expect(
+      screen.getByTestId("sdk-door-way-cli").getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(screen.getByTestId("sdk-door-harness-install")).toHaveTextContent(
       "claude",
     );
-    // Its agent.py is Python: there is no language to choose.
-    expect(screen.queryByTestId("sdk-door-lang")).toBeNull();
+    expect(screen.getByTestId("sdk-door-command")).toHaveTextContent(
+      "fagi eval run --dataset-id ds-1 agent.py:target",
+    );
+    expect(screen.getByTestId("sdk-door-download-agent")).toBeInTheDocument();
+    expect(screen.getByTestId("sdk-door-download-script")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("sdk-door-download-notebook"),
+    ).toBeInTheDocument();
+    // No giant script wall on open; standalone runner stays collapsed.
+    expect(document.body.textContent).not.toContain("run_and_upload");
+    expect(document.querySelector("[data-lines]")).toBeNull();
     expect(props.onAddCard).not.toHaveBeenCalled();
     expect(props.onAddR4).not.toHaveBeenCalled();
+
+    // SDK tab shows a short Python snippet (no TS toggle) using the harness CLI.
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+    expect(screen.queryByTestId("sdk-door-lang")).toBeNull();
+    const shortSdk = screen.getByTestId("sdk-door-script");
+    expect(shortSdk.textContent).toContain('"claude"');
+    expect(shortSdk.textContent).toContain('DATASET_ID = "ds-1"');
+    expect(shortSdk.textContent).toContain('INPUT_COLUMN = "body"');
+    expect(Number(shortSdk.getAttribute("data-lines"))).toBeLessThanOrEqual(48);
+    expect(screen.getByTestId("sdk-door-command")).toHaveTextContent(
+      "python run_experiment.py",
+    );
+
+    // Expanding the collapsed standalone disclosure reveals full agent.py + run_and_upload.py.
+    const toggle = screen.getByTestId("sdk-door-standalone-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(agentFile()).toContain('"claude",');
+    expect(agentFile()).toContain('INPUT_COLUMN = "body"');
+    const standalone = screen.getByTestId("sdk-door-standalone-script").textContent;
+    expect(standalone).toContain('DATASET_ID = "ds-1"');
+    expect(standalone).toContain("set_global_tracer_provider=True");
+    expect(screen.getByTestId("sdk-door-standalone-command")).toHaveTextContent(
+      "python run_and_upload.py --agent agent.py:target",
+    );
   });
 
   it("goes back to the list, and Your code itself stays as it was", () => {
     open();
     fireEvent.click(screen.getByTestId("source-card-harness"));
     fireEvent.click(screen.getByTestId("catalog-tile-codex_cli"));
-    expect(agentFile()).toContain('"codex",');
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+    expect(screen.getByTestId("sdk-door-script").textContent).toContain(
+      '"codex"',
+    );
     fireEvent.click(screen.getByTestId("sdk-door-back"));
     expect(screen.getByTestId("catalog-tile-codex_cli")).toBeInTheDocument();
     cleanup();
@@ -102,7 +135,14 @@ describe("Agent harness", () => {
 
   it("opens from a link that names the harness, and adds no run", async () => {
     open("?new_experiment=1&source=harness&entry=claude_code");
-    await waitFor(() => expect(agentFile()).toContain('"claude",'));
+    await waitFor(() =>
+      expect(screen.getByTestId("sdk-door-harness")).toHaveTextContent(
+        "Future AGI does not start Claude Code",
+      ),
+    );
+    expect(screen.getByTestId("sdk-door-harness-install")).toHaveTextContent(
+      "claude",
+    );
     expect(props.onAddCard).not.toHaveBeenCalled();
   });
 });
