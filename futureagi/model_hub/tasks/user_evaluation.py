@@ -793,8 +793,49 @@ def process_experiment_evaluation(user_eval_metric):
         )
 
 
+def _is_ambiguous_dispatch_error(exc: BaseException) -> bool:
+    """True when Temporal may have accepted the start before the error occurred."""
+    try:
+        from temporalio.exceptions import TimeoutError as TemporalTimeoutError
+        from temporalio.service import RPCError, RPCStatusCode
+
+        ambiguous_rpc_statuses = {
+            RPCStatusCode.DEADLINE_EXCEEDED,
+            RPCStatusCode.UNKNOWN,
+            RPCStatusCode.CANCELLED,
+            RPCStatusCode.INTERNAL,
+            RPCStatusCode.ABORTED,
+            RPCStatusCode.DATA_LOSS,
+        }
+    except ImportError:
+        TemporalTimeoutError = ()  # type: ignore[assignment,misc]
+        RPCError = ()  # type: ignore[assignment,misc]
+        ambiguous_rpc_statuses = set()
+
+    ambiguous_types = (
+        TimeoutError,
+        ConnectionResetError,
+        BrokenPipeError,
+        ConnectionAbortedError,
+    )
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ambiguous_types) or isinstance(
+            current, TemporalTimeoutError
+        ):
+            return True
+        if isinstance(current, RPCError) and current.status in ambiguous_rpc_statuses:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 @temporal_activity(time_limit=3600, queue="default")
 def execute_evaluation():
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
     close_old_connections()
     try:
         # Get evaluations that need to be processed - single ORM call
@@ -813,29 +854,87 @@ def execute_evaluation():
             return
 
         # Update status for all evaluations
-        all_eval_ids = [eval.id for eval in all_evaluations]
+        all_eval_ids = [metric.id for metric in all_evaluations]
         UserEvalMetric.objects.filter(id__in=all_eval_ids).update(
             status=StatusType.RUNNING.value
         )
 
         # Prepare data for processing - check status directly
-        evaluations_to_process = []
-        for eval in all_evaluations:
-            eval_id = str(eval.id)
+        evaluations_to_process: list[dict[str, str]] = []
+        for metric in all_evaluations:
+            eval_id = str(metric.id)
 
-            if eval.status == StatusType.NOT_STARTED.value:
+            if metric.status == StatusType.NOT_STARTED.value:
                 evaluations_to_process.append({"type": "single", "eval_id": eval_id})
-            elif eval.status == StatusType.EXPERIMENT_EVALUATION.value:
+            elif metric.status == StatusType.EXPERIMENT_EVALUATION.value:
                 evaluations_to_process.append(
                     {"type": "experiment", "eval_id": eval_id}
                 )
-            elif eval.status == StatusType.OPTIMIZATION_EVALUATION.value:
+            elif metric.status == StatusType.OPTIMIZATION_EVALUATION.value:
                 evaluations_to_process.append(
                     {"type": "optimization", "eval_id": eval_id}
                 )
 
-        for eval in evaluations_to_process:
-            process_evaluation_single_task.apply_async(args=(eval,))
+        batch_id = uuid.uuid4().hex[:12]
+        queued_ids: set[str] = set()
+        ambiguous_ids: set[str] = set()
+        try:
+            for eval_task in evaluations_to_process:
+                eval_id = eval_task["eval_id"]
+                task_id = f"user-eval-{eval_id}-{batch_id}"
+                try:
+                    process_evaluation_single_task.apply_async(
+                        args=(eval_task,), task_id=task_id
+                    )
+                    queued_ids.add(eval_id)
+                except Exception as exc:  # noqa: BLE001 - external Temporal dispatch boundary; retries once with same task_id or re-raises
+                    if is_workflow_already_started(exc):
+                        queued_ids.add(eval_id)
+                        continue
+                    logger.warning(
+                        "execute_evaluation_dispatch_retry",
+                        eval_id=eval_id,
+                        task_id=task_id,
+                        error_type=type(exc).__name__,
+                    )
+                    # Record ambiguity before touching the DB so a DB blip during
+                    # the status check cannot drop the guard and double-bill.
+                    if _is_ambiguous_dispatch_error(exc):
+                        ambiguous_ids.add(eval_id)
+                    # If the workflow already completed and moved status off RUNNING,
+                    # do not retry with ALLOW_DUPLICATE or reset it.
+                    if not UserEvalMetric.objects.filter(
+                        id=eval_id, status=StatusType.RUNNING.value
+                    ).exists():
+                        queued_ids.add(eval_id)
+                        ambiguous_ids.discard(eval_id)
+                        continue
+                    # Retry once with the same task_id so an accepted start whose
+                    # reply was lost returns WorkflowAlreadyStartedError instead of
+                    # being reset and billed twice under a fresh id.
+                    try:
+                        process_evaluation_single_task.apply_async(
+                            args=(eval_task,), task_id=task_id
+                        )
+                        queued_ids.add(eval_id)
+                        ambiguous_ids.discard(eval_id)
+                    except Exception as retry_exc:
+                        if is_workflow_already_started(retry_exc):
+                            queued_ids.add(eval_id)
+                            ambiguous_ids.discard(eval_id)
+                            continue
+                        if _is_ambiguous_dispatch_error(retry_exc):
+                            ambiguous_ids.add(eval_id)
+                        raise
+        except Exception:
+            # Restore only evaluations that were not started (or ambiguously timed out).
+            skip_reset = queued_ids | ambiguous_ids
+            for metric in all_evaluations:
+                if str(metric.id) not in skip_reset:
+                    UserEvalMetric.objects.filter(
+                        id=metric.id, status=StatusType.RUNNING.value
+                    ).update(status=metric.status)
+            raise
 
     except Exception as e:
         logger.error(

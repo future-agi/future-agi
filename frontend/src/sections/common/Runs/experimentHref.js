@@ -7,8 +7,11 @@
 // datasets/{id}/runs/`, the same cached read the Experiments tab makes):
 //   resolveExperimentHref(queryClient, {datasetId, experimentId?, runId?})
 // The anchor keeps the plain Data URL as its href (middle-click, new tab).
-import axios, { endpoints } from "src/utils/axios";
-import { datasetRunsKey, datasetRunsParams } from "src/api/develop/runs";
+import {
+  datasetRunsKey,
+  datasetRunsParams,
+  fetchDatasetRuns as fetchDatasetRunPages,
+} from "src/api/develop/runs";
 import { defaultRunsTab } from "./runKind";
 
 /** The experiment page URL; `cand` = the run the page's verdict is about. */
@@ -30,10 +33,8 @@ export async function fetchDatasetRuns(queryClient, datasetId) {
   if (!datasetId) return [];
   const res = await queryClient.fetchQuery({
     queryKey: [...datasetRunsKey(datasetId), LIST_PARAMS],
-    queryFn: () =>
-      axios.get(endpoints.develop.datasetRuns.list(datasetId), {
-        params: LIST_PARAMS,
-      }),
+    queryFn: ({ signal }) =>
+      fetchDatasetRunPages(datasetId, LIST_PARAMS, signal),
     staleTime: 30_000,
   });
   // The hook selects `res.data.result`; a cached entry is the raw response.
