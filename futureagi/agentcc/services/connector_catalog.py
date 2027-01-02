@@ -562,6 +562,10 @@ class CredentialPlan:
     managed_by: str = ""
     billing_model: str = ""
     requires_user_key: bool = True
+    # Internal upstream credential placement (``(in, name, prefix)``) for
+    # ``vendor_mcp`` managed providers that declare ``auth.credentialParts``.
+    # Never emitted on ``card()``.
+    managed_placement: tuple[str, str, str] | None = None
 
     def card(self) -> dict:
         card = {
@@ -720,16 +724,43 @@ class CredentialPlan:
             first, parts=tuple((s.header_name, s.value) for s in rest)
         )
 
+    def managed_secret(self, value: str) -> mcp_credentials.Secret:
+        """Build the transient probe secret for a ``managed_vendor`` provider
+        using its declared upstream placement (or Bearer by default)."""
+        if self.managed_placement is None:
+            return mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, value)
+        where, name, prefix = self.managed_placement
+        if where == mcp_credentials.QUERY:
+            return mcp_credentials.new_secret(
+                mcp_credentials.Kind.API_KEY,
+                value,
+                placement=mcp_credentials.QUERY,
+                name=name,
+            )
+        if name.lower() == "authorization" and prefix == "Bearer ":
+            return mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, value)
+        return mcp_credentials.new_secret(
+            mcp_credentials.Kind.API_KEY, value, header_name=name
+        )
+
     def listing_auth(self, secret: mcp_credentials.Secret) -> dict[str, Any]:
         """The probe's auth for ``secret``: its push form, with the declared
         ``prefix`` put before the key, as the gateway places it (the probe
         sends an api_key header value as given). Raises ``ConnectorInvalid``,
         naming no value, for a value no header can carry."""
         form = secret.push_form()
-        if self.prefix:
+        prefix = self.prefix
+        if (
+            not prefix
+            and self.managed_placement is not None
+            and self.managed_placement[0] == mcp_credentials.HEADER
+            and form.get("type") == mcp_credentials.Kind.API_KEY
+        ):
+            prefix = self.managed_placement[2]
+        if prefix:
             try:
                 form["value"] = mcp_credential_placement.prefixed_value(
-                    self.prefix, form["value"], self.basic_password
+                    prefix, form["value"], self.basic_password
                 )
             except ValueError as e:
                 raise ConnectorInvalid(
@@ -1310,6 +1341,31 @@ def _credential_plan(
     if kind == "none":
         return CredentialPlan(mode="none")
     if kind == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND:
+        managed_placement: tuple[str, str, str] | None = None
+        if not rest:
+            raw_parts = auth.get("credentialParts")
+            if isinstance(raw_parts, list) and raw_parts:
+                managed_secret_parts = [
+                    p
+                    for p in raw_parts
+                    if isinstance(p, Mapping) and p.get("secret") is True
+                ]
+                if len(managed_secret_parts) == 1:
+                    part = managed_secret_parts[0]
+                    where = _text(part.get("in", "")).lower()
+                    name = _text(part.get("name", ""))
+                    raw_prefix = part.get("prefix")
+                    prefix = (
+                        raw_prefix
+                        if where == mcp_credentials.HEADER
+                        and isinstance(raw_prefix, str)
+                        else ""
+                    )
+                    if name and where in (
+                        mcp_credentials.HEADER,
+                        mcp_credentials.QUERY,
+                    ):
+                        managed_placement = (where, name, prefix)
         return CredentialPlan(
             mode="none",
             kind=managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND,
@@ -1324,6 +1380,7 @@ def _credential_plan(
                 )
             ),
             requires_user_key=bool(auth.get("requiresUserKey", False)),
+            managed_placement=managed_placement,
         )
     if kind == "mcp_oauth" or (kind == "oauth2" and discovered):
         # auth.help: what signing in or disconnecting cannot do, for the
@@ -2907,7 +2964,7 @@ def add_connector(
                 f"{app_id}: Future AGI platform-managed key is not configured "
                 "on this deployment. Connect using your own API key instead.",
             )
-        secret = mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, platform_key)
+        secret = plan.credential.managed_secret(platform_key)
     else:
         secret = _credential_secret(plan.credential, credential, credential_parts)  # type: ignore[assignment]
         if secret is not None:

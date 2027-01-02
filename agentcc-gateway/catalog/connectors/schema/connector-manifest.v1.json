@@ -1841,7 +1841,21 @@
           "then": {
             "required": [
               "credentialParts"
-            ],
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "api_key",
+                  "managed_vendor"
+                ]
+              }
+            }
+          },
+          "then": {
             "properties": {
               "credentialParts": true
             }
