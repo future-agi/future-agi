@@ -93,14 +93,7 @@ const DatasetCardList = ({
               <Typography typography="s2" color="text.secondary">
                 {fmtCount(Number(row.numberOfDatapoints) || 0, "row")}
               </Typography>
-              <Stack
-                direction="row"
-                alignItems="center"
-                gap={0.5}
-                // A tap on the time shows the exact time; it does not open the
-                // dataset.
-                onClick={stop}
-              >
+              <Stack direction="row" alignItems="center" gap={0.5}>
                 <Typography typography="s2" color="text.secondary">
                   Created
                 </Typography>
@@ -115,12 +108,7 @@ const DatasetCardList = ({
                 row.createdAt ?? row.created_at,
               ) &&
                 row.updated_at && (
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    gap={0.5}
-                    onClick={stop}
-                  >
+                  <Stack direction="row" alignItems="center" gap={0.5}>
                     <Typography typography="s2" color="text.secondary">
                       Updated
                     </Typography>
