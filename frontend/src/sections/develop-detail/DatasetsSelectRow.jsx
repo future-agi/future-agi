@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import {
   Box,
   Button,
@@ -97,6 +98,7 @@ const DatasetsSelectRow = ({
   // Use prop if provided, otherwise check URL params
   const hideScenarioFeatures = hideScenarioFeaturesProp ?? fromScenario;
 
+  const runAccess = useOptimizationAccess();
   const { setOpenRunOptimization } = useRunOptimizationStore();
   const { processingComplete } = useDatasetOriginStore();
   const { isProcessingData } = useProcessingStore();
@@ -232,8 +234,10 @@ const DatasetsSelectRow = ({
     : [
         {
           icon: "ic_optimize",
-          title: "Optimize",
+          title: runAccess.label("Optimize"),
+          disabled: runAccess.blocked,
           hoverText:
+            runAccess.reason ||
             "Improve your prompt’s accuracy, reduce errors, enhance output quality",
           link: "https://docs.futureagi.com/docs/cookbook/quickstart/dataset-optimization",
           action: () => setOpenRunOptimization(true),

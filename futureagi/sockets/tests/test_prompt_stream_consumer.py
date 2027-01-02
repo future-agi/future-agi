@@ -20,6 +20,7 @@ pytest env without depending on the pytest-asyncio plugin registration.
 """
 
 import asyncio
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -36,8 +37,11 @@ from sockets.prompt_stream_consumer import (
     PromptStreamConsumer,
 )
 from tfc.capabilities.service import CapabilityDecision
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.ee_gating import EEFeature, FeatureUnavailable
-from tfc.licensing.types import DenialReason
+from tfc.licensing.types import DenialReason, DeploymentLocation
 
 
 @pytest.fixture(autouse=True)
@@ -442,18 +446,21 @@ def test_viewer_cannot_improve_or_generate_a_prompt(
     ("runner_name", "method_name", "payload", "id_key"), _PROMPT_TOOLS
 )
 def test_member_can_improve_or_generate_a_prompt(
-    monkeypatch, runner_name, method_name, payload, id_key
-):
+    monkeypatch: pytest.MonkeyPatch,
+    runner_name: str,
+    method_name: str,
+    payload: dict[str, str],
+    id_key: str,
+    optimization_license: Callable[[bool], None],
+) -> None:
+    optimization_license(False)
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
     consumer.user.id = "user-1"
     consumer._renew_workspace = AsyncMock(return_value=True)
     runner = AsyncMock()
     monkeypatch.setattr(f"sockets.prompt_stream_consumer.{runner_name}", runner)
-    monkeypatch.setattr(
-        "sockets.prompt_stream_consumer.check_ee_feature", lambda *_, **__: None
-    )
 
-    async def scenario():
+    async def scenario() -> None:
         await getattr(consumer, method_name)(payload)
         await _await_direct_jobs(consumer)
 
@@ -762,6 +769,16 @@ def test_run_template_refusals_are_uniform_across_missing_and_other_scope_templa
     assert len(outcomes) == 1
 
 
+@pytest.fixture
+def cloud_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tfc.capabilities.service.is_configured", lambda: True)
+    monkeypatch.setattr(
+        "tfc.capabilities.service.get_deployment_location",
+        lambda: DeploymentLocation.CLOUD,
+    )
+
+
+@pytest.mark.usefixtures("cloud_plan")
 def test_improve_prompt_enforces_optimization_entitlement(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
     consumer.user.id = "user-1"
@@ -791,6 +808,7 @@ def test_improve_prompt_enforces_optimization_entitlement(monkeypatch):
     assert errors[0]["improve_id"].startswith("improve_")
 
 
+@pytest.mark.usefixtures("cloud_plan")
 def test_improve_prompt_allows_entitled_member_and_checks_derived_org(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
     consumer.user.id = "user-1"
@@ -814,6 +832,7 @@ def test_improve_prompt_allows_entitled_member_and_checks_derived_org(monkeypatc
     assert _error_frames(consumer) == []
 
 
+@pytest.mark.usefixtures("cloud_plan")
 def test_handle_improve_prompt_denies_unentitled_org_through_ee_gating(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
     consumer.user.id = "user-1"

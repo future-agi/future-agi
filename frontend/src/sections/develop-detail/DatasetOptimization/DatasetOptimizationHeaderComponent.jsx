@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import {
   Box,
@@ -150,6 +151,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
     userEvalTemplates,
   } = optimization || {};
 
+  const runAccess = useOptimizationAccess();
   const [anchorRef, setAnchorRef] = useState(null);
   const { dataset: routeDatasetId } = useParams();
   const [searchParams] = useSearchParams();
@@ -164,6 +166,8 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
     !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
   const aclAllowsRun = !datasetId || access?.can?.run !== false;
   const canManageRun = roleAllowsMutate && aclAllowsRun;
+  const rerunDisabled =
+    !canManageRun || Boolean(modelDeprecated) || runAccess.blocked;
   const manageDenyReason = !roleAllowsMutate
     ? viewerCant("manage optimizations")
     : access?.reason?.("run") ||
@@ -189,7 +193,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
   };
 
   const handleRerunOptimization = () => {
-    if (!canManageRun || modelDeprecated) return;
+    if (rerunDisabled) return;
     // Convert configuration keys from camelCase (API response) to snake_case (form expects)
     const snakeCaseConfig = convertKeysToSnakeCase(configuration);
 
@@ -347,14 +351,14 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
                 <Button
                   variant="outlined"
                   size="small"
-                  disabled={Boolean(modelDeprecated) || !canManageRun}
+                  disabled={rerunDisabled}
                   sx={{ borderColor: "divider" }}
                   startIcon={
                     <SvgColor src="/assets/icons/navbar/ic_optimize.svg" />
                   }
                   onClick={handleRerunOptimization}
                 >
-                  Rerun Optimization
+                  {runAccess.label("Rerun Optimization")}
                 </Button>
               </span>
             </CustomTooltip>

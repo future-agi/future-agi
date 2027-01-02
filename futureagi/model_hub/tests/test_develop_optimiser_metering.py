@@ -12,11 +12,15 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.tasks.optimisation_runner import process_optimization
 from model_hub.views.develop_optimiser import DevelopOptimizer
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.constants.api_calls import APICallTypeChoices
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("include_null_column", [False, True])
+@pytest.mark.usefixtures("optimization_license")
 def test_columnless_optimization_records_usage(
     auth_client, organization, user, workspace, include_null_column
 ):

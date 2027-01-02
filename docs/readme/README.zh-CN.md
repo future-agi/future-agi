@@ -277,7 +277,7 @@ await provider.shutdown(); // 在脚本退出前发送追踪数据
 找到能修复失败用例的改动，并在发布前验证。
 
 - <b>[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)</b>\*：从一次失败的运行开始，寻找既能修复失败用例，又不会导致原有用例不再通过的智能体版本。你决定允许改动哪些内容（指令、工具、设置或代码），并设定成本和响应时间上限。Epoch 使用搜索过程中从未见过的用例验证结果。你可以查看差异，再决定是否发布。
-- <b>[提示词优化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>：在数据集上使用 GEPA、ProTeGi、PromptWizard、贝叶斯搜索、元提示或随机搜索来改进提示词，并通过差异对比查看每次试验的改动。
+- <b>[提示词优化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>\*：在数据集上使用 GEPA、ProTeGi、PromptWizard、贝叶斯搜索、元提示或随机搜索来改进提示词，并通过差异对比查看每次试验的改动。
 
 <a id="gateway-and-guardrails"></a>
 
@@ -369,7 +369,7 @@ Future AGI 使用开放接口，因此你可以继续使用现有的框架和模
 
 ## 开源许可与你的数据
 
-核心代码采用 Apache 2.0 许可证。名为 `ee/` 的目录中的代码采用 [Future AGI 企业版许可证](../../LICENSE-EE)。在自托管实例上，Error Feed、Insights、Instant eval、Turing models、Protect models 和 Epoch 需要企业版许可证密钥，且密钥必须列明所用功能；Falcon AI 则需要企业版套餐。详见[企业版参考文档](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)。所有版本均可使用你自己的 TypeSafe 或 OpenRouter 密钥运行 Jev 评测。另见 [NOTICE](../../NOTICE)。
+核心代码采用 Apache 2.0 许可证。名为 `ee/` 的目录中的代码采用 [Future AGI 企业版许可证](../../LICENSE-EE)。在自托管实例上，Error Feed、Insights、Instant eval、提示词优化、Turing models、Protect models 和 Epoch 需要企业版许可证密钥，且密钥必须列明所用功能；Falcon AI 则需要企业版套餐。详见[企业版参考文档](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)。所有版本均可使用你自己的 TypeSafe 或 OpenRouter 密钥运行 Jev 评测。另见 [NOTICE](../../NOTICE)。
 
 <a id="telemetry"></a>
 

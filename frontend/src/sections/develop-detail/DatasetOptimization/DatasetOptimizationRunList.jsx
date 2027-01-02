@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import EmptyContent from "src/components/empty-content";
 import { Box, Button, Typography } from "@mui/material";
@@ -39,12 +40,14 @@ const DatasetOptimizationRunList = ({
   onCreateClick,
   onSelectOptimization,
 }) => {
+  const runAccess = useOptimizationAccess();
   const { role } = useAuthContext();
   const access = resolveDevelopDatasetAccess(
     useDatasetAccess(datasetId),
     Boolean(endpoints?.develop?.datasetAccess),
   );
   const canStartOptimization =
+    !runAccess.blocked &&
     Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]) &&
     (!datasetId || access?.can?.run !== false);
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
@@ -314,7 +317,7 @@ const DatasetOptimizationRunList = ({
               onClick={onCreateClick}
               disabled={!canStartOptimization}
             >
-              Run Optimization
+              {runAccess.label("Run Optimization")}
             </Button>
           ) : null
         }
@@ -357,7 +360,7 @@ const DatasetOptimizationRunList = ({
               px: 1.5,
             }}
           >
-            Optimize Prompts
+            {runAccess.label("Optimize Prompts")}
           </Button>
         ) : null}
       </Box>

@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
+import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 
 const mocks = vi.hoisted(() => ({
@@ -80,10 +81,19 @@ import OptimizationTrialRuns from "../DatasetOptimization/OptimizationTrialRuns"
 
 const theme = createTheme({ palette: palette("light") });
 
-function wrapWithApp(ui, { role = "Owner", route = "/dashboard/develop/ds-1" } = {}) {
+function wrapWithApp(
+  ui,
+  { role = "Owner", route = "/dashboard/develop/ds-1", licensed = true } = {},
+) {
   mocks.role = role;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(CAPABILITIES_QUERY_KEY, {
+    data: {
+      deployment_flavor: "self_hosted_ee_image",
+      features: { optimization: { allowed: licensed } },
+    },
   });
   return render(
     <AuthContext.Provider value={{ authenticated: true, role }}>
@@ -234,6 +244,30 @@ describe("Track E Optimization Tab error states & Viewer gates", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Trial missing");
     fireEvent.click(screen.getByRole("button", { name: "Back to Run" }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets an unlicensed owner stop a run but blocks reruns", () => {
+    wrapWithApp(
+      <>
+        <DatasetOptimizationHeaderComponent
+          optimization={{ id: "opt-1", status: "running" }}
+          isLoading={false}
+        />
+        <DatasetOptimizationHeaderComponent
+          optimization={{ id: "opt-2", status: "completed" }}
+          isLoading={false}
+        />
+      </>,
+      { licensed: false },
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop Optimization" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", {
+        name: /Rerun Optimization.*Enterprise license required/,
+      }),
+    ).toBeDisabled();
   });
 
   it("disables Stop, Rerun, and Promote best for Viewers", async () => {

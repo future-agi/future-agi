@@ -109,6 +109,9 @@ const renderDrawer = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  client.setQueryData(["capabilities"], {
+    data: { features: { optimization: { allowed: true } } },
+  });
   render(
     <QueryClientProvider client={client}>
       <OptimizeDrawer open onClose={onClose} initialData={initialData} />

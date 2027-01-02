@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -66,6 +67,7 @@ const getDefaultValues = (initialData, viewData) => {
 };
 
 const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
+  const runAccess = useOptimizationAccess();
   const { enqueueSnackbar } = useSnackbar();
   const { id } = useParams();
   const queryClient = useQueryClient();
@@ -124,6 +126,7 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
   const { data: datasetOptions } = useGetMetricOptions(id);
 
   const selectedEnvironment = watch("environment");
+  const template = watch("optimizeType") === "PromptTemplate";
 
   const environmentOptions = useMemo(() => {
     if (!datasetOptions) {
@@ -286,6 +289,11 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
           <Iconify icon="solar:close-linear" />
         </IconButton>
       </Box>
+      {!viewDisabled && runAccess.blocked && (
+        <Typography variant="body2">
+          {runAccess.label("Prompt Template")}
+        </Typography>
+      )}
       <FormTextFieldV2
         label="Name"
         sx={{
@@ -451,8 +459,11 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
             size="large"
             variant="contained"
             loading={isPending}
+            disabled={template && runAccess.blocked}
           >
-            Optimize dataset
+            {template
+              ? runAccess.label("Optimize dataset")
+              : "Optimize dataset"}
           </LoadingButton>
         </Box>
       )}

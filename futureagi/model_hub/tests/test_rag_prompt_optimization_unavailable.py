@@ -13,6 +13,9 @@ from model_hub.tests.test_optimize_dataset_contracts import (
     create_metric,
 )
 from model_hub.views import optimize_dataset
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
 UNAVAILABLE_MESSAGE = "RAG prompt optimization is not available."
 
@@ -124,6 +127,7 @@ def test_queued_rag_optimization_records_unavailable_without_raising(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("optimization_license")
 def test_template_optimization_still_creates_and_schedules(
     auth_client, organization, workspace, optimization_calls
 ):

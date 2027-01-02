@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@mui/material";
 
@@ -22,6 +23,7 @@ export default function RunTrialsTab({
   isLoading,
   onLaunch,
 }: RunTrialsTabProps) {
+  const runAccess = useOptimizationAccess();
   const navigate = useNavigate();
   const openOptimization = (row: { id: string }) =>
     navigate(
@@ -36,10 +38,11 @@ export default function RunTrialsTab({
         <Button
           variant="outlined"
           size="small"
+          disabled={runAccess.blocked}
           onClick={onLaunch}
           startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
         >
-          Launch optimization
+          {runAccess.label("Launch optimization")}
         </Button>
       }
       sx={{ border: "none" }}

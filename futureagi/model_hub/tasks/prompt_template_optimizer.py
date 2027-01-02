@@ -499,6 +499,10 @@ def get_topk_prompts(
     (_fail_run_without_retry); only a transient database error is left to
     retry. The raw error goes to the server log.
     """
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.capabilities.optimization import check_self_hosted_optimization
+
     optimize_dataset = OptimizeDataset.no_workspace_objects.filter(
         id=optim_obj_id
     ).first()
@@ -506,6 +510,12 @@ def get_topk_prompts(
         optimize_dataset
     ):
         return
+    try:
+        check_self_hosted_optimization(activity=True)
+    except ApplicationError as denial:
+        if optimize_dataset is not None:
+            optimize_dataset.mark_as_failed(denial.message)
+        raise
     try:
         runner_data, eval_prompts = _runner_inputs(
             model_name, environment, version, metrics, start_date, end_date

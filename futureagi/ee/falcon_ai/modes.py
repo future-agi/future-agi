@@ -1,6 +1,7 @@
 import structlog
 
 from ai_tools.registry import registry as tool_registry
+from tfc.capabilities.optimization import allows_unlicensed_run_tool
 from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
@@ -413,6 +414,13 @@ def drop_unentitled_tools(tools, organization):
         if generated is not None and not generated.is_switched_on():
             continue
         feature = getattr(generated, "entitlement", None)
-        if feature is None or has_entitlement(feature):
+        if (
+            feature is None
+            or (
+                organization is not None
+                and allows_unlicensed_run_tool(tool.name, feature)
+            )
+            or has_entitlement(feature)
+        ):
             kept.append(tool)
     return kept

@@ -1197,7 +1197,7 @@ jobs:
         if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: |
           uv run pytest -v -n 0 -o usefixtures=check_capability_isolation \
-            'tfc/capabilities/tests/test_enforcement_matrix.py::TestExpiredDeniesLockedFeatures::test_unlocked_feature_allowed_when_expired[optimization]' \
+            'tfc/capabilities/tests/test_enforcement_matrix.py::TestExpiredDeniesLockedFeatures::test_unlocked_feature_allowed_when_expired[jev_models]' \
             ee/usage/tests/test_license.py::TestUnifiedFeatureCheck::test_cloud_uses_plan_resolver \
             tfc/capabilities/tests/test_blank_org_id.py::test_none_org_id_still_denies \
             tfc/capabilities/tests/test_service_license_states.py::TestCloudResolverFailure::test_cloud_denies_paid_feature_when_org_id_missing \

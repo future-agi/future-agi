@@ -7,6 +7,7 @@ page-size ceilings that keep a cluster's evidence inside the MCP response
 limit.
 """
 
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from mcp_server.api_executor import DjangoAPIExecutor
 from mcp_server.generated_registry import GeneratedToolRegistry
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.response_limits import MAX_RESPONSE_BYTES, bounded_response
+from mcp_server.surface import Surface, listed_tools, run_search
 from mcp_server.tests.test_tool_generation import CATALOG_PATH, CONTRACT_PATH
 from mcp_server.tool_generation import generate_tool_manifest
 from mcp_server.usage_helpers import get_enabled_tools
@@ -196,6 +198,10 @@ def test_feature_denial_hides_only_its_own_tools(
 ):
     _enable_groups(mcp_connection, "error_feed", "optimization")
 
+    monkeypatch.setattr(
+        "tfc.capabilities.optimization.uses_cloud_optimization_plan", lambda: True
+    )
+
     def check(feature, **_):
         if denied_feature is not None and feature == denied_feature:
             raise FeatureUnavailable(feature)
@@ -212,7 +218,7 @@ def test_feature_denial_hides_only_its_own_tools(
     "denied_feature,tool_name,params",
     [
         (EEFeature.ERROR_FEED.value, "list_error_clusters", {}),
-        (EEFeature.OPTIMIZATION.value, "list_optimization_runs", {}),
+        (EEFeature.OPTIMIZATION.value, "create_optimization_run", {}),
     ],
 )
 def test_unentitled_direct_tool_call_is_blocked_before_dispatch(
@@ -240,14 +246,25 @@ def test_unentitled_direct_tool_call_is_blocked_before_dispatch(
 
 
 @pytest.mark.django_db
-def test_unlicensed_self_hosted_hides_error_feed_but_keeps_optimization(
-    mcp_connection, monkeypatch
-):
+def test_unlicensed_self_hosted_can_inspect_and_stop_existing_runs(
+    mcp_connection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _enable_groups(mcp_connection, "error_feed", "optimization")
     monkeypatch.setattr(ee_gating, "_try_capability_service", lambda *_, **__: False)
     monkeypatch.setattr(ee_gating, "is_oss", lambda: True)
+    monkeypatch.setattr(
+        "tfc.capabilities.optimization.uses_cloud_optimization_plan", lambda: False
+    )
 
     enabled = get_enabled_tools(mcp_connection)
 
     assert not (ERROR_FEED_NAMES & enabled)
-    assert OPTIMIZATION_NAMES <= enabled
+    history = {"list_optimization_runs", "get_optimization_run"}
+    assert OPTIMIZATION_NAMES & enabled == history | {"stop_optimization_run"}
+
+    # History is discoverable through search without expanding the default list.
+    assert not OPTIMIZATION_NAMES.intersection(
+        tool.name for tool in listed_tools(Surface(), enabled)
+    )
+    found = run_search(Surface(read_only=True), enabled, {"group": "optimization"})
+    assert {tool["name"] for tool in found["tools"]} == history

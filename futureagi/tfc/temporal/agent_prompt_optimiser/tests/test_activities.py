@@ -11,6 +11,7 @@ connections are context-local, so the coroutine escapes the test transaction).
 """
 
 import asyncio
+from collections.abc import Callable
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -26,6 +27,9 @@ from simulate.models import (
     AgentPromptOptimiserRun,
     RunTest,
     TestExecution,
+)
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
 )
 from tfc.utils.optimiser_limits import OptimiserSettingsError
 
@@ -92,7 +96,9 @@ def prompt_optimiser_run(organization, workspace):
 
 
 @pytest.fixture
-def activity_env(monkeypatch):
+def activity_env(
+    monkeypatch: pytest.MonkeyPatch, optimization_license: Callable[[bool], None]
+) -> None:
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
     monkeypatch.setattr(
@@ -105,6 +111,26 @@ def activity_env(monkeypatch):
     )
     monkeypatch.setattr(activities, "FixYourAgent", RecordingAgent)
     RecordingAgent.calls = []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("entry", ["setup_run_activity", "run_optimization_activity"])
+def test_simulation_worker_rechecks_license_before_inference(
+    prompt_optimiser_run: AgentPromptOptimiserRun,
+    activity_env: None,
+    optimization_license: Callable[[bool], None],
+    entry: str,
+) -> None:
+    run = prompt_optimiser_run
+    _store_settings(run, "random_search", {"num_variations": 2})
+    optimization_license(False)
+    with pytest.raises(ApplicationError) as caught:
+        asyncio.run(getattr(activities, entry)({"run_id": str(run.id)}))
+    assert caught.value.non_retryable
+    assert caught.value.type == "CapabilityDenied"
+    assert RecordingAgent.calls == []
+    run.refresh_from_db()
+    assert run.status == AgentPromptOptimiserRun.Status.PENDING
 
 
 def _run_activity(run_id: str):

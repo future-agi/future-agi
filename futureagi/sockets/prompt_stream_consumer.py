@@ -33,6 +33,7 @@ from sockets.workspace_access import (
     ORG_2FA_REQUIRED,
     WorkspaceAccessGate,
 )
+from tfc.capabilities.optimization import uses_cloud_optimization_plan
 from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
@@ -610,7 +611,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             return
         if workspace is None:
             return
-        if kind == "improve":
+        if kind == "improve" and uses_cloud_optimization_plan():
             try:
                 await database_sync_to_async(check_ee_feature)(
                     EEFeature.OPTIMIZATION,

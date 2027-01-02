@@ -298,7 +298,7 @@ Turn [production sessions, calls, transcripts or dataset rows](https://docs.futu
 Find a change that fixes the failures, and prove it before it ships.
 
 - **[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)**\*: starts from a failing run and searches for a version of your agent that fixes the failing cases without breaking the passing ones. You decide what it may change (instructions, tools, settings or code) and its limits on cost and reply time. It proves the result on cases it never saw while searching. You read the diff and decide whether to ship it.
-- **[Prompt optimization](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**: improve a prompt on a dataset with GEPA, ProTeGi, PromptWizard, Bayesian search, meta-prompting or random search, and compare every trial with a diff.
+- **[Prompt optimization](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**\*: improve a prompt on a dataset with GEPA, ProTeGi, PromptWizard, Bayesian search, meta-prompting or random search, and compare every trial with a diff.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -390,7 +390,7 @@ Every option, upgrades, air-gapped installs and troubleshooting: [INSTALLATION.m
 
 ## Open source and your data
 
-The core is Apache 2.0. Code in directories named `ee/` is under the [Future AGI Enterprise License](LICENSE-EE). On a self-hosted install, Error Feed, Insights, Instant eval, the Turing and Protect models and Epoch need an Enterprise license key that lists them, and Falcon AI needs an Enterprise plan; the [Enterprise Edition reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition) has the details. Jev evals work in every edition with your own TypeSafe or OpenRouter key. See also [NOTICE](NOTICE).
+The core is Apache 2.0. Code in directories named `ee/` is under the [Future AGI Enterprise License](LICENSE-EE). On a self-hosted install, Error Feed, Insights, Instant eval, Prompt optimization, the Turing and Protect models and Epoch need an Enterprise license key that lists them, and Falcon AI needs an Enterprise plan; the [Enterprise Edition reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition) has the details. Jev evals work in every edition with your own TypeSafe or OpenRouter key. See also [NOTICE](NOTICE).
 
 <a id="telemetry"></a>
 

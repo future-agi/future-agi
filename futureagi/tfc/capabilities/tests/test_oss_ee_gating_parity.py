@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -110,6 +111,7 @@ def _configure_cloud() -> None:
 EXPECTED_ENTERPRISE_LOCKED = frozenset(
     {
         "error_feed",
+        "optimization",
         "falcon_ai",
         "turing_models",
         "protect",
@@ -533,3 +535,56 @@ class TestBackendViewAndMiddlewareEnforcement:
             _snapshot(state=LicenseState.ACTIVE, features=frozenset({feature.value}))
         )
         require_licence_to_turn_on(None, config, self_hosted=[feature])
+
+
+class TestOptimizationPolicy:
+    def test_rest_editor_preserves_job_binding_and_cloud_plan(self) -> None:
+        from model_hub.views.prompt_template import PromptTemplateViewSet
+
+        request = SimpleNamespace(organization=SimpleNamespace(id="org-a"))
+        view: Any = PromptTemplateViewSet()
+        _configure_oss_image()
+        # Only the socket binds live jobs. REST must keep its existing refusal.
+        for action in (view.generate_prompt, view.improve_prompt):
+            response = action(request)
+            assert response.status_code == 503
+            assert response.data["code"] == "prompt_job_unavailable"
+
+        plan = MagicMock()
+        plan.has_feature.return_value = False
+        plan.get_upgrade_cta.return_value = None
+        service.configure(
+            flavor=DeploymentFlavor.CLOUD,
+            location=DeploymentLocation.CLOUD,
+            cloud_plan_resolver=plan,
+        )
+        with pytest.raises(FeatureUnavailable):
+            view.improve_prompt(request)
+        plan.has_feature.assert_called_once_with("org-a", "optimization")
+        assert view.generate_prompt(request).status_code == 503
+
+    def test_cloud_history_keeps_its_plan_check(self) -> None:
+        from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+        from tfc.capabilities.optimization import check_self_hosted_optimization
+
+        plan = MagicMock()
+        plan.has_feature.return_value = False
+        plan.get_upgrade_cta.return_value = None
+        service.configure(
+            flavor=DeploymentFlavor.CLOUD,
+            location=DeploymentLocation.CLOUD,
+            cloud_plan_resolver=plan,
+        )
+        # Simulation never had a Cloud optimization plan gate.
+        check_self_hosted_optimization()
+        check_self_hosted_optimization(activity=True)
+        plan.has_feature.assert_not_called()
+        view = DatasetOptimizationViewSet()
+        view.action = "list"
+        request = SimpleNamespace(organization=SimpleNamespace(id="org-a"))
+        with (
+            patch("rest_framework.views.APIView.initial"),
+            pytest.raises(FeatureUnavailable),
+        ):
+            view.initial(request)
+        plan.has_feature.assert_called_once_with("org-a", "optimization")

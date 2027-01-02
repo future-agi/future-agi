@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -42,6 +43,9 @@ from model_hub.utils.prompt_generate_llm import (
 )
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from sockets.direct_prompt_job import DirectPromptJob
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     workspace_context,
@@ -2349,11 +2353,17 @@ async def test_cloud_gateway_stream_error_fails_closed_without_litellm_escape(
 
 @pytest.mark.django_db(transaction=True)
 def test_analyze_prompt_admits_emits_credits_and_refunds_on_failure(
-    auth_client, organization, workspace, monkeypatch
-):
+    auth_client: Any,
+    organization: Any,
+    workspace: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    optimization_license: Callable[[bool], None],
+) -> None:
     """Prompt Suggestions (analyze-prompt) checks usage, logs APICallLog,
     emits AI credit UsageEvent on success, and refunds on failure."""
     from ee.usage.models.usage import APICallLog
+
+    optimization_license(False)
 
     _clear_provider_env(monkeypatch)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "gw-internal-test-key")

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.db.models import Count, Q
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -38,6 +39,9 @@ from model_hub.views.dataset_version_changes import DatasetVersionChangesView
 from model_hub.views.develop_dataset import (
     DownloadDatasetView,
     GetDatasetsNamesView,
+)
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
 )
 
 
@@ -528,6 +532,7 @@ def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -
     ]
 
 
+@pytest.mark.usefixtures("optimization_license")
 def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack() -> (
     None
 ):

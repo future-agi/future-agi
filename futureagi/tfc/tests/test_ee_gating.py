@@ -153,7 +153,7 @@ class TestCheckEEFeature:
             patch("tfc.ee_gating._try_capability_service", return_value=False),
             patch("tfc.ee_gating.is_oss", return_value=True),
         ):
-            check_ee_feature(EEFeature.OPTIMIZATION)  # unlocked → free off-cloud
+            check_ee_feature(EEFeature.AGENTIC_EVAL)  # unlocked → free off-cloud
 
     @pytest.mark.parametrize(
         "feature",
@@ -166,6 +166,7 @@ class TestCheckEEFeature:
             EEFeature.DATA_MASKING,
             EEFeature.EXTENDED_RETENTION,
             EEFeature.FIX_MY_AGENT,
+            EEFeature.OPTIMIZATION,
         ],
     )
     def test_oss_denies_enterprise_locked_features_in_fallback(self, feature):

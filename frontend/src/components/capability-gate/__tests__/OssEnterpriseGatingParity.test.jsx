@@ -91,6 +91,7 @@ import GuardrailConfigTab from "src/sections/gateway/settings/GuardrailConfigTab
 
 const OSS_LOCKED_IDS = [
   CAPABILITY.ERROR_FEED,
+  CAPABILITY.OPTIMIZATION,
   CAPABILITY.FALCON_AI,
   CAPABILITY.TURING_MODELS,
   CAPABILITY.PROTECT,

@@ -289,6 +289,10 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         c = self.consumer
         with (
             patch(
+                "sockets.prompt_stream_consumer.uses_cloud_optimization_plan",
+                return_value=True,
+            ),
+            patch(
                 "sockets.prompt_stream_consumer.check_ee_feature",
                 side_effect=FeatureUnavailable(
                     EEFeature.OPTIMIZATION, detail="unavailable"

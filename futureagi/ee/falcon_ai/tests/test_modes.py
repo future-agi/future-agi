@@ -272,6 +272,31 @@ def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
     assert len(checked) == len(set(checked))
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+def test_optimization_tools_without_entitlement(
+    monkeypatch: pytest.MonkeyPatch, cloud: bool
+) -> None:
+    def deny(feature: str, **_: object) -> None:
+        raise FeatureUnavailable(feature)
+
+    monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", deny)
+    monkeypatch.setattr(
+        "tfc.capabilities.optimization.uses_cloud_optimization_plan", lambda: cloud
+    )
+    tools = load_tools_for_mode("prompts")
+    existing = {
+        "list_optimization_runs",
+        "get_optimization_run",
+        "stop_optimization_run",
+    }
+    optimization = existing | {"create_optimization_run"}
+    organization = SimpleNamespace(id=uuid.uuid4())
+    names = _names(drop_unentitled_tools(tools, organization))
+
+    assert names & optimization == (set() if cloud else existing)
+    assert not (_names(drop_unentitled_tools(tools, None)) & optimization)
+
+
 def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):
     monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", lambda *_, **__: None)
     names = _names(drop_unentitled_tools(load_tools_for_mode("general"), None))

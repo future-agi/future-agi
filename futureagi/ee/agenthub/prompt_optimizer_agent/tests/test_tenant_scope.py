@@ -25,6 +25,9 @@ from model_hub.tests.test_develop_optimisation_contracts import (
     optimization_payload,
 )
 from model_hub.views.develop_optimiser import DevelopOptimizer
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import clear_workspace_context, workspace_context
 
@@ -116,6 +119,7 @@ def run_feedback(optimization):
 
 
 @pytest.mark.parametrize("media_type", ["image", "audio"])
+@pytest.mark.usefixtures("optimization_license")
 def test_authenticated_feedback_does_not_disclose_foreign_column_type(
     auth_client, neighboring_datasets, media_type
 ):

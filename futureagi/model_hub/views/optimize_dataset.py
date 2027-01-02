@@ -57,6 +57,8 @@ from model_hub.utils.workspace_scope import (
     scoped_column_config_for_identifier,
     scoped_optimize_dataset_queryset,
 )
+from tfc.capabilities.optimization import check_self_hosted_optimization
+from tfc.ee_gating import FeatureUnavailable
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.clickhouse import ClickHouseClientSingleton
@@ -276,6 +278,8 @@ class OptimizedDatasetView(APIView):
                     "Metrics are not accessible for this model."
                 )
 
+            if optimize_type == OptimizeDataset.OptimizeType.TEMPLATE:
+                check_self_hosted_optimization()
             optim_dict = {
                 "name": name,
                 "optimize_type": optimize_type,
@@ -319,6 +323,8 @@ class OptimizedDatasetView(APIView):
             )
         except Http404:
             raise NotFound("AI model not found.") from None
+        except FeatureUnavailable:
+            raise
         except Exception as e:
             logger.error(e)
             return GeneralMethods().internal_server_error_response(str(e))
