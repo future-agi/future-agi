@@ -67,6 +67,12 @@ A2A_BODY_TEMPLATE = (
     '"parts":[{"kind":"text","text":"{{' + A2A_TEXT_VARIABLE + '}}"}]},'
     '"configuration":{"blocking":true}}}'
 )
+A2A_V1_BODY_TEMPLATE = (
+    '{"jsonrpc":"2.0","id":"{{row_id}}","method":"SendMessage","params":{"message":'
+    '{"role":"ROLE_USER","messageId":"{{row_id}}",'
+    '"parts":[{"text":"{{' + A2A_TEXT_VARIABLE + '}}"}]},'
+    '"configuration":{"returnImmediately":false}}}'
+)
 A2A_WAITING_STATES = {
     "submitted",
     "working",
@@ -375,15 +381,27 @@ def _error(code, message, retryable=False):
     return {"code": code, "message": message, "retryable": retryable}
 
 
+def _a2a_task_state(raw) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.upper().startswith("TASK_STATE_"):
+        text = text[len("TASK_STATE_") :]
+    return text.lower()
+
+
+def _is_a2a_text_part(part) -> bool:
+    if not isinstance(part, dict) or not isinstance(part.get("text"), str):
+        return False
+    kind = part.get("kind") if part.get("kind") is not None else part.get("type")
+    return kind in (None, "text")
+
+
 def _a2a_texts(parts):
     return (
-        [
-            part["text"]
-            for part in parts
-            if isinstance(part, dict)
-            and (part.get("kind") or part.get("type")) == "text"
-            and isinstance(part.get("text"), str)
-        ]
+        [part["text"] for part in parts if _is_a2a_text_part(part)]
         if isinstance(parts, list)
         else []
     )
@@ -413,12 +431,19 @@ def a2a_reply_text(payload):
             "a2a_error",
             f"The agent answered with A2A error{code}. Check the agent and its settings, then Retry this row.",
         )
-    result = payload.get("result")
-    if not isinstance(result, dict):
+    raw_result = payload.get("result")
+    if not isinstance(raw_result, dict):
         return None, reply
+    # A2A 1.0 SendMessageResponse wraps the result in `task` or `message`.
+    if isinstance(raw_result.get("task"), dict):
+        result = raw_result["task"]
+    elif isinstance(raw_result.get("message"), dict):
+        result = raw_result["message"]
+    else:
+        result = raw_result
     if result.get("kind") == "task" or "status" in result:
         status = result.get("status") if isinstance(result.get("status"), dict) else {}
-        state = status.get("state") if isinstance(status.get("state"), str) else None
+        state = _a2a_task_state(status.get("state"))
         if state in A2A_WAITING_STATES:
             return None, _error(
                 "a2a_unfinished",

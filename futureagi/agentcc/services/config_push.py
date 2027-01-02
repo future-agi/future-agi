@@ -3748,6 +3748,15 @@ def _section_present(section, names):
     return sorted(names & section.keys()) if isinstance(section, dict) else []
 
 
+def managed_rollouts(routing):
+    """The rollouts in ``routing`` whose candidate carries managed model settings."""
+    return {
+        key: routing[key]
+        for key in _section_present(routing, _ROLLOUT_INPUTS)
+        if _section_present(routing[key], _ROLLOUT_MANAGED_INPUTS)
+    }
+
+
 def _managed_models_enabled(config):
     """True when managed models are always on (hosted) or opted in by config/rollout."""
     from agentcc.services.managed_models_default import hosted_managed_models_deployment

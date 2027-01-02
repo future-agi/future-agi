@@ -469,14 +469,20 @@ def native_graph_plan(native, snapshot, *, workspace=None):
 
     visit(native.graph_version_id)
     topology = topologies[str(native.graph_version_id)]
-    emitting = {
+    legacy_emitting = {
         str(node.id)
         for node in topology.nodes.values()
         if node.ref_graph_version_id
         or (
-            node.node_template_id
+            node.node_template is not None
             and node.node_template.name in {"llm_prompt", "deterministic_text"}
         )
+    }
+    emitting = legacy_emitting or {
+        str(node.id)
+        for node in topology.nodes.values()
+        if node.node_template is not None
+        and node.node_template.name in {"http_request", "code_execution"}
     }
     columns = list(
         native.experiment_dataset.columns.filter(

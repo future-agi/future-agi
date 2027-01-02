@@ -12,6 +12,8 @@ import { dashboardRoutes } from "./dashboard";
 import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
+import ServiceUnavailable from "src/auth/guard/service-unavailable";
+import TooManyRequests from "src/auth/guard/too-many-requests";
 import { SplashScreen } from "src/components/loading-screen";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
@@ -20,8 +22,10 @@ import {
 } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { readStoredRedirectUrl } from "src/sections/omega/shell/products";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
@@ -71,7 +75,16 @@ function ConsoleAliasRedirect() {
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user, authenticated } = useAuthContext();
+  const {
+    user,
+    authenticated,
+    unauthenticated,
+    loading: authLoading,
+    startupWait,
+    startupUnavailable,
+    retryStartup,
+    initialize,
+  } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const location = useLocation();
   const {
@@ -114,6 +127,14 @@ export default function Router() {
     !isValidationDone()
   ) {
     rootTarget = paths.ossSetup;
+  } else if (
+    unauthenticated &&
+    !resolvePostLoginTarget(readStoredRedirectUrl(), { isOSS })
+  ) {
+    // Signed-out visits to "/" go directly to sign-in instead of bouncing
+    // through a default dashboard route that would synthesize a returnTo param
+    // and override the user's remembered last-opened product section.
+    rootTarget = paths.auth.jwt.login;
   }
 
   // Stable between renders, so the GA binding below only rebinds when the
@@ -122,11 +143,20 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: omegaPending ? (
-          <SplashScreen />
-        ) : (
-          <Navigate to={rootTarget} replace />
-        ),
+        element:
+          authLoading && startupWait ? (
+            <TooManyRequests waitMs={startupWait} />
+          ) : authLoading && startupUnavailable ? (
+            <ServiceUnavailable
+              waitMs={startupUnavailable.waitMs}
+              retrying={startupUnavailable.retrying}
+              onRetry={retryStartup || initialize}
+            />
+          ) : omegaPending || Boolean(authLoading) ? (
+            <SplashScreen />
+          ) : (
+            <Navigate to={rootTarget} replace />
+          ),
       },
       {
         path: paths.ossSetup,
@@ -245,7 +275,17 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
+    [
+      authLoading,
+      startupWait,
+      startupUnavailable,
+      retryStartup,
+      initialize,
+      omegaPending,
+      rootTarget,
+      dashboardRoutesArray,
+      omegaEnabled,
+    ],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);
@@ -269,8 +309,16 @@ export default function Router() {
   // provisional deployment mode safely, so it paints without waiting on the API.
   // Sign-up waits in OssSetupGuard. Held here, the page would be taken away and
   // mounted anew at every failed answer, and would ask again each time.
+  // Root startup 429/5xx recovery must also bypass this splash guard so
+  // TooManyRequests / ServiceUnavailable still paint if deployment-info is slow
+  // or failing at the same time.
+  const isRootStartupRecovery =
+    location.pathname === "/" &&
+    Boolean(authLoading) &&
+    Boolean(startupWait || startupUnavailable);
   if (
     isDeploymentModeLoading &&
+    !isRootStartupRecovery &&
     location.pathname !== paths.auth.jwt.login &&
     location.pathname !== paths.auth.jwt.register &&
     location.pathname.replace(/\/+$/, "") !== "/auth/jwt/unlock-account"

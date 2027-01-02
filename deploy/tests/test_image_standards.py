@@ -480,8 +480,12 @@ VARIANT_ARGS = (
     "NLTK_DATA_PROFILE",
 )
 # The groups that were base dependencies before the image-size split, so the
-# default variant ships what earlier releases did, and pii (Presidio).
-STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii"
+# default variant ships what earlier releases did, pii (Presidio), and
+# prompt-opt (Optuna, GEPA).
+STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii,prompt-opt"
+# Slim keeps only the lightweight prompt-opt group so Standalone supports all
+# prompt optimization algorithms out of the box.
+SLIM_EXTRAS = "prompt-opt"
 
 
 def resolve_variant(**env: str) -> subprocess.CompletedProcess:
@@ -535,7 +539,7 @@ class BackendVariants(unittest.TestCase):
             resolved(IMAGE_VARIANT="slim"),
             {
                 "IMAGE_VARIANT": "slim",
-                "EXTRAS": "",
+                "EXTRAS": SLIM_EXTRAS,
                 "FFMPEG_FLAVOR": "minimal",
                 "WITH_GIT": "false",
                 "WITH_UV": "false",
@@ -549,6 +553,7 @@ class BackendVariants(unittest.TestCase):
         got = resolved(IMAGE_VARIANT="slim", EXTRAS="sandbox", WITH_GIT="true")
         self.assertEqual((got["EXTRAS"], got["WITH_GIT"]), ("sandbox", "true"))
         self.assertEqual(got["WITH_UV"], "false")  # the rest keep slim's value
+        self.assertEqual(resolved(IMAGE_VARIANT="slim", EXTRAS="none")["EXTRAS"], "")
         got = resolved(EXTRAS="none", WITH_UV="false", FFMPEG_FLAVOR="none")
         self.assertEqual(
             (got["EXTRAS"], got["WITH_UV"], got["FFMPEG_FLAVOR"]), ("", "false", "none")
@@ -615,6 +620,25 @@ class BackendVariants(unittest.TestCase):
             imported = {name.strip() for name in probe.split(",")}
             with self.subTest(path=path.name):
                 self.assertLessEqual(set(smoke.EXTRA_MODULES["pii"]), imported)
+
+    def test_every_image_check_imports_prompt_opt_packages(self):
+        smoke = _load_module(ROOT / "futureagi" / "docker" / "runtime_smoke.py")
+        prompt_opt = set(smoke.EXTRA_MODULES["prompt-opt"])
+        self.assertEqual(prompt_opt, {"optuna", "gepa"})
+        self.assertLessEqual(
+            set(SLIM_EXTRAS.split(",")), set(STANDARD_EXTRAS.split(","))
+        )
+        for path in (
+            WORKFLOWS / "release-images.yml",
+            ROOT / "scripts" / "verify-image-contents.sh",
+        ):
+            text = path.read_text(encoding="utf-8")
+            (standard_probe,) = re.findall(r'"import (daytona, [a-z0-9_, ]+)"', text)
+            (slim_probe,) = re.findall(r'"import (optuna, [a-z0-9_, ]+)"', text)
+            for variant, probe in (("standard", standard_probe), ("slim", slim_probe)):
+                imported = {name.strip() for name in probe.split(",")}
+                with self.subTest(path=path.name, variant=variant):
+                    self.assertLessEqual(prompt_opt, imported)
 
     def test_ffmpeg_stages_match_the_variant_defaults(self):
         # FROM picks the ffmpeg stage before any RUN could source the script.
@@ -1150,7 +1174,7 @@ class RuntimeSmoke(unittest.TestCase):
         extras = {m for group in self.smoke.EXTRA_MODULES.values() for m in group}
 
         code, out = self.run_smoke(
-            resolved(IMAGE_VARIANT="slim"),
+            resolved(IMAGE_VARIANT="slim", EXTRAS="none"),
             missing={*extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
         )
 
@@ -1159,6 +1183,36 @@ class RuntimeSmoke(unittest.TestCase):
             self.docs, ["servicecontrol.v1", "cloudcommerceprocurement.v1"]
         )
         self.assertEqual(self.resources, list(self.smoke.NLTK_RESOURCES))
+
+    def test_a_slim_runtime_requires_only_prompt_opt_extra(self):
+        self.tool("ffprobe")
+        self.tool("ffmpeg", MP3_ENCODERS)
+        slim_groups = set(SLIM_EXTRAS.split(","))
+        non_slim_extras = {
+            m
+            for group, modules in self.smoke.EXTRA_MODULES.items()
+            if group not in slim_groups
+            for m in modules
+        }
+
+        code, out = self.run_smoke(
+            resolved(IMAGE_VARIANT="slim"),
+            missing={*non_slim_extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
+        )
+
+        self.assertEqual((code, out), (0, "runtime smoke test: OK\n"))
+        self.assertEqual(
+            self.docs, ["servicecontrol.v1", "cloudcommerceprocurement.v1"]
+        )
+        self.assertEqual(self.resources, list(self.smoke.NLTK_RESOURCES))
+        for variant in ("standard", "slim"):
+            with self.subTest(variant=variant):
+                code, _ = self.run_smoke(
+                    resolved(IMAGE_VARIANT=variant),
+                    missing={"optuna", "gepa"},
+                )
+                self.assertIn("import optuna: ModuleNotFoundError", code)
+                self.assertIn("import gepa: ModuleNotFoundError", code)
 
     def test_every_missing_piece_is_reported_and_fails_the_build(self):
         self.tool("git")
@@ -1508,6 +1562,7 @@ fi
 case "$*" in
   *"org.opencontainers.image.version"*) printf '%s|\n' "${FAKE_LABEL+version=$FAKE_LABEL}"; exit 0 ;;
   *presidio_analyzer*) [ "$FAKE_VARIANT" = standard ] && [ "${MISSING_PII:-}" != yes ]; exit $? ;;
+  *"import optuna, gepa"*) [ "${MISSING_PROMPT_OPT:-}" != yes ]; exit $? ;;
   *"command -v uv"*|*"command -v git"*|*"git --version"*|*"import daytona"*|*omw-1.4*|*get_static_doc*)
     [ "$FAKE_VARIANT" = standard ]; exit $? ;;
   *'test "$SERVICE_VERSION"'*) [ "$FAKE_VERSION" = "${13}" ]; exit $? ;;
@@ -1766,7 +1821,17 @@ exit 0
                 self.assertEqual(proc.returncode, 0, proc.stdout)
                 self.assertIn("(slim variant)", proc.stdout)
                 self.assertIn("PASS: No uv in the runtime image", proc.stdout)
+                self.assertIn("PASS: Has prompt optimization packages", proc.stdout)
                 self.assertNotIn("Has uv", proc.stdout)
+
+    def test_a_slim_tag_without_prompt_opt_fails(self):
+        proc = self.run_script(
+            "futureagi/future-agi:v2.0.0-slim",
+            version="v2.0.0",
+            MISSING_PROMPT_OPT="yes",
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL: Has prompt optimization packages", proc.stdout)
 
     def test_a_slim_image_checked_as_standard_fails(self):
         proc = self.run_script(
@@ -3232,6 +3297,7 @@ class Workflows(unittest.TestCase):
             self.assertIn(probe, default["verify-command"])
         self.assertEqual(slim["tag-suffix"], "-slim")
         self.assertEqual(slim["build-args"].split(), ["IMAGE_VARIANT=slim"])
+        self.assertIn("import optuna, gepa", slim["verify-command"])
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],

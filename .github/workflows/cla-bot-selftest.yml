@@ -1,0 +1,34 @@
+name: CLA bot self-test
+
+on:
+  pull_request:
+    paths:
+      - ".github/scripts/cla-bot.mjs"
+      - ".github/scripts/cla-bot.test.mjs"
+      - ".github/workflows/cla.yml"
+      - ".github/workflows/cla-bot-selftest.yml"
+      - "CLA.md"
+      - "CONTRIBUTING.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cla-bot-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The major version actions/github-script runs the script on.
+          node-version: "24"
+          package-manager-cache: false
+      - name: CLA bot tests
+        run: node --test .github/scripts/cla-bot.test.mjs

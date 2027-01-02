@@ -134,7 +134,7 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
 
     const summaryRows = buildPlatformSummaryRateRows(customPricing);
     expect(
-      summaryRows.find((r) => r.key === "sandboxes_deployments")?.rate,
+      summaryRows.find((r) => r.key === "sandbox_standard")?.rate,
     ).toBe("$0.06/vCPU-hr + $0.02/GiB-hr");
     expect(
       summaryRows.find((r) => r.key === "rl_environments")?.rule,

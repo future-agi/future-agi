@@ -1,4 +1,4 @@
-import { Box, Button, Link, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import Image from "src/components/image";
@@ -82,27 +82,18 @@ const VideoContent = ({
           >
             {buttonTitle}
           </Button>
-          <Link
-            underline="none"
+          <Button
+            component="a"
             href={viewDocLink}
             target="_blank"
-            variant="s2"
-            fontWeight={"fontWeightMedium"}
-            color="primary.main"
+            rel="noopener noreferrer"
+            color="primary"
+            variant="outlined"
+            size="small"
             onClick={onViewDocsLinkClick ? onViewDocsLinkClick : () => {}}
-            sx={{
-              border: "1px solid",
-              borderColor: "primary.main",
-              borderRadius: "8px",
-              padding: "6px 24px",
-              minHeight: "30px",
-              "&:hover": {
-                color: "primary.dark",
-              },
-            }}
           >
             {linkTitle}
-          </Link>
+          </Button>
         </Box>
       </Box>
     </Box>

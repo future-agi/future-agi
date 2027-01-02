@@ -365,12 +365,15 @@ describe("PricingPage", () => {
 
     const rateTable = await screen.findByTestId("platform-rate-card-table");
     expect(rateTable).toHaveTextContent("RL Environments & Simulate");
+    expect(rateTable).toHaveTextContent("$0.0014/vCPU-hr + $0.0011/GiB-hr");
+    expect(rateTable).toHaveTextContent("$0.0045/vCPU-hr + $0.0020/GiB-hr");
+    expect(rateTable).toHaveTextContent("$0.03/vCPU-hr + $0.008/GiB-hr");
     expect(rateTable).toHaveTextContent(
       "Active sandbox compute + model credits + Evals",
     );
     const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
     expect(rlRow).toHaveTextContent(
-      "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
+      "Active sandbox time ($0.0014/vCPU-hr + $0.0011/GiB-hr) + model credits + Evals",
     );
     expect(rlRow).toHaveTextContent(
       "Text simulation is also priced per token, voice has no extra fee",

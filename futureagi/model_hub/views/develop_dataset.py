@@ -267,6 +267,10 @@ from model_hub.services.dataset_append_lock import (
     lock_dataset_for_append,
 )
 from model_hub.services.dataset_collab_translate import role as column_role
+from model_hub.services.dataset_config_copy import (
+    active_file_import_refusal,
+    copy_dataset_config,
+)
 from model_hub.services.dataset_grid_rows import (
     REFRESHED_STATUSES,
     apply_grid_filter,
@@ -1543,6 +1547,11 @@ class CloneDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Dataset not found")
+
+            refusal = active_file_import_refusal(source_dataset)
+            if refusal is not None:
+                return refusal
+
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=_request_organization(request),
@@ -1592,12 +1601,19 @@ class CloneDatasetView(APIView):
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            if source_dataset.dataset_config.get("eval_recommendations", None) is None:
-                get_recommendations(source_dataset)
-
             new_dataset = self._write_copy(
                 request, source_dataset, new_dataset_name, source_rows
             )
+            if new_dataset.dataset_config.get("eval_recommendations") is None:
+                try:
+                    get_recommendations(new_dataset)
+                except Exception as exc:  # noqa: BLE001 - the clone is already saved
+                    logger.warning(
+                        "dataset_clone_recommendations_failed",
+                        dataset_id=str(new_dataset.id),
+                        error_type=type(exc).__name__,
+                    )
+
             return self._gm.success_response(
                 {
                     "message": "Dataset cloned successfully",
@@ -1625,7 +1641,7 @@ class CloneDatasetView(APIView):
                 organization=_request_organization(request),
                 workspace=getattr(request, "workspace", None),
                 model_type=source_dataset.model_type,
-                dataset_config=source_dataset.dataset_config,
+                dataset_config=copy_dataset_config(source_dataset.dataset_config),
                 user=request.user,
             )
 
@@ -7510,13 +7526,11 @@ class UpdateCellValueView(APIView):
                     if not isinstance(new_value, str):
                         new_value = self._convert_to_base64(request)
 
-                    # Handle empty image value
+                    # Reject failed conversion after the explicit clear check.
                     if not new_value or (
                         isinstance(new_value, str) and new_value.strip() == ""
                     ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                        return self._gm.bad_request("Invalid image value")
                     else:
                         image_key = f"images/{dataset_id}/{uuid.uuid4()}"
                         image_url = upload_image_to_s3(
@@ -7530,10 +7544,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request("Invalid image value")
 
             elif column_data_type == DataTypeChoices.AUDIO.value:
@@ -7575,23 +7585,19 @@ class UpdateCellValueView(APIView):
                         if not isinstance(value_infos, dict):
                             value_infos = {}
                         value_infos["audio_url"] = audio_url
-                        cell.value_infos = json.dumps(value_infos)
-                        cell.status = CellStatus.PASS.value
-                        cell.value = audio_url
                         if duration:
                             existing_metadata["audio_duration_seconds"] = float(
                                 duration
                             )
                         else:
                             existing_metadata.pop("audio_duration_seconds", None)
+                        cell.value_infos = json.dumps(value_infos)
+                        cell.status = CellStatus.PASS.value
+                        cell.value = audio_url
                         cell.column_metadata = existing_metadata
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request(str(e))
 
             elif column_data_type == DataTypeChoices.DOCUMENT.value:
@@ -7601,13 +7607,11 @@ class UpdateCellValueView(APIView):
                     new_value = self._convert_file_to_base64(request)
                     logger.info("GOT DOCUMENT BASE64")
 
-                    # Handle empty document value
+                    # Keep the saved document when path conversion fails.
                     if not new_value or (
                         isinstance(new_value, str) and new_value.strip() == ""
                     ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                        return self._gm.bad_request(get_error_message("INVALID_URL"))
                     else:
                         doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
                         doc_url = upload_document_to_s3(
@@ -7628,10 +7632,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request(str(e))
 
             elif column_data_type == DataTypeChoices.IMAGES.value:
@@ -7675,10 +7675,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR uploading images: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request("Invalid images value")
 
             else:
@@ -15599,6 +15595,10 @@ class DuplicateDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Dataset not found")
+
+            refusal = active_file_import_refusal(source_dataset)
+            if refusal is not None:
+                return refusal
 
             if selected_all_rows:
                 source_rows = shown_rows(

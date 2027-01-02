@@ -20,9 +20,15 @@ from agentcc.services import mcp_credentials as vault
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
 from agentcc.services.gateway_admin import mcp_probe as gateway_probe
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.tests.test_managed_credits_key_scope import (
+    DENIED_TOOL_CALLERS,
+    _denied_tool_client,
+    _key_client,
+)
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.integration, pytest.mark.api, pytest.mark.django_db]
 
@@ -322,18 +328,17 @@ def test_create_rejects_mask_ciphertext_and_unknown_server():
         assert resp_mask.status_code == 400
 
 
-def test_use_managed_revokes_fagi_credential_and_rejects_non_managed():
-    org, _, _, client = _make_org_and_client()
-    _seed_mcp_config(
-        org,
-        servers={},
-        managed_tools={"enabled": True, "credentials": {}},
-    )
+@pytest.fixture(params=[Level.OWNER, Level.ADMIN])
+def managed_credential(request):
+    level = request.param
+    role = Level.LEVEL_TO_ORG_STRING[level]
+    org, ws, admin, client = _make_org_and_client(role, level)
+    _seed_mcp_config(org, managed_tools={"enabled": True, "credentials": {}})
     with (
-        patch("agentcc.services.config_push.push_org_config", return_value=True),
+        patch.object(config_push, "push_org_config", return_value=True) as push,
         patch(
             "agentcc.services.gateway_admin.mcp_credentials.purge", return_value=True
-        ),
+        ) as purge,
     ):
         created = client.post(
             CREDENTIALS_URL,
@@ -341,22 +346,60 @@ def test_use_managed_revokes_fagi_credential_and_rejects_non_managed():
             format="json",
         )
         assert created.status_code == 201, created.content
-        cred_id = created.json()["result"]["id"]
+        client.stop_workspace_injection()
+        push.reset_mock()
+        purge.reset_mock()
+        yield org, ws, admin, created.json()["result"]["id"], push, purge
 
-        moved = client.post(
+
+@pytest.mark.parametrize("caller", DENIED_TOOL_CALLERS)
+def test_use_managed_refusal_keeps_credential_and_config(managed_credential, caller):
+    org, ws, admin, cred_id, push, purge = managed_credential
+    client, code = _denied_tool_client(admin, ws, caller)
+    versions = AgentccOrgConfig._base_manager.filter(organization=org).order_by("pk")
+    before = list(versions.values())
+    credentials = AgentccMCPCredential._base_manager.filter(pk=cred_id)
+    original = credentials.values().get()
+    assert original["status"] == AgentccMCPCredential.Status.ACTIVE
+
+    with patch.object(vault, "use_managed", wraps=vault.use_managed) as move:
+        response = client.post(
             f"{CREDENTIALS_URL}fagi.web/use-managed/", {}, format="json"
         )
-        assert moved.status_code == 200, moved.content
-        result = moved.json()["result"]
-        assert result["server_id"] == "fagi.web"
-        assert cred_id in result["revoked"]
-        assert (
-            AgentccMCPCredential.objects.get(pk=cred_id).status
-            == AgentccMCPCredential.Status.REVOKED
-        )
 
-        bad = client.post(f"{CREDENTIALS_URL}github/use-managed/", {}, format="json")
-        assert bad.status_code == 400
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == code
+    move.assert_not_called()
+    assert credentials.values().get() == original
+    assert list(versions.values()) == before
+    push.assert_not_called()
+    purge.assert_not_called()
+
+
+@pytest.mark.parametrize("credential", ["session", "system"])
+def test_use_managed_revokes_fagi_credential_and_rejects_non_managed(
+    managed_credential, credential
+):
+    org, ws, admin, cred_id, _, _ = managed_credential
+    if credential == "session":
+        client = sign_in(admin, workspace=ws)
+    else:
+        client = _key_client(None, ws, kind="system")
+
+    moved = client.post(f"{CREDENTIALS_URL}fagi.web/use-managed/", {}, format="json")
+    assert moved.status_code == 200, moved.content
+    result = moved.json()["result"]
+    assert result["server_id"] == "fagi.web"
+    assert cred_id in result["revoked"]
+    assert (
+        AgentccMCPCredential.objects.get(pk=cred_id).status
+        == AgentccMCPCredential.Status.REVOKED
+    )
+    active = AgentccOrgConfig.no_workspace_objects.get(organization=org, is_active=True)
+    assert "fagi.web" not in active.mcp["managed_tools"]["credentials"]
+
+    bad = client.post(f"{CREDENTIALS_URL}github/use-managed/", {}, format="json")
+    assert bad.status_code == 400
 
 
 def test_probe_with_vault_credential_origin_binding_and_errors():

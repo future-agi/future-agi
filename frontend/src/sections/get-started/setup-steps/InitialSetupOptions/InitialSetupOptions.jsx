@@ -2,7 +2,7 @@ import { Box, Typography } from "@mui/material";
 import React, { useMemo } from "react";
 import BottomAction from "./BottomAction";
 import PropTypes from "prop-types";
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { menuesConstant } from "../../constant";
 import CreateFirstDataset from "./CreateFirstDataset";
 import CreateFirstEvaluation from "./CreateFirstEvaluation";
@@ -75,9 +75,8 @@ const InitialSetupOptions = ({
       <Box
         sx={{
           flex: 1,
-          // Without the bottom bar, a step's own button gets the same space
-          // below it as the step has on top.
-          padding: bottomAction ? "16px 16px 0px" : "16px",
+          // Give every step uniform padding around its content above the bottom bar.
+          padding: "16px",
           width: "100%",
         }}
       >
@@ -91,10 +90,11 @@ const InitialSetupOptions = ({
               color: "status.success.fg",
             }}
           >
-            <SvgColor
+            <Iconify
               aria-hidden
               width={14}
-              src="/assets/icons/navbar/ic_evaluate.svg"
+              icon="solar:check-circle-linear"
+              data-testid="step-done-check-icon"
             />
             <Typography
               variant="s2"

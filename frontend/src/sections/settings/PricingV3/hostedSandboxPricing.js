@@ -6,7 +6,7 @@
  *   Enterprise (Custom).
  * - One-time credits only: 10 credits ($10) at signup + 10 ($10) on card verify
  *   (1 credit = $1; zero recurring monthly credit grants).
- * - Active-only Sandbox/Deployment compute ($0.03/vCPU-h + $0.008/GiB-h;
+ * - Active-only Standard and Performance sandboxes (separate deployment rates;
  *   $0 paused/hibernated/approval-wait) + 9 GPU tiers (T4 $0.50 -> B200 $6.49).
  * - AI Gateway 0.0% model markup + optional Log Storage toggle + Managed MCP.
  * - Living Memory: $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
@@ -17,11 +17,16 @@ import {
   resolvePlanIntervalQuote,
 } from "./pricingV2Catalog";
 
+import {
+  COMPUTE_DIMENSIONS,
+  SANDBOX_COMPUTE_TIERS,
+  sandboxComputeTier,
+} from "./sandboxCompute";
+
+export { SANDBOX_COMPUTE_TIERS };
+
 export const HOSTED_SANDBOX_RATES = Object.freeze({
-  cpuUsdPerVcpuHour: 0.03,
-  cpuUsdPerVcpuSecond: 0.00000833,
-  ramUsdPerGibHour: 0.008,
-  ramUsdPerGibSecond: 0.00000222,
+  ...SANDBOX_COMPUTE_TIERS.standard,
   egressUsdPerGb: 0.09,
   egressPremiumUsdPerGb: 0.16,
   egressFreeGbDev: 1,
@@ -43,7 +48,6 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   warmClaimP50Ms: 81.49,
   referenceContainerVcpus: 2,
   referenceContainerRamGib: 4,
-  referenceContainerHourUsd: 0.092,
 });
 
 export const UNIFIED_PLANS = Object.freeze({
@@ -527,22 +531,30 @@ export const HOSTED_SANDBOX_PLANS = UNIFIED_PLANS;
 export const HOSTED_SANDBOX_PLAN_LIST = UNIFIED_PLAN_LIST;
 export const HOSTED_SANDBOX_ENTERPRISE_PLAN = UNIFIED_PLANS.enterprise;
 
-export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
-  Object.freeze({
-    key: "cpu",
-    label: "Sandbox & Deployment CPU",
-    rateDisplay: "$0.03 / vCPU-hour",
-    perSecondDisplay: "$0.00000833 / vCPU-s",
-    allowanceDisplay:
-      "Active-only ($0 paused / approval-wait) · covered by signup credits or plan minimum",
-  }),
-  Object.freeze({
-    key: "ram",
-    label: "Sandbox & Deployment RAM",
-    rateDisplay: "$0.008 / GiB-hour",
-    perSecondDisplay: "$0.00000222 / GiB-s",
-    allowanceDisplay: "Active-only ($0.092/hr for 2 vCPU / 4 GiB) · $0 paused",
-  }),
+export function formatComputeRate(value) {
+  return value.toFixed(4).replace(/(\.\d{2})00$/, "$1");
+}
+
+export function sandboxComputeDimensions(tiers) {
+  return tiers.flatMap((tier) => [
+    Object.freeze({
+      key: `${tier.id}_cpu`,
+      label: `${tier.label} sandbox CPU`,
+      rateDisplay: `$${formatComputeRate(tier.cpuUsdPerVcpuHour)} / vCPU-hour`,
+      perSecondDisplay: `$${tier.cpuUsdPerVcpuSecond.toFixed(8)} / vCPU-s`,
+      allowanceDisplay: "Active seconds only · $0 paused or waiting for approval",
+    }),
+    Object.freeze({
+      key: `${tier.id}_ram`,
+      label: `${tier.label} sandbox RAM`,
+      rateDisplay: `$${formatComputeRate(tier.ramUsdPerGibHour)} / GiB-hour`,
+      perSecondDisplay: `$${tier.ramUsdPerGibSecond.toFixed(8)} / GiB-s`,
+      allowanceDisplay: "Shared compute allowance with deployments",
+    }),
+  ]);
+}
+
+export const SANDBOX_DATA_DIMENSIONS = Object.freeze([
   Object.freeze({
     key: "egress",
     label: "Outbound Egress",
@@ -558,6 +570,11 @@ export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
     allowanceDisplay:
       "First 5 GB volumes + 1 GB Kept Files (datasets/KB/prompts) free",
   }),
+]);
+
+export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
+  ...sandboxComputeDimensions(Object.values(SANDBOX_COMPUTE_TIERS)),
+  ...SANDBOX_DATA_DIMENSIONS,
 ]);
 
 export const HOSTED_SANDBOX_EXTRA_DIMENSIONS = Object.freeze([
@@ -791,6 +808,45 @@ export function getEgressFreeGbForPlan(plan = "developer") {
   return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.developer;
 }
 
+// Mixed usage is keyed by catalog dimension. Single-tier estimates use the
+// same path, with the selected sandbox tier as the only populated dimension pair.
+function monthlyComputeCost(usage) {
+  let freeCpu = 10;
+  let freeRam = 20;
+  let cpuUsd = 0;
+  let ramUsd = 0;
+  let gibHours = 0;
+
+  // Catalog order determines which rates apply after each pool runs out.
+  for (const key of ["sandbox_standard", "sandbox_performance", "deployments"]) {
+    const [cpuKey, ramKey] = COMPUTE_DIMENSIONS[key];
+    const cpu = nonNegative(usage[cpuKey]);
+    const ram = nonNegative(usage[ramKey]);
+    const rates = COMPUTE_RATES[key];
+    cpuUsd += Math.max(0, cpu - freeCpu) * rates.cpuUsdPerVcpuHour;
+    ramUsd += Math.max(0, ram - freeRam) * rates.ramUsdPerGibHour;
+    freeCpu = Math.max(0, freeCpu - cpu);
+    freeRam = Math.max(0, freeRam - ram);
+    gibHours += ram;
+  }
+  return { cpuUsd: roundUsd(cpuUsd), ramUsd: roundUsd(ramUsd), gibHours };
+}
+
+const COMPUTE_RATES = {
+  sandbox_standard: SANDBOX_COMPUTE_TIERS.standard,
+  sandbox_performance: SANDBOX_COMPUTE_TIERS.performance,
+  deployments: {
+    cpuUsdPerVcpuHour: DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour,
+    ramUsdPerGibHour: DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour,
+  },
+};
+
+function singleTierUsage(computeTier, vcpuHours, gibHours) {
+  const tier = sandboxComputeTier(computeTier);
+  const [cpu, ram] = COMPUTE_DIMENSIONS[`sandbox_${tier.id}`];
+  return { [cpu]: vcpuHours, [ram]: gibHours };
+}
+
 /**
  * Calculate metered hosted sandbox spend in USD after monthly free allowances.
  */
@@ -800,13 +856,10 @@ export function calculateHostedSandboxCost({
   egressGb = 0,
   storageGbMonths = 0,
   plan = "developer",
+  computeTier = "standard",
+  computeUsage = singleTierUsage(computeTier, vcpuHours, gibHours),
 } = {}) {
-  const cpuUsd = roundUsd(
-    nonNegative(vcpuHours) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour,
-  );
-  const ramUsd = roundUsd(
-    nonNegative(gibHours) * HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
-  );
+  const { cpuUsd, ramUsd } = monthlyComputeCost(computeUsage);
   const billableEgress = Math.max(
     0,
     nonNegative(egressGb) - getEgressFreeGbForPlan(plan),
@@ -833,11 +886,12 @@ export function calculateHostedSandboxCost({
 /**
  * Estimate hourly compute USD for a container shape (vCPUs + memory in MiB).
  */
-export function estimateSandboxSizeHourlyUsd(cpus, memoryMb) {
+export function estimateSandboxSizeHourlyUsd(cpus, memoryMb, computeTier = "standard") {
+  const rates = sandboxComputeTier(computeTier);
   const gib = nonNegative(memoryMb) / 1024;
   return roundUsd(
-    nonNegative(cpus) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour +
-      gib * HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
+    nonNegative(cpus) * rates.cpuUsdPerVcpuHour +
+      gib * rates.ramUsdPerGibHour,
   );
 }
 
@@ -905,7 +959,7 @@ function cents(value) {
  * Estimate a month of eligible platform usage at Unified V2 list rates and
  * recommend the cheapest plan whose usage minimum covers it.
  *
- * - Compute: active vCPU-hours × $0.03 + (vCPU-hours × 2 GiB) × $0.008.
+ * - Compute: active vCPU-hours plus 2 GiB per vCPU at the selected tier.
  *   Paused / hibernated / approval-wait time is $0 and is not entered here.
  * - GPU: active GPU-hours × tier rate (T4 $0.50 → B200 $6.49).
  * - Gateway logs: GB × $0 (ZDR off) / $0.50 (raw) / $1.00 (indexed).
@@ -918,7 +972,13 @@ function cents(value) {
  * minimum; Enterprise (Custom) is suggested once usage reaches $2,500/mo.
  */
 export function estimateMonthlySpend({
+  computeTier = "standard",
   vcpuHours = 0,
+  computeUsage = singleTierUsage(
+    computeTier,
+    vcpuHours,
+    nonNegative(vcpuHours) * ESTIMATOR_ASSUMPTIONS.gibPerVcpu,
+  ),
   gpuTierId = "none",
   gpuHours = 0,
   logMode = "off",
@@ -928,10 +988,7 @@ export function estimateMonthlySpend({
   memoryIngestMTokens = 0,
   annual = false,
 } = {}) {
-  const vcpuH = nonNegative(vcpuHours);
-  const gibH = vcpuH * ESTIMATOR_ASSUMPTIONS.gibPerVcpu;
-  const cpuUsd = cents(vcpuH * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour);
-  const ramUsd = cents(gibH * HOSTED_SANDBOX_RATES.ramUsdPerGibHour);
+  const { cpuUsd, ramUsd, gibHours } = monthlyComputeCost(computeUsage);
   const computeUsd = cents(cpuUsd + ramUsd);
 
   const gpuTier = SANDBOX_GPU_TIERS.find((g) => g.id === gpuTierId) || null;
@@ -983,7 +1040,7 @@ export function estimateMonthlySpend({
   const billedUsd = cents(Math.max(planMinimumUsd, totalUsd));
   return {
     lines: { cpuUsd, ramUsd, computeUsd, gpuUsd, logsUsd, mcpUsd, memoryUsd },
-    gibHours: gibH,
+    gibHours,
     billableMcpK,
     totalUsd,
     recommendedPlanKey,
@@ -1232,7 +1289,7 @@ export const OBSERVE_RATE_ROWS = Object.freeze([
   Object.freeze({
     label: "Simulation (Text & Voice)",
     rate: "Sandbox + model credits",
-    note: "Active sandbox compute ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
+    note: "Active Standard sandbox compute ($0.0014/vCPU-hr + $0.0011/GiB-hr) + model credits + Evals",
   }),
   Object.freeze({
     label: "Real-call import scoring",

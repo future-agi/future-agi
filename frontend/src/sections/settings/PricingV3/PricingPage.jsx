@@ -148,6 +148,7 @@ import {
   CREDIT_BILLED_DIMENSIONS,
   buildUsageRateTable,
 } from "./usageRates";
+import { COMPUTE_DIMENSIONS } from "./sandboxCompute";
 import { billingUnit, isDollarUnit } from "../billingUnits";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
@@ -1136,12 +1137,7 @@ export function resolveMatrixPlans(plansData, { isAnnual = false } = {}) {
 }
 
 const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
-  sandboxes_deployments: [
-    "sandbox_vcpu_hours",
-    "sandbox_ram_gib_hours",
-    "deployment_vcpu_hours",
-    "deployment_ram_gib_hours",
-  ],
+  ...COMPUTE_DIMENSIONS,
   ai_gateway_direct: ["model_passthrough_usd"],
   evals: ["eval_code_checks", "eval_judge_runs"],
 };
@@ -1190,22 +1186,34 @@ export function buildPlatformSummaryRateRows(
       ? pricing[key].tiers
       : [];
     const paid = tiers.find((t) => Number(t?.price_per_unit || 0) > 0);
-    return paid ? formatCatalogUnitPrice(paid.price_per_unit) : null;
+    if (!paid) return null;
+    const price = Number(paid.price_per_unit);
+    if (
+      key.startsWith("sandbox_") &&
+      price < 0.01 &&
+      Number(price.toFixed(4)) === price
+    ) {
+      return `$${price.toFixed(4)}`;
+    }
+    return formatCatalogUnitPrice(price);
   };
-  const vcpuRate = firstPaid("sandbox_vcpu_hours");
-  const ramRate = firstPaid("sandbox_ram_gib_hours");
-  // A rate that the price list does not have is left out.
-  const computeCombo = [
-    vcpuRate && `${vcpuRate}/vCPU-hr`,
-    ramRate && `${ramRate}/GiB-hr`,
-  ]
-    .filter(Boolean)
-    .join(" + ");
+  const computeRate = ([cpu, ram]) => {
+    const vcpuRate = firstPaid(cpu);
+    const ramRate = firstPaid(ram);
+    return [
+      vcpuRate && `${vcpuRate}/vCPU-hr`,
+      ramRate && `${ramRate}/GiB-hr`,
+    ]
+      .filter(Boolean)
+      .join(" + ");
+  };
+  const computeCombo = computeRate(COMPUTE_DIMENSIONS.sandbox_standard);
   const callScoringRate = firstPaid("real_call_scoring_minutes");
 
   return PLATFORM_RATE_CARD_ROWS.map((row) => {
-    if (row.key === "sandboxes_deployments" && computeCombo) {
-      return { ...row, rate: computeCombo };
+    if (COMPUTE_DIMENSIONS[row.key]) {
+      const rate = computeRate(COMPUTE_DIMENSIONS[row.key]);
+      return rate ? { ...row, rate } : row;
     }
     if (row.key === "rl_environments" && computeCombo) {
       return {
