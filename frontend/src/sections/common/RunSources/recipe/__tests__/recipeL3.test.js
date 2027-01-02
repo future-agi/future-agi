@@ -114,7 +114,7 @@ describe("Max turns per CLI (fix 5)", () => {
     expect(script).toContain('TURNS_KEY = "maxSessionTurns"');
     expect(script).toContain('settings["maxSessionTurns"] = MAX_TURNS');
   });
-  it("Codex stops at N from its own events; mini takes agent.step_limit", () => {
+  it("Codex stops at N from its own events; mini uses cost limit without invalid -c flag", () => {
     const codex = harnessScript({
       entry: catalogEntry("codex_cli"),
       ids: {},
@@ -123,9 +123,10 @@ describe("Max turns per CLI (fix 5)", () => {
     expect(codex).toContain("proc.send_signal(signal.SIGINT)");
     expect(codex).toContain("len(turns) >= MAX_TURNS");
     expect(turnLimitWords(recipe("codex_cli"))).toMatch(/SIGINT\) at 6$/);
-    expect(commandPreview(recipe("mini_swe_agent")).text).toContain(
-      "-c agent.step_limit=6",
-    );
+    const miniPreview = commandPreview(recipe("mini_swe_agent"));
+    expect(miniPreview.text).not.toContain("-c agent.step_limit=");
+    expect(miniPreview.env.MSWEA_CONFIGURED).toBe("true");
+    expect(turnLimitWords(recipe("mini_swe_agent"))).toBeNull();
   });
   it("Aider has no turn limit: no control, no turns in the summary", () => {
     const aider = recipe("aider");

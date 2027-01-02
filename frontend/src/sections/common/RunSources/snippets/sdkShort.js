@@ -34,7 +34,7 @@ export const CLI_SIGN_IN_LINE =
 export const CLI_TARGET_LINE =
   "target is your Python function: it gets one row as a dictionary and returns the answer. The futureagi package must be installed in the same Python environment.";
 export const CLI_RESULTS_LINE =
-  "results.jsonl holds one JSON object per line: row_id (the dataset row's id) and output or error. It may also carry trial_number, latency_ms, cost and trace_id.";
+  'results.jsonl holds one JSON object per line: row_id (the dataset row\'s id) and output, or status: "failed" with error. It may also carry trial_number, latency_ms, cost and trace_id.';
 
 const SDK_DEFAULT_API = "https://api.futureagi.com";
 const APP_DEFAULT_URL = "https://app.futureagi.com";
@@ -89,8 +89,7 @@ export function shortIds(p = {}) {
     runLabel: clean(p.runLabel),
     inputColumn: clean(p.inputColumn) || "input",
     evals: names(p.evals),
-    // picked rows are part of an existing run's plan
-    rowIds: clean(p.runId || p.runIdEnv) ? names(p.rowIds) : [],
+    rowIds: names(p.rowIds),
     tries: Math.max(1, Math.trunc(Number(p.tries)) || 1),
     runIdEnv: clean(p.runIdEnv),
     // "" when the SDK and the CLI already call this address
@@ -130,7 +129,8 @@ export function cliSignIn(p = {}) {
  *   upload       results you already have
  */
 export function cliCommands(p = {}) {
-  const { datasetId, experimentId, runId, runLabel, evals } = shortIds(p);
+  const { datasetId, experimentId, runId, runLabel, evals, baseUrl } =
+    shortIds(p);
   const dataset = datasetId ? shellArg(datasetId) : "DATASET_ID";
   const inExperiment = experimentId
     ? ["--experiment-id", shellArg(experimentId)]
@@ -148,9 +148,13 @@ export function cliCommands(p = {}) {
     local: ["fagi eval run", ...where, target].join(" "),
     localPython: runId
       ? null
-      : ["python -m fi.experiments run", target, ...where, "--upload"].join(
-          " ",
-        ),
+      : [
+          ...(baseUrl ? [`FI_BASE_URL=${shellArg(baseUrl)}`] : []),
+          "python -m fi.experiments run",
+          target,
+          ...where,
+          "--upload",
+        ].join(" "),
     platform: [
       "fagi experiments run",
       "--dataset",
@@ -247,6 +251,121 @@ export const PY_RUN_AGENT = Object.freeze([
   '    return f"Echo: {row[INPUT_COLUMN]}"',
 ]);
 
+/** Harness constants + `run_agent(row)` for short script and Jupyter notebook. */
+export function pyHarnessConstants(harness) {
+  if (!harness?.argv?.length) return [];
+  const envEntries = Object.entries(harness.env ?? {});
+  const timeoutS = Number(harness.timeoutS) || 600;
+  return [
+    `COMMAND = [${harness.argv.map(codeLit).join(", ")}]`,
+    ...(envEntries.length
+      ? [
+          `ENV = {${envEntries.map(([k, v]) => `${codeLit(k)}: ${codeLit(v)}`).join(", ")}}`,
+        ]
+      : []),
+    'WORKDIR = os.environ.get("AGENT_WORKDIR") or ""',
+    `TIMEOUT_S = ${timeoutS}`,
+  ];
+}
+
+export function pyHarnessRunAgent(harness, fnName = "run_agent") {
+  const hasEnv = Object.keys(harness?.env ?? {}).length > 0;
+  const mode = harness?.outputMode || "stdout";
+  const runBody =
+    mode === "mini_traj"
+      ? [
+          '        traj = os.path.join(tmp, ".fi_traj.json")',
+          '        cmd = [p.replace("{task}", task).replace("{traj}", traj) for p in COMMAND]',
+          "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+          "        if proc.returncode != 0:",
+          '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
+          '        with open(traj, encoding="utf-8") as f:',
+          "            data = json.load(f) or {}",
+          '        info = data.get("info") or {}',
+          '        status = info.get("exit_status")',
+          '        if status not in (None, "Submitted"):',
+          '            raise RuntimeError(f"mini exit_status {status}")',
+          '        answer = str(info.get("submission") or "").strip()',
+          '        if not answer and status == "Submitted":',
+          '            msgs = [str(m.get("content") or "").strip() for m in data.get("messages") or [] if m.get("role") == "assistant"]',
+          '            answer = next((m for m in reversed(msgs) if m), "Submitted")',
+        ]
+      : mode === "openhands_traj"
+        ? [
+            '        traj = os.path.join(tmp, ".fi_traj.json")',
+            '        env.update({"WORKSPACE_BASE": tmp, "SAVE_TRAJECTORY_PATH": traj})',
+            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
+            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+            "        if proc.returncode != 0:",
+            '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
+            '        with open(traj, encoding="utf-8") as f:',
+            "            events = json.load(f)",
+            "        if not isinstance(events, list):",
+            '            raise RuntimeError("no OpenHands trajectory written")',
+            '        state, finished, final_ans, msg_ans = None, False, "", ""',
+            "        for ev in events:",
+            "            if not isinstance(ev, dict):",
+            "                continue",
+            '            if ev.get("observation") == "agent_state_changed":',
+            '                state = (ev.get("extras") or {}).get("agent_state") or state',
+            '            elif ev.get("action") == "change_agent_state":',
+            '                state = (ev.get("args") or {}).get("agent_state") or state',
+            '            if ev.get("source") == "agent":',
+            '                args = ev.get("args") or {}',
+            '                if ev.get("action") == "finish":',
+            "                    finished = True",
+            '                    final_ans = str(args.get("final_thought") or args.get("message") or args.get("thought") or final_ans).strip()',
+            '                elif ev.get("action") == "message":',
+            '                    msg_ans = str(args.get("content") or msg_ans).strip()',
+            '        if state in ("error", "rejected", "paused", "stopped", "rate_limited", "awaiting_user_input", "awaiting_user_confirmation"):',
+            '            raise RuntimeError(f"OpenHands ended in state {state}")',
+            '        if not finished and state != "finished":',
+            '            raise RuntimeError(f"OpenHands did not finish (state={state or \'unknown\'})")',
+            "        answer = final_ans or msg_ans",
+          ]
+        : [
+            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
+            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+            "        if proc.returncode != 0:",
+            '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
+            "        answer = proc.stdout.strip()",
+          ];
+  return [
+    "def _copy_workdir(src, dst):",
+    "    root = os.path.realpath(src)",
+    "    def _excluded(path):",
+    "        if path != root and not path.startswith(root + os.sep):",
+    "            return True",
+    "        rel = os.path.relpath(path, root)",
+    '        return any(p == ".git" or p.startswith(".env") for p in rel.split(os.sep) if p not in ("", "."))',
+    "    def _ignore(folder, names):",
+    "        skip = []",
+    "        for n in names:",
+    "            p = os.path.join(folder, n)",
+    '            if n == ".git" or n.startswith(".env"):',
+    "                skip.append(n)",
+    "            elif os.path.islink(p):",
+    "                if not os.path.exists(p) or os.path.isdir(p) or _excluded(os.path.realpath(p)):",
+    "                    skip.append(n)",
+    "        return skip",
+    "    shutil.copytree(root, dst, dirs_exist_ok=True, symlinks=False, ignore=_ignore)",
+    "",
+    `def ${fnName}(row):`,
+    '    task = str(row.get(INPUT_COLUMN) or "").strip()',
+    "    if not task:",
+    '        raise ValueError(f"missing {INPUT_COLUMN}")',
+    '    env = {k: v for k, v in os.environ.items() if not k.startswith("FI_")}',
+    ...(hasEnv ? ["    env.update(ENV)"] : []),
+    '    with tempfile.TemporaryDirectory(prefix="harness-") as tmp:',
+    "        if WORKDIR:",
+    "            _copy_workdir(WORKDIR, tmp)",
+    ...runBody,
+    "    if not answer:",
+    '        raise RuntimeError("finished without an answer")',
+    "    return answer",
+  ];
+}
+
 /** Every page of the dataset (get_examples returns at most 200 rows). */
 export function pyFetchRows(p, start = "rows, more = [], True") {
   return [
@@ -323,33 +442,56 @@ const heading = (ids) =>
     ? `the dataset ${codeLit(shortName(ids.datasetName))}`
     : "your dataset";
 
-/** `run_experiment.py`: at most 35 lines, only the SDK. */
+/** `run_experiment.py`: short Python script (~30-42 lines), only the SDK. */
 export function shortPythonScript(p = {}) {
   const ids = shortIds(p);
+  const harness = p.harness?.argv?.length ? p.harness : null;
+  const withLabel =
+    harness && !ids.runLabel ? { ...p, runLabel: harness.name } : p;
   const env = [
-    ...pyBaseUrl(p),
+    ...pyBaseUrl(withLabel),
     ...(ids.collectorUrl
       ? [
           `os.environ.setdefault("FI_TRACES_URL", ${codeLit(ids.collectorUrl)})  # for a traced agent`,
         ]
       : []),
   ];
+  const subject = harness
+    ? harness.custom
+      ? "your command"
+      : harness.name
+    : "your agent";
+  const needsJson = harness && harness.outputMode && harness.outputMode !== "stdout";
+  const imports = harness
+    ? [
+        ...(needsJson ? ["import json"] : []),
+        "import os",
+        "import shutil",
+        "import subprocess",
+        "import tempfile",
+        "",
+        "from fi.platform import Client",
+      ]
+    : [
+        ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
+        "from fi.platform import Client",
+      ];
   return [
-    `# Runs your agent on ${heading(ids)} and uploads the results.`,
+    `# Runs ${subject} on ${heading(ids)} and uploads the results.`,
     `# ${PY_SDK_INSTALL} (${PY_SDK_NEEDS.replace(/^Needs futureagi |\.$/g, "")}), then set FI_API_KEY and FI_SECRET_KEY.`,
-    ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
-    "from fi.platform import Client",
+    ...imports,
     "",
     ...env,
-    ...pyConstants(p),
+    ...pyConstants(withLabel),
+    ...pyHarnessConstants(harness),
     "",
-    ...PY_RUN_AGENT,
+    ...(harness ? pyHarnessRunAgent(harness) : PY_RUN_AGENT),
     "",
     "client = Client()",
-    ...pyFetchRows(p, "rows, items, more = [], [], True"),
-    ...pyRunRows(p),
-    ...pyUpload(p),
-    pyResultsUrl(p),
+    ...pyFetchRows(withLabel, "rows, items, more = [], [], True"),
+    ...pyRunRows(withLabel),
+    ...pyUpload(withLabel),
+    pyResultsUrl(withLabel),
     "print(f\"Uploaded {len(items)} results to run {result['run_id']}\\nResults: {url}\")",
     "",
   ].join("\n");

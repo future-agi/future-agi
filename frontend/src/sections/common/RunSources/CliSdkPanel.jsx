@@ -28,6 +28,7 @@ import {
   cliCommands,
   cliSignIn,
   shortScript,
+  shortWayFor,
 } from "./snippets/sdkShort";
 import { buildExperimentNotebook, notebookFileName } from "./snippets/notebook";
 
@@ -118,9 +119,20 @@ export function CliSteps({
   testId,
   uploadFirst = false,
   hasStandalone = false,
+  harness = null,
+  harnessAgent = "",
   onCopied,
+  onSaved,
 }) {
   const commands = cliCommands(ids);
+  const harnessLabel = harness
+    ? harness.custom
+      ? "your command"
+      : harness.name
+    : null;
+  const agentLines = harnessAgent
+    ? harnessAgent.trimEnd().split("\n").length
+    : 0;
   const upload = (
     <Part title="Upload results you already have">
       <CodeLine
@@ -145,21 +157,71 @@ export function CliSteps({
           testId={`${testId}-sign-in`}
           copy="Copy sign-in command"
         />
+        {harness?.install ? (
+          <CodeLine
+            text={harness.install}
+            testId={`${testId}-harness-install`}
+            copy={`Copy the ${harness.name} install command`}
+          />
+        ) : null}
         <Hint testId={`${testId}-credentials`}>
           {`${CLI_SIGN_IN_LINE} ${CLI_NEEDS}${hasStandalone ? OLDER_RELEASE_FALLBACK : ""}`}
         </Hint>
       </Part>
       {uploadFirst ? upload : null}
-      <Part title="Run your Python agent on every row">
+      <Part
+        title={
+          harnessLabel
+            ? `Run ${harnessLabel} on every row`
+            : "Run your Python agent on every row"
+        }
+      >
         <CodeLine
           text={commands.local}
           testId={`${testId}-command`}
           copy="Copy command"
           onCopied={onCopied}
         />
-        <Hint>
-          {`${CLI_TARGET_LINE} It makes one try per row. For a TypeScript agent or several tries, use the SDK.`}
-        </Hint>
+        {harnessAgent ? (
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={1}
+            flexWrap="wrap"
+            data-testid={`${testId}-harness-agent-actions`}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={Boolean(harness?.invalidCommand)}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              }
+              onClick={() => {
+                downloadText("agent.py", harnessAgent, "text/x-python");
+                onSaved?.("agent.py");
+              }}
+              data-testid={`${testId}-download-agent`}
+              sx={{ typography: "s2" }}
+            >
+              Download agent.py
+            </Button>
+            {harness?.invalidCommand ? null : (
+              <CopyButton
+                value={harnessAgent}
+                tooltip="Copy short agent.py"
+                onCopied={onCopied}
+              />
+            )}
+            <Hint>
+              {`Short ${agentLines}-line wrapper that runs ${harnessLabel} on each row (set AGENT_WORKDIR for a repo).`}
+            </Hint>
+          </Stack>
+        ) : (
+          <Hint>
+            {`${CLI_TARGET_LINE} It makes one try per row. For a TypeScript agent or several tries, use the SDK.`}
+          </Hint>
+        )}
         <CodeLine
           text={PY_SDK_INSTALL}
           testId={`${testId}-cli-python-install`}
@@ -178,7 +240,7 @@ export function CliSteps({
         ) : null}
       </Part>
       {/* a run that exists is filled with results, never by a new experiment */}
-      {ids?.runId ? null : (
+      {ids?.runId || harness ? null : (
         <Part title="Run a prompt saved in Future AGI">
           <CodeLine
             text={commands.platform}
@@ -200,15 +262,24 @@ CliSteps.propTypes = {
   testId: PropTypes.string.isRequired,
   uploadFirst: PropTypes.bool,
   hasStandalone: PropTypes.bool,
+  harness: PropTypes.object,
+  harnessAgent: PropTypes.string,
   onCopied: PropTypes.func,
+  onSaved: PropTypes.func,
 };
 
 /**
  * `Prefer a file?`: the short script and the notebook. The notebook is Python
  * whatever the language above.
  */
-export function ShortRunDownloads({ ids, lang = "python", testId, onSaved }) {
-  const script = shortScript({ lang, ...ids });
+export function ShortRunDownloads({
+  ids,
+  lang = "python",
+  harness = null,
+  testId,
+  onSaved,
+}) {
+  const script = shortScript({ lang, ...ids, harness });
   const icon = <Iconify icon="solar:download-minimalistic-linear" width={14} />;
   return (
     <Stack
@@ -224,6 +295,7 @@ export function ShortRunDownloads({ ids, lang = "python", testId, onSaved }) {
       <Button
         size="small"
         variant="outlined"
+        disabled={Boolean(harness?.invalidCommand)}
         startIcon={icon}
         onClick={() => {
           downloadText(script.fileName, script.code);
@@ -238,10 +310,11 @@ export function ShortRunDownloads({ ids, lang = "python", testId, onSaved }) {
       <Button
         size="small"
         variant="outlined"
+        disabled={Boolean(harness?.invalidCommand)}
         startIcon={icon}
         onClick={() => {
-          const name = notebookFileName(ids?.datasetName);
-          downloadNotebook(name, buildExperimentNotebook(ids));
+          const name = notebookFileName(ids?.datasetName, harness);
+          downloadNotebook(name, buildExperimentNotebook({ ...ids, harness }));
           onSaved?.(name);
         }}
         data-testid={`${testId}-download-notebook`}
@@ -255,6 +328,7 @@ export function ShortRunDownloads({ ids, lang = "python", testId, onSaved }) {
 ShortRunDownloads.propTypes = {
   ids: PropTypes.object,
   lang: PropTypes.string,
+  harness: PropTypes.object,
   testId: PropTypes.string.isRequired,
   onSaved: PropTypes.func,
 };
@@ -323,9 +397,10 @@ export function SdkSteps({
   credentials,
   testId,
   hasStandalone = false,
+  harness = null,
   onCopied,
 }) {
-  const script = shortScript({ lang, ...ids });
+  const script = shortScript({ lang, ...ids, harness });
   // a staging build pins its own release-candidate wheel for Python
   const sdk = lang === "typescript" ? null : install;
   return (
@@ -361,6 +436,13 @@ export function SdkSteps({
         testId={`${testId}-install`}
         copy="Copy install command"
       />
+      {harness?.install ? (
+        <CodeLine
+          text={harness.install}
+          testId={`${testId}-harness-install`}
+          copy={`Copy the ${harness.name} install command`}
+        />
+      ) : null}
       {sdk?.sha256Line ? (
         <Typography
           typography="s2"
@@ -379,23 +461,29 @@ export function SdkSteps({
           ? credentials
           : `${credentials} ${script.needs}${hasStandalone ? OLDER_RELEASE_FALLBACK : ""}`}
       </Hint>
-      <ScriptBlock
-        text={script.code}
-        language={script.lang}
-        copyTooltip="Copy the code"
-        testId={`${testId}-script`}
-        onCopied={onCopied}
-        full
-      />
-      <Hint>
-        {`Replace the body of ${script.lang === "typescript" ? "runAgent" : "run_agent"} with a call to your agent. Saved as ${script.fileName}, it runs with:`}
-      </Hint>
-      <CodeLine
-        text={script.runCommand}
-        testId={`${testId}-command`}
-        copy="Copy run command"
-        onCopied={onCopied}
-      />
+      {harness?.invalidCommand ? null : (
+        <>
+          <ScriptBlock
+            text={script.code}
+            language={script.lang}
+            copyTooltip="Copy the code"
+            testId={`${testId}-script`}
+            onCopied={onCopied}
+            full
+          />
+          <Hint>
+            {harness
+              ? `Edit COMMAND to change the model, permissions or flags, and set AGENT_WORKDIR to run in a specific repository. Saved as ${script.fileName}, it runs with:`
+              : `Replace the body of ${script.lang === "typescript" ? "runAgent" : "run_agent"} with a call to your agent. Saved as ${script.fileName}, it runs with:`}
+          </Hint>
+          <CodeLine
+            text={script.runCommand}
+            testId={`${testId}-command`}
+            copy="Copy run command"
+            onCopied={onCopied}
+          />
+        </>
+      )}
     </Stack>
   );
 }
@@ -409,6 +497,7 @@ SdkSteps.propTypes = {
   credentials: PropTypes.string,
   testId: PropTypes.string.isRequired,
   hasStandalone: PropTypes.bool,
+  harness: PropTypes.object,
   onCopied: PropTypes.func,
 };
 
@@ -423,6 +512,9 @@ export default function CliSdkPanel({
   credentials,
   testId,
   uploadFirst,
+  harness = null,
+  harnessAgent = "",
+  standaloneLabel,
   onCopied,
   onSaved,
   standaloneOpen,
@@ -430,38 +522,67 @@ export default function CliSdkPanel({
   children,
 }) {
   const hasStandalone = Boolean(children);
+  const effectiveLang = harness ? "python" : way === "cli" ? "python" : lang;
+  const cliLacksPlan =
+    way === "cli" &&
+    shortWayFor({
+      lang: "python",
+      tries: ids?.run?.trials ?? ids?.tries,
+      rowIds: ids?.rowIds?.length ? ids.rowIds : ids?.run?.rows,
+    }) !== "cli";
   return (
     <Stack spacing={1.25}>
+      {harness?.invalidCommand ? (
+        <Typography
+          typography="s2"
+          color="error.main"
+          data-testid={`${testId}-invalid-command`}
+        >
+          {`Fix the custom command (${harness.invalidReason || "invalid quoting"}) before copying or downloading.`}
+        </Typography>
+      ) : null}
+      {cliLacksPlan ? (
+        <Hint testId={`${testId}-plan-note`}>
+          This run has picked rows or multiple tries — switch to SDK or the
+          standalone script so every planned try is filled.
+        </Hint>
+      ) : null}
       {way === "cli" ? (
         <CliSteps
           ids={ids}
           testId={testId}
           uploadFirst={uploadFirst}
           hasStandalone={hasStandalone}
+          harness={harness}
+          harnessAgent={harnessAgent}
           onCopied={onCopied}
+          onSaved={onSaved}
         />
       ) : (
         <SdkSteps
           ids={ids}
-          lang={lang}
+          lang={effectiveLang}
           onLang={onLang}
-          langs={langs}
+          langs={harness ? ["python"] : langs}
           install={install}
           credentials={credentials}
           testId={testId}
           hasStandalone={hasStandalone}
+          harness={harness}
           onCopied={onCopied}
         />
       )}
       <ShortRunDownloads
         ids={ids}
-        lang={way === "cli" ? "python" : lang}
+        lang={effectiveLang}
+        harness={harness}
         testId={testId}
         onSaved={onSaved}
       />
       {children ? (
         <StandaloneDisclosure
           testId={testId}
+          label={standaloneLabel}
           open={standaloneOpen}
           onOpen={onStandalone}
         >
@@ -481,6 +602,9 @@ CliSdkPanel.propTypes = {
   credentials: PropTypes.string,
   testId: PropTypes.string.isRequired,
   uploadFirst: PropTypes.bool,
+  harness: PropTypes.object,
+  harnessAgent: PropTypes.string,
+  standaloneLabel: PropTypes.string,
   onCopied: PropTypes.func,
   onSaved: PropTypes.func,
   standaloneOpen: PropTypes.bool,

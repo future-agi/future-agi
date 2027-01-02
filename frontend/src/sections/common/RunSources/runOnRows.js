@@ -165,3 +165,95 @@ export function inputColumnFor(
   }
   return null;
 }
+
+const EXCLUDED_INPUT_ROLE =
+  /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+const MAPPABLE_ORIGINS = new Set(["others", "run_prompt"]);
+const NON_MAPPABLE_SOURCES = new Set([
+  "evaluation",
+  "evaluation_tags",
+  "evaluation_reason",
+  "experiment",
+  "experiment_evaluation",
+  "experiment_evaluation_tags",
+  "optimisation",
+  "optimisation_evaluation",
+  "optimisation_evaluation_tags",
+  "annotation_label",
+]);
+const INPUT_HINT_TOKEN =
+  /(?:^|[^a-zA-Z0-9])(?:prompt|input|question|query|task|instruction|message|text)(?:$|[^a-zA-Z0-9])/i;
+const INPUT_HINT_CAMEL =
+  /[a-z](?:Prompt|Input|Question|Query|Task|Instruction|Message|Text)(?:[^a-z]|$)/;
+const matchesInputHint = (name) =>
+  INPUT_HINT_TOKEN.test(name) || INPUT_HINT_CAMEL.test(name);
+export const PLACEHOLDER_INPUT_COLUMN = "YOUR_INPUT_COLUMN";
+
+const isMappableInputOrigin = (c) => {
+  if (!c || typeof c === "string") return true;
+  const declaredOrigin = norm(c.origin_type ?? c.originType ?? c.origin);
+  if (declaredOrigin) return MAPPABLE_ORIGINS.has(declaredOrigin);
+  const declaredSource = norm(c.source);
+  if (declaredSource) return !NON_MAPPABLE_SOURCES.has(declaredSource);
+  return true;
+};
+
+const isExcludedInputColumn = (c) =>
+  !isMappableInputOrigin(c) ||
+  EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim()) ||
+  EXCLUDED_INPUT_ROLE.test(String(nameOf(c)).trim());
+
+function nonCollidingInputPlaceholder(columns) {
+  const taken = new Set(
+    (columns ?? []).map((c) => norm(nameOf(c))).filter(Boolean),
+  );
+  if (!taken.has(norm(PLACEHOLDER_INPUT_COLUMN))) {
+    return PLACEHOLDER_INPUT_COLUMN;
+  }
+  let suffix = 2;
+  while (taken.has(norm(`${PLACEHOLDER_INPUT_COLUMN}_${suffix}`))) {
+    suffix += 1;
+  }
+  return `${PLACEHOLDER_INPUT_COLUMN}_${suffix}`;
+}
+
+/**
+ * Pick the default dataset input column for experiment run-source snippets:
+ * explicit `role: "input"` first, else an input-synonym column while excluding
+ * reference/expected roles and non-mappable origins (e.g. evaluation scores).
+ * @param {Array<string|{name?: string, role?: string, data_type?: string, origin_type?: string}>} columns
+ * @returns {string|null}
+ */
+export function inferDatasetInputColumn(columns) {
+  const list = (columns ?? []).filter(isMappableInputOrigin);
+  const explicit = list.find((c) => nameOf(c) && norm(c?.role) === "input");
+  if (explicit) return nameOf(explicit);
+  return (
+    inputColumnFor(
+      "input",
+      list.filter((c) => !EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim())),
+    )?.column ?? null
+  );
+}
+
+/**
+ * Pick an input column from dataset sample columns for generated snippets.
+ * Returns `undefined` when no schema columns are available (so snippets keep
+ * the conventional `"input"` default), or a non-colliding placeholder when the
+ * schema exists but every column is excluded (e.g. `{name: "input", role: "expected"}`
+ * or evaluation-only columns).
+ * @param {Array<string|{name?: string, role?: string, origin_type?: string}>} columns
+ * @returns {string|undefined}
+ */
+export function pickFallbackInputColumn(columns) {
+  const list = (columns ?? []).filter((c) => nameOf(c));
+  if (!list.length) return undefined;
+  const eligible = list.filter(isMappableInputOrigin);
+  const pick =
+    eligible.find((c) => norm(c?.role) === "input") ??
+    eligible.find(
+      (c) => matchesInputHint(nameOf(c)) && !isExcludedInputColumn(c),
+    ) ??
+    eligible.find((c) => !isExcludedInputColumn(c));
+  return pick ? nameOf(pick) : nonCollidingInputPlaceholder(list);
+}

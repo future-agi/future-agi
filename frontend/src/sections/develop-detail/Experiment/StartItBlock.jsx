@@ -39,6 +39,7 @@ import {
   isOffered,
 } from "src/sections/common/RunSources/catalog";
 import { shortWayFor } from "src/sections/common/RunSources/snippets/sdkShort";
+import { pickFallbackInputColumn } from "src/sections/common/RunSources/runOnRows";
 import RunLetterBadge from "./RunLetterBadge";
 
 const TOP_CENTER = { vertical: "top", horizontal: "center" };
@@ -278,6 +279,11 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
   const [tab, setTab] = useState(() =>
     list.length || !ciList.length ? "terminal" : "ci",
   );
+  const resolvedInputColumn =
+    ctx?.inputColumn ??
+    pickFallbackInputColumn(
+      ctx?.mappingColumns?.length ? ctx.mappingColumns : ctx?.columns,
+    );
   const planOf = (entries) =>
     startItPlan({
       ordinal,
@@ -306,7 +312,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
             datasetName: ctx?.datasetName,
             experimentId: r4.reserved?.experimentId,
             runId: r4.reserved?.runId,
-            inputColumn: ctx?.inputColumn,
+            inputColumn: resolvedInputColumn,
             tries: r4.limits?.tries,
             agentName: r4.agentName,
             keys: ctx?.prototypeKeys,
@@ -329,6 +335,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
         ]),
       ),
       ordinal,
+      resolvedInputColumn,
     ],
   );
   // IT-R4 G1 P5 / L3 G6 (S3): the CI tab shows the runs set to CI (else
@@ -389,7 +396,12 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
       const filesOf = (c) =>
         ciCommitFiles({
           entry: c.entry,
-          ids: { runLabel: c.label, runId: c.runId, run: c.flags },
+          ids: {
+            runLabel: c.label,
+            runId: c.runId,
+            run: c.flags,
+            inputColumn: resolvedInputColumn,
+          },
           recipe: c.recipe,
           runner: c.runner,
         }).map((f) => f.fileName);
@@ -405,6 +417,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
               datasetName: ctx?.datasetName,
               runId: c.runId,
               runLabel: c.label,
+              inputColumn: resolvedInputColumn,
             },
             ci: c.ci,
             limits: c.limits,

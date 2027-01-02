@@ -427,10 +427,17 @@ const OPENHANDS_V0 = String.raw`def parse_try(lines, folder):
     events = read_json(os.path.join(folder, RECORD_FILE))
     if not isinstance(events, list):
         return parsed([], tail(lines), None, None, "no trajectory written")
-    steps, turns, calls, final, cost, prev = [], {}, {}, None, None, None
+    steps, turns, calls, cost, prev = [], {}, {}, None, None
+    state, finished, finish_final, msg_final = None, False, None, None
     for ev in events:
+        if not isinstance(ev, dict):
+            continue
         t = iso_ns(ev.get("timestamp"), time.time_ns())
         cost = (ev.get("llm_metrics") or {}).get("accumulated_cost", cost)
+        if ev.get("observation") == "agent_state_changed":
+            state = (ev.get("extras") or {}).get("agent_state") or state
+        elif ev.get("action") == "change_agent_state":
+            state = (ev.get("args") or {}).get("agent_state") or state
         if "action" in ev and ev.get("source") == "agent":
             meta = ev.get("tool_call_metadata") or {}
             resp = meta.get("model_response") or {}
@@ -446,9 +453,18 @@ const OPENHANDS_V0 = String.raw`def parse_try(lines, folder):
             turn = turns[resp.get("id")]
             turn["end"] = t
             action = ev["action"]
-            if action in ("finish", "message"):
-                final = args.get("final_thought") or args.get("content") or final
-                turn["attrs"]["output"] = txt(final)[:CAP]
+            if action == "finish":
+                finished = True
+                finish_final = (
+                    args.get("final_thought")
+                    or args.get("message")
+                    or args.get("thought")
+                    or finish_final
+                )
+                turn["attrs"]["output"] = txt(finish_final)[:CAP]
+            elif action == "message":
+                msg_final = args.get("content") or msg_final
+                turn["attrs"]["output"] = txt(msg_final)[:CAP]
             else:
                 name = meta.get("function_name") or action
                 agent = action == "delegate"
@@ -465,7 +481,22 @@ const OPENHANDS_V0 = String.raw`def parse_try(lines, folder):
                 s["error"] = txt(ev.get("content"))[:300] or "error"
         prev = t
     unmatched(calls)
-    return parsed(steps, final, cost)`;
+    bad_states = (
+        "error",
+        "rejected",
+        "paused",
+        "stopped",
+        "rate_limited",
+        "awaiting_user_input",
+        "awaiting_user_confirmation",
+    )
+    error = None
+    if state in bad_states:
+        error = f"OpenHands ended in state {state}"
+    elif not finished and state != "finished":
+        error = f"OpenHands did not finish (state={state or 'unknown'})"
+    final = None if error else (finish_final or msg_final)
+    return parsed(steps, final, cost, None, error)`;
 
 const OPENHANDS_V1 = String.raw`def parse_try(lines, folder):
     """OpenHands CLI 1.x --headless --json: one SDK event per stdout line
@@ -638,7 +669,15 @@ def mini_steps(traj, fallback_t):
     unmatched(calls)
     error = None if status in ("Submitted", None) else f"mini exit_status {status}"
     cost = (info.get("model_stats") or {}).get("instance_cost")
-    return parsed(steps, info.get("submission") or None, cost, None, error)
+    submission = str(info.get("submission") or "").strip()
+    if not submission and status == "Submitted":
+        assistant_msgs = [
+            str(m.get("content") or "").strip()
+            for m in msgs
+            if m.get("role") == "assistant"
+        ]
+        submission = next((m for m in reversed(assistant_msgs) if m), "Submitted")
+    return parsed(steps, submission or None, cost, None, error)
 
 
 def parse_try(lines, folder):
