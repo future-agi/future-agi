@@ -4,6 +4,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -302,6 +303,12 @@ from agentcc.services.retention import (
     log_retention_state,
     save_entered_retention,
     without_cleared_days,
+)
+from agentcc.services.routing_key_rules import (
+    UnsupportedRoutingKey,
+    check_routing_keys,
+    routing_key_warnings,
+    with_rejection_param,
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
@@ -1945,9 +1952,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 data |= _guardrail_notes_of(new_config)
             if "budgets" in config_patch:
                 data |= budget_keys_note(org, new_config.budgets)
+            if notes := routing_key_warnings(new_config):
+                data["warnings"] = notes
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except UnsupportedRoutingKey as exc:
+            response = self._gm.bad_request({"routing": [exc]})
+            return with_rejection_param(response, exc)
         except (MissingEvalId, MissingGuardrailCredentials, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialError, MCPCredentialNotKept, MCPTextRefused) as e:
@@ -4468,6 +4480,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             reject_changed_bad_values(new_config, active_config)
+            stored = SimpleNamespace(routing=stored_routing) if active_config else None
+            check_routing_keys(stored, new_config)
             require_licence_to_turn_on(active_config, new_config)
             enforce_mcp_server_limit(active_config, new_config, org=org)
             refuse_mode_not_offered(active_config, new_config)
