@@ -107,6 +107,17 @@ def test_first_checks_ignores_rejected_empty_or_metadata_only_provider_api_keys(
         config_json={"aws_region_name": "us-east-1"},
         user=user,
     )
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.AZURE.value,
+        key="synthetic-plain-azure-key",
+        config_json={
+            "api_key": "synthetic-azure-key",
+            "api_base": "https://example.openai.azure.com",
+        },
+        user=user,
+    )
 
     resp = auth_client.get("/accounts/first-checks/")
     assert resp.status_code == status.HTTP_200_OK
@@ -135,6 +146,36 @@ def test_first_checks_rejected_workspace_key_shadows_valid_org_key(
         user=user,
         auth_failed_at=timezone.now(),
         auth_error_class="AuthenticationError",
+    )
+
+    resp = auth_client.get("/accounts/first-checks/")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"]["keys"] is False
+
+
+@pytest.mark.django_db
+def test_first_checks_rejected_settings_key_shadows_valid_gateway_key(
+    auth_client, user, organization, workspace
+):
+    """A rejected Settings ApiKey shadows a valid Gateway credential for that provider."""
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-rejected-settings-openai",
+        user=user,
+        auth_failed_at=timezone.now(),
+        auth_error_class="AuthenticationError",
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        provider_name="openai",
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-valid-gateway-openai"}
+        ),
+        is_active=True,
+        deleted=False,
     )
 
     resp = auth_client.get("/accounts/first-checks/")
@@ -189,6 +230,15 @@ def test_first_checks_ignores_unusable_corrupt_or_rejected_gateway_credentials(
         organization=organization,
         provider_name="bedrock",
         encrypted_credentials=CredentialManager.encrypt({"aws_region": "us-east-1"}),
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="aws_bedrock",
+        encrypted_credentials=CredentialManager.encrypt(
+            {"aws_access_key_id": 12345, "aws_secret_access_key": ["bad"]}
+        ),
         is_active=True,
         deleted=False,
     )

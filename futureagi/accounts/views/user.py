@@ -978,18 +978,20 @@ def _is_usable_provider_api_key(row) -> bool:
     )
 
     try:
+        if row.key:
+            actual_key = row.actual_key
+            return (
+                isinstance(actual_key, str)
+                and plain_key_credential_error(provider, actual_key) is None
+            )
         actual_json = row.actual_json
         if isinstance(actual_json, dict) and actual_json:
             if disallowed_credential_fields(actual_json):
                 return False
             return custom_model_credential_error(provider, actual_json) is None
-        actual_key = row.actual_key
     except (ValueError, TypeError, RuntimeError):
         return False
-    return (
-        isinstance(actual_key, str)
-        and plain_key_credential_error(provider, actual_key) is None
-    )
+    return False
 
 
 def _effective_provider_api_keys(rows, workspace) -> dict[str, Any]:
@@ -1011,7 +1013,9 @@ def _effective_provider_api_keys(rows, workspace) -> dict[str, Any]:
     return effective
 
 
-def _is_usable_gateway_credential(cred) -> bool:
+def _is_usable_gateway_credential(
+    cred, shadowed_providers: frozenset[str] = frozenset()
+) -> bool:
     raw = getattr(cred, "encrypted_credentials", None)
     if not raw:
         return False
@@ -1046,9 +1050,14 @@ def _is_usable_gateway_credential(cred) -> bool:
     if not gw_name:
         return False
     for mh_provider in _GATEWAY_TO_MODEL_HUB_PROVIDERS.get(gw_name, (gw_name,)):
-        plain_key, config_json = _usable_model_hub_credential(
-            mh_provider, cred, decrypted
-        )
+        if mh_provider in shadowed_providers:
+            continue
+        try:
+            plain_key, config_json = _usable_model_hub_credential(
+                mh_provider, cred, decrypted
+            )
+        except (ValueError, TypeError, AttributeError):
+            continue
         if plain_key or config_json:
             return True
     return False
@@ -1134,8 +1143,10 @@ def get_user_checks(user, *, organization=None, workspace=None):
         effective_gateway = _effective_gateway_credentials(
             list(gateway_qs.order_by(*key_order)), workspace
         )
+        shadowed_providers = frozenset(effective_keys.keys())
         has_provider_key = any(
-            _is_usable_gateway_credential(cred) for cred in effective_gateway.values()
+            _is_usable_gateway_credential(cred, shadowed_providers=shadowed_providers)
+            for cred in effective_gateway.values()
         )
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
