@@ -939,6 +939,10 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
+  "internal/redisstate/bundle_quota.go|*BundleQuotaStore.run|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; bundle quota keys, counters, and Lua scripts only, no provider, customer or platform credential. Exact function/count only."
+  },
   "internal/redisstate/client.go|*Client.Ping|Do": {
     "count": 1,
     "reason": "Redis client health ping via Client.Do wrapper; not an HTTP or MCP sender."
@@ -1078,6 +1082,14 @@
   "internal/redisstate/mcpsessions.go|*MCPSessionStore.do|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/oss_routing_mode.go|*OSSRoutingModeStore.GetMode|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; reads fleet OSS routing mode flag only, no provider, customer or platform credential. Exact function/count only."
+  },
+  "internal/redisstate/oss_routing_mode.go|*OSSRoutingModeStore.SetMode|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; writes fleet OSS routing mode flag only, no provider, customer or platform credential. Exact function/count only."
   },
   "internal/redisstate/ratelimit.go|*RateLimiter.Allow|Do": {
     "count": 1,

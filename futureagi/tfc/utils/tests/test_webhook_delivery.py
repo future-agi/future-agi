@@ -228,10 +228,39 @@ class WebhookDestinationTests(unittest.TestCase):
         self.assertNotIn("synthetic-token", str(caught.exception))
         self.assertNotIn("receiver", str(caught.exception))
 
-    def test_returns_accepted_status_and_signs_exact_body(self):
-        seen = []
+    def test_expected_status_rejection_preserves_the_actual_status(self) -> None:
+        with (
+            patch(
+                "tfc.utils.webhook_delivery._resolve_pinned_ip",
+                return_value="93.184.216.34",
+            ),
+            patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+        ):
+            pool = open_pool.return_value
+            response = pool.request.return_value
+            response.status = 204
+            with self.assertRaises(WebhookRejected) as caught:
+                post_webhook(
+                    "https://receiver.invalid/hook",
+                    json={},
+                    headers={},
+                    timeout=10,
+                    expected_status=200,
+                )
+        self.assertEqual(caught.exception.status, 204)
+        self.assertIsInstance(caught.exception, ValueError)
+        self.assertEqual(
+            str(caught.exception),
+            "Webhook destination did not accept the notification.",
+        )
+        pool.request.assert_called_once()
+        response.close.assert_called_once()
+        pool.close.assert_called_once()
 
-        def signer(body):
+    def test_returns_accepted_status_and_signs_exact_body(self) -> None:
+        seen: list[bytes] = []
+
+        def signer(body: bytes) -> dict[str, str]:
             seen.append(body)
             return {"X-Signature": "signed", "Host": "attacker.invalid"}
 
@@ -354,7 +383,7 @@ class WebhookDestinationTests(unittest.TestCase):
         listener.settimeout(10)
         port = listener.getsockname()[1]
         body = json.dumps({"value": 1}).encode()
-        accepted = []
+        accepted: list[socket.socket] = []
         request_read = threading.Event()
 
         def accept_read_and_stay_silent():
@@ -643,7 +672,7 @@ class LoopbackReceiver:
         self.listener.listen(connections)
         self.listener.settimeout(10)
         self.port = self.listener.getsockname()[1]
-        self.request_lines = []
+        self.request_lines: list[str] = []
         self._status_line = status_line
         self._thread = threading.Thread(
             target=self._serve, args=(connections,), daemon=True

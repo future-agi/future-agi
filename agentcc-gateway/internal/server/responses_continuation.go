@@ -220,8 +220,8 @@ func (h *Handlers) gatewayTargetModel(ctx context.Context, rc *models.RequestCon
 // is not authority: it must have been created here by the authenticated org on
 // the same upstream binding. Unknown, expired, deleted and foreign IDs all give
 // the same refusal, including when storage/binding support is unavailable.
-func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers.ResponsesProvider, body []byte, ownerOrgID string) (responseContinuation, *models.APIError) {
-	c := responseContinuation{store: true, recordID: new(sync.Once)}
+func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers.ResponsesProvider, body []byte, ownerOrgID string, forceNoStore bool) (responseContinuation, *models.APIError) {
+	c := responseContinuation{store: !forceNoStore, recordID: new(sync.Once)}
 	if bound, ok := rp.(providers.ResponsesBindingProvider); ok {
 		c.binding = bound.ResponsesBinding(ctx)
 	}
@@ -236,7 +236,7 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 		if json.Unmarshal(raw, &store) != nil {
 			return c, models.ErrBadRequest("invalid_store", "store must be a boolean")
 		}
-		if store != nil {
+		if store != nil && !forceNoStore {
 			c.store = *store
 		}
 	}

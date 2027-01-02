@@ -49,6 +49,18 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		return false
 	}
 
+	// Defense-in-depth: bundle-funded requests must never be queued async
+	// (their hold/concurrency lease settles when the HTTP handler returns).
+	if models.BundleFunded(rc) {
+		models.WriteError(w, &models.APIError{
+			Status:  http.StatusBadRequest,
+			Type:    models.ErrTypeInvalidRequest,
+			Code:    "bundle_async_not_supported",
+			Message: "Asynchronous execution (x-agentcc-async) is not supported on model-bundle funded requests",
+		})
+		return true
+	}
+
 	if rc.Request == nil {
 		return false
 	}

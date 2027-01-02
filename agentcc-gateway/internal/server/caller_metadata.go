@@ -290,7 +290,7 @@ var reservedMetadataPrefixes = []string{
 	"auth_", "key_", "org_", "budget_", "ratelimit_",
 	"cache_", "guardrail_", "credit_", "credits_", "rbac_",
 	"license_", "inspection_", "edge_cache",
-	"auto_", "managed_",
+	"auto_", "managed_", "bundle_",
 	"agent_", "omega_", "run_", "step", "ledger_",
 	"route_reason.", "prompt_cache_", "account_pool_",
 }
