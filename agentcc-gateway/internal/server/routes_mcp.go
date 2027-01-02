@@ -49,7 +49,7 @@ func mcpTimeoutPrefixes(cfg *config.Config) []string {
 		return nil
 	}
 	endpoint := mcpEndpoint(cfg)
-	return []string{endpoint, endpoint + "/", "/.well-known/oauth-protected-resource/"}
+	return []string{endpoint, endpoint + "/", "/.well-known/oauth-protected-resource/", "/v1/tools/execute"}
 }
 
 // mcpGuardConfig is the MCP tool-call guard's configuration from mcp.guardrails,

@@ -256,21 +256,17 @@ func (s *Server) callerMCPDiscovery(orgID, keyID, userID string, groups []string
 				Mode:        vs.Mode,
 				Default:     isDefault,
 			})
-			if len(vs.Members) == 0 {
-				allowAllOrgServers = true
-			} else {
-				for _, member := range vs.Members {
-					m := strings.TrimSpace(member)
-					if m == "*" {
-						allowAllOrgServers = true
-						continue
-					}
-					if srvName, _, hasAcct := strings.Cut(m, "@"); hasAcct {
-						m = strings.TrimSpace(srvName)
-					}
-					if m != "" {
-						allowedServers[m] = true
-					}
+			for _, member := range vs.Members {
+				m := strings.TrimSpace(member)
+				if m == "*" {
+					allowAllOrgServers = true
+					continue
+				}
+				if srvName, _, hasAcct := strings.Cut(m, "@"); hasAcct {
+					m = strings.TrimSpace(srvName)
+				}
+				if m != "" {
+					allowedServers[m] = true
 				}
 			}
 		}

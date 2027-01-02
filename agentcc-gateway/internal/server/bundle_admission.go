@@ -523,8 +523,16 @@ func verifyTUIJWTWithReason(r *http.Request, secret string, now time.Time) (Bund
 	if json.Unmarshal(payloadBytes, &claims) != nil {
 		return BundleEntitlement{}, false, nil
 	}
+	const maxTUIJWTLifetimeSec = int64((24*time.Hour + 5*time.Minute) / time.Second)
 	nowUnix := now.UTC().Unix()
 	if claims.Exp <= 0 || nowUnix >= claims.Exp {
+		return BundleEntitlement{}, false, nil
+	}
+	if claims.Iat > 0 && claims.Exp-claims.Iat > maxTUIJWTLifetimeSec {
+		return BundleEntitlement{}, false, nil
+	}
+	refUnix := max(nowUnix, time.Now().UTC().Unix())
+	if claims.Exp-refUnix > maxTUIJWTLifetimeSec {
 		return BundleEntitlement{}, false, nil
 	}
 	if claims.Nbf > 0 && nowUnix < claims.Nbf-5 {
@@ -794,16 +802,35 @@ func bundleEndpointGuard(h *Handlers, next http.Handler) http.Handler {
 		rc := models.AcquireRequestContext()
 		setAuthMetadataFromRequest(rc, r)
 		var apiErr *models.APIError
-		if authpkg.BundleTUIPrincipal(r.Context()) != nil && isTUIJWTMCPOrToolsPath(nil, p) {
+		if tuiKey := authpkg.BundleTUIPrincipal(r.Context()); tuiKey != nil && isTUIJWTMCPOrToolsPath(nil, p) {
 			// Verified Omega TUI / CLI login sessions are admitted on MCP, /v1/tools/*,
-			// and /v1/connectors/{serverId}/proxy unless their seat is inactive. Static
-			// bundle_only API keys remain excluded below.
-			if ent, ok := h.resolveBundleEntitlement(r, rc); ok && strings.EqualFold(strings.TrimSpace(string(ent.Tier)), "inactive") {
-				apiErr = &models.APIError{
-					Status:  http.StatusForbidden,
-					Type:    models.ErrTypePermission,
-					Code:    "bundle_seat_inactive",
-					Message: "Model bundle seat is inactive or revoked",
+			// and /v1/connectors/{serverId}/proxy unless their seat is inactive or their
+			// token family, seat (org:user), or org has been revoked. Static bundle_only
+			// API keys remain excluded below.
+			if ent, ok := h.resolveBundleEntitlement(r, rc); ok {
+				if strings.EqualFold(strings.TrimSpace(string(ent.Tier)), "inactive") {
+					apiErr = &models.APIError{
+						Status:  http.StatusForbidden,
+						Type:    models.ErrTypePermission,
+						Code:    "bundle_seat_inactive",
+						Message: "Model bundle seat is inactive or revoked",
+					}
+				} else if revErr := checkTUISeatAndOrgRevocation(r.Context(), h.bundleQuota, h.bundleEnabled, ent); revErr != nil {
+					apiErr = revErr
+				}
+			} else if md := tuiKey.Metadata; len(md) > 0 {
+				orgID := strings.TrimSpace(md["org_id"])
+				userID := strings.TrimSpace(md["user_id"])
+				subject, seatErr := bundleSeatSubject(orgID, userID)
+				fallbackEnt := BundleEntitlement{
+					OrgID:         orgID,
+					UserID:        userID,
+					Subject:       subject,
+					SeatMissing:   seatErr != nil,
+					TokenFamilyID: strings.TrimSpace(md[metaBundleTokenFamily]),
+				}
+				if revErr := checkTUISeatAndOrgRevocation(r.Context(), h.bundleQuota, h.bundleEnabled, fallbackEnt); revErr != nil {
+					apiErr = revErr
 				}
 			}
 		} else if isNonV1 {

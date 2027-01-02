@@ -131,6 +131,11 @@ type Principal struct {
 	// AllowedTools and MaxCalls are callback-token claims.
 	AllowedTools []string
 	MaxCalls     int
+	// DisallowManagedBilling is true for session principals (such as bundle-only
+	// or free-tier TUI/CLI JWT sessions without wallet fallback) that may invoke
+	// own-credential or zero-credit MCP tools but must never reserve or debit
+	// org wallet credits for platform-managed paid tools.
+	DisallowManagedBilling bool
 }
 
 // PrincipalKind names how the principal authenticated.

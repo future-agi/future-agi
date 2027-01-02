@@ -267,6 +267,66 @@ func (s *Server) tuiJWTSecret(cfg *config.Config) string {
 	return tuiSecret
 }
 
+// isMCPApprovalPollPath reports whether canonical path p matches
+// <ep>/approvals/{approval_id} with a single non-empty approval_id segment.
+func isMCPApprovalPollPath(ep, p string) bool {
+	prefix := ep + "/approvals/"
+	if !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	id := strings.TrimPrefix(p, prefix)
+	return id != "" && !strings.Contains(id, "/")
+}
+
+func bundleRevokedError() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusForbidden,
+		Type:    models.ErrTypePermission,
+		Code:    "bundle_revoked",
+		Message: "Bundle entitlement has been revoked",
+	}
+}
+
+// checkTUISeatAndOrgRevocation enforces fail-closed revocation across token
+// family ("fam"), seat ("org:user"), and organization ("org"). Any Redis error
+// or missing quota store while bundle auth is active fails closed with 503.
+func checkTUISeatAndOrgRevocation(ctx context.Context, quota *redisstate.BundleQuotaStore, active bool, ent BundleEntitlement) *models.APIError {
+	if quota == nil {
+		if active {
+			return bundleQuotaUnavailableError()
+		}
+		return nil
+	}
+	if ent.TokenFamilyID != "" {
+		revoked, err := quota.IsTUIFamilyRevoked(ctx, ent.TokenFamilyID)
+		if err != nil {
+			return bundleQuotaUnavailableError()
+		}
+		if revoked {
+			return tuiSessionRevokedError()
+		}
+	}
+	if !ent.SeatMissing && strings.TrimSpace(ent.Subject) != "" {
+		revoked, err := quota.IsBundleRevoked(ctx, ent.Subject)
+		if err != nil {
+			return bundleQuotaUnavailableError()
+		}
+		if revoked {
+			return bundleRevokedError()
+		}
+	}
+	if orgID := strings.TrimSpace(ent.OrgID); orgID != "" {
+		revoked, err := quota.IsBundleRevoked(ctx, orgID)
+		if err != nil {
+			return bundleQuotaUnavailableError()
+		}
+		if revoked {
+			return bundleRevokedError()
+		}
+	}
+	return nil
+}
+
 // isConnectorProxyPath reports whether canonical path p matches
 // /v1/connectors/{serverId}/proxy with a single non-empty serverId segment.
 func isConnectorProxyPath(p string) bool {
@@ -296,7 +356,7 @@ func isTUIJWTMCPOrToolsPath(cfg *config.Config, rawPath string) bool {
 		if cfg != nil {
 			ep = httppath.Canonical(mcpEndpoint(cfg))
 		}
-		if p == ep || p == ep+"/sse" || p == ep+"/messages" || strings.HasPrefix(p, ep+"/v/") {
+		if p == ep || p == ep+"/sse" || p == ep+"/messages" || strings.HasPrefix(p, ep+"/v/") || isMCPApprovalPollPath(ep, p) {
 			return true
 		}
 	}
@@ -359,21 +419,9 @@ func (s *Server) tuiJWTAuthMiddleware(cfg *config.Config) func(http.Handler) htt
 							return
 						}
 					}
-					if s.bundleQuota == nil {
-						if s.bundleActive {
-							writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
-							return
-						}
-					} else {
-						revoked, err := s.bundleQuota.IsTUIFamilyRevoked(r.Context(), ent.TokenFamilyID)
-						if err != nil {
-							writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
-							return
-						}
-						if revoked {
-							writeBundleEndpointRefusal(w, r, tuiSessionRevokedError())
-							return
-						}
+					if revErr := checkTUISeatAndOrgRevocation(r.Context(), s.bundleQuota, s.bundleActive, ent); revErr != nil {
+						writeBundleEndpointRefusal(w, r, revErr)
+						return
 					}
 					md := map[string]string{
 						"org_id":             ent.OrgID,

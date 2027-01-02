@@ -86,7 +86,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			// non-JWT API key. Do not set licenseAuthContextKey: KeyAuth and
 			// the pipeline must still check the principal's expiry/IP/ACLs.
 			// No network header can install this unexported context value.
-			if auth.DelegatedPrincipal(r.Context()) != nil {
+			if auth.DelegatedPrincipal(r.Context()) != nil || auth.BundleTUIPrincipal(r.Context()) != nil {
 				next.ServeHTTP(w, r)
 				return
 			}

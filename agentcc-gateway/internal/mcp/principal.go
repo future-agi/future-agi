@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
@@ -242,16 +243,19 @@ func (s *Server) resolveBundleTUI(r *http.Request, tuiKey *auth.APIKey) (*caller
 			}
 		}
 	}
+	bm, bmSet := keyscope.ParseBillingMode(tuiKey.Metadata)
+	allowsWallet := bmSet && bm.AllowsWalletFallback()
 	allowed, denied := tuiKey.MCPToolLists()
 	return &callerAuth{
 		principal: Principal{
-			Kind:     PrincipalKey,
-			KeyID:    keyID,
-			OrgID:    orgID,
-			UserID:   userID,
-			Groups:   groups,
-			TokenID:  strings.TrimSpace(tuiKey.Metadata["bundle_token_family"]),
-			EndUsers: false,
+			Kind:                   PrincipalKey,
+			KeyID:                  keyID,
+			OrgID:                  orgID,
+			UserID:                 userID,
+			Groups:                 groups,
+			TokenID:                strings.TrimSpace(tuiKey.Metadata["bundle_token_family"]),
+			EndUsers:               false,
+			DisallowManagedBilling: !allowsWallet,
 		},
 		allowedTools: allowed,
 		deniedTools:  denied,
