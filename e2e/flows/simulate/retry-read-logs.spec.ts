@@ -3,10 +3,12 @@ import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedFailedReadingVersion } from './retry-read-logs.seed';
 
+test.skip(
+  process.env.E2E_STACK === 'standalone',
+  'Standalone settles preflight with simulation_runner_unavailable, so there is no live retry to inspect',
+);
+
 const UI_READY = 60_000;
-// Distributed runs worker-reading against mock-daytona, which finishes a reading in ~200ms.
-// Hold this version's reading command in flight while we inspect the live Logs drawer, then release it.
-const DISTRIBUTED = process.env.E2E_STACK !== 'standalone';
 // simulate/urls.py: agent-definitions/<agent_id>/versions/<version_id>/logs/ and .../retry/.
 const versionLogsPath = (agentId: string, versionId: string) =>
   `/simulate/agent-definitions/${agentId}/versions/${versionId}/logs/`;
@@ -136,8 +138,8 @@ test('SIM-E2E-125: Retry read on a failed reading shows only the running attempt
     await expect(drawer).toBeHidden({ timeout: UI_READY });
   });
 
+  // Mock Daytona finishes a reading in ~200ms. Hold this retry while we inspect the live Logs drawer.
   const setReadingHold = async (method: 'POST' | 'DELETE') => {
-    if (!DISTRIBUTED) return;
     const response = await fetch(`${E2E.daytonaMockUrl}/reading-hold`, {
       method,
       headers: { 'content-type': 'application/json' },
