@@ -759,7 +759,7 @@ class FalconLLMClient:
                         func = tc.get("function", {})
                         try:
                             args = json.loads(func.get("arguments", "{}"))
-                        except (json.JSONDecodeError, TypeError):
+                        except (ValueError, TypeError, RecursionError):
                             args = {}
                         content_blocks.append(
                             {
