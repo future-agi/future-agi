@@ -94,9 +94,7 @@ EVAL_TEMPLATE_SORT_COLUMNS = {
 }
 
 
-def build_sql_filters(filters=None, column_map=None):
-    filters = filters or []
-    column_map = column_map or {}
+def build_sql_filters(filters=[], column_map={}):
     filter_clauses = []
     params = []
     for f in filters:
@@ -282,14 +280,42 @@ class SQLQueryHandler:
     @classmethod
     def search_cells_by_text(cls, search_key, dataset_id):
         """Searches for cells containing the search_key in their value and returns match indices."""
-        if not search_key:
-            return []
 
+        # SQL to create the function if it doesn't exist
+        create_function_sql = """
+        CREATE OR REPLACE FUNCTION get_substring_positions(main_text TEXT, sub_text TEXT)
+        RETURNS TABLE(start_pos INT) AS $$
+        DECLARE
+            pos INT := 1;
+            sub_text_len INT := LENGTH(sub_text);
+            main_text_len INT := LENGTH(main_text);
+        BEGIN
+            WHILE pos <= main_text_len - sub_text_len + 1 LOOP
+                IF LOWER(SUBSTRING(main_text FROM pos FOR sub_text_len)) = LOWER(sub_text) THEN
+                    start_pos := pos;
+                    RETURN NEXT;
+                END IF;
+                pos := pos + 1;
+            END LOOP;
+        END;
+        $$ LANGUAGE plpgsql IMMUTABLE;
+        """
+
+        # Execute the function creation query
+        cls.execute_query(create_function_sql, fetch_results=False)
+
+        # Main query to search cells
         pattern = cls.build_ilike_pattern(search_key)
         query = """
         SELECT
             id,
-            value
+            TRUE AS key_exists,
+            ARRAY(
+                SELECT
+                    ARRAY[start_pos - 1, start_pos + LENGTH(%s) - 1]
+                    FROM
+                        get_substring_positions(value, %s)
+                ) AS indices
         FROM
             model_hub_cell
         WHERE
@@ -299,43 +325,7 @@ class SQLQueryHandler:
             AND status = 'pass';
         """
 
-        rows = cls.execute_query(query, (pattern, dataset_id)) or []
-        needle = search_key.lower()
-        needle_len = len(needle)
-        results = []
-        for cell_id, value in rows:
-            raw_text = value or ""
-            lowered = raw_text.lower()
-            indices: list[list[int]] = []
-            if len(lowered) == len(raw_text):
-                pos = 0
-                while True:
-                    idx = lowered.find(needle, pos)
-                    if idx == -1:
-                        break
-                    indices.append([idx, idx + needle_len])
-                    pos = idx + 1
-            else:
-                # Some Unicode characters expand on .lower() (e.g. 'İ' -> 'i\u0307').
-                # Map folded offsets back to exact original character indices.
-                char_map: list[int] = []
-                lower_parts: list[str] = []
-                for orig_idx, ch in enumerate(raw_text):
-                    low_ch = ch.lower()
-                    lower_parts.append(low_ch)
-                    char_map.extend([orig_idx] * len(low_ch))
-                folded = "".join(lower_parts)
-                pos = 0
-                while True:
-                    idx = folded.find(needle, pos)
-                    if idx == -1:
-                        break
-                    span = [char_map[idx], char_map[idx + needle_len - 1] + 1]
-                    if not indices or indices[-1] != span:
-                        indices.append(span)
-                    pos = idx + 1
-            results.append((cell_id, True, indices))
-        return results
+        return cls.execute_query(query, (search_key, search_key, pattern, dataset_id))
 
     @classmethod
     def get_all_templates(

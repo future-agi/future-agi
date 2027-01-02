@@ -20,6 +20,7 @@ from model_hub.services.dataset_validators import (
     validate_and_convert_cell_value,
     validate_column_is_editable,
 )
+from model_hub.utils.dataset_search import search_cells_by_text
 from model_hub.utils.file_reader import FileProcessor
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views import develop_dataset as views
@@ -40,7 +41,7 @@ class TestSearchCellsByTextNoDDL:
 
         monkeypatch.setattr(SQLQueryHandler, "execute_query", fake_execute)
 
-        results = SQLQueryHandler.search_cells_by_text("aba", "ds-1")
+        results = search_cells_by_text("aba", "ds-1")
         assert len(executed) == 1
         sql, params, fetch_results = executed[0]
         assert "CREATE OR REPLACE FUNCTION" not in sql.upper()
@@ -62,7 +63,7 @@ class TestSearchCellsByTextNoDDL:
             return []
 
         monkeypatch.setattr(SQLQueryHandler, "execute_query", fail_execute)
-        assert SQLQueryHandler.search_cells_by_text("", "ds-1") == []
+        assert search_cells_by_text("", "ds-1") == []
         assert called is False
 
     def test_unicode_lowercase_length_expansion_preserves_original_offsets(
@@ -75,7 +76,7 @@ class TestSearchCellsByTextNoDDL:
             "execute_query",
             lambda query, params=None, fetch_results=True: [("cell-tr", "İabc")],
         )
-        results = SQLQueryHandler.search_cells_by_text("abc", "ds-1")
+        results = search_cells_by_text("abc", "ds-1")
         assert results == [("cell-tr", True, [[1, 4]])]
 
 

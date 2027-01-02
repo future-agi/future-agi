@@ -42,7 +42,7 @@ const createValidationSchema = (datasetId, openDescription) =>
     useCase: z.string().optional(), //.min(1, "Use case is required"), // Use .min(1) instead of .nonempty()
     pattern: z.string().optional(), //.min(1, "Pattern is required"), // Use .min(1) instead of .nonempty()
     rowNumber: z.coerce
-      .number({ invalid_type_error: "Row number must be at least 10" })
+      .number({ error: "Row number must be at least 10" })
       .int("Row number must be a whole number")
       .min(10, "Row number must be at least 10"),
     columns: z

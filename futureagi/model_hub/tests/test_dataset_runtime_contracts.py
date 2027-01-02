@@ -802,17 +802,13 @@ def test_delete_dataset_api_sets_deleted_at():
 
 
 @pytest.mark.django_db
-def test_delete_column_api_sets_deleted_at_on_column_and_cells():
-    organization = Organization.objects.create(name="Delete Column API Org")
-    user = User.objects.create_user(
-        email="delete-column-api@example.com",
-        password="testpassword123",
-        name="Delete Column API User",
-        organization=organization,
-    )
+def test_delete_column_api_sets_deleted_at_on_column_and_cells(
+    auth_client, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Delete Column API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -828,12 +824,10 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
     dataset.column_order = [str(column.id)]
     dataset.column_config = {str(column.id): {"is_visible": True}}
     dataset.save(update_fields=["column_order", "column_config"])
-    client = APIClient()
-    client.force_authenticate(user=user)
     previous_column_updated_at = column.updated_at
     previous_cell_updated_at = cell.updated_at
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_column/{column.id}/",
         format="json",
     )
@@ -856,17 +850,11 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
 
 
 @pytest.mark.django_db
-def test_delete_row_api_sets_deleted_at_on_row_and_cells():
-    organization = Organization.objects.create(name="Delete Row API Org")
-    user = User.objects.create_user(
-        email="delete-row-api@example.com",
-        password="testpassword123",
-        name="Delete Row API User",
-        organization=organization,
-    )
+def test_delete_row_api_sets_deleted_at_on_row_and_cells(auth_client, user, workspace):
     dataset = Dataset.objects.create(
         name="Delete Row API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -879,10 +867,8 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="value")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_row/",
         {"row_ids": [str(row.id)], "selected_all_rows": False},
         format="json",

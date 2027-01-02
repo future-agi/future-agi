@@ -373,6 +373,7 @@ from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
 )
+from model_hub.utils.dataset_search import search_cells_by_text
 from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
@@ -402,7 +403,6 @@ from model_hub.utils.kb_helpers import (
     schedule_kb_ingestion_on_commit,
 )
 from model_hub.utils.remote_address import config_for_reader
-from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
 from model_hub.utils.workspace_scope import request_organization, workspace_filter
@@ -3020,7 +3020,7 @@ class GetDatasetTableView(APIView):
 
         # Text search
         if "text" in search_value:
-            results = SQLQueryHandler.search_cells_by_text(search_key, dataset_id)
+            results = search_cells_by_text(search_key, dataset_id)
 
             for result in results:
                 cell_id, key_exists, indices = result
