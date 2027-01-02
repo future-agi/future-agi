@@ -13,6 +13,7 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { setRealBackendForTests } from "src/sections/develop/realBackendCaps";
 import { getColumnConfig, onCellValueChangedWrapper } from "../common";
+import { postProcessDatasetPopup } from "../DataGrid/postProcessDatasetPopup";
 import { versionedCellEdit } from "../Versions/versionedCellEdit";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -89,6 +90,7 @@ async function mountGrid(dataType = "text", initial = "before") {
       mediaPending: true,
     }),
     stopEditingWhenCellsLoseFocus: true,
+    postProcessPopup: postProcessDatasetPopup,
     suppressColumnVirtualisation: true,
     suppressRowVirtualisation: true,
     animateRows: false,
@@ -408,6 +410,88 @@ describe("datetime cells keep their time with real AG Grid", () => {
   const storedCell = () => api.getRowNode(ROW).data[COLUMN].cell_value;
   const keyDown = (input, key, keyCode) =>
     fireEvent.keyDown(input, { key, code: key, keyCode, which: keyCode });
+
+  const warning = "Incomplete or invalid date. The previous value was kept.";
+
+  function leaveDateIncomplete(input) {
+    // jsdom cannot delete just the month in a native date picker.
+    const validity = vi
+      .spyOn(input, "validity", "get")
+      .mockReturnValue({ badInput: true, valid: false });
+    fireEvent.input(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    return validity;
+  }
+
+  it.each([
+    ["Enter", ""],
+    ["click away", ""],
+    ["Enter", "12345-03-04T15:45:30"],
+    ["click away", "12345-03-04T15:45:30"],
+  ])("keeps the date on %s for invalid input %j", async (action, value) => {
+    await mountGrid("datetime", STORED);
+    const cellText = () =>
+      host.querySelector(`[row-id="${ROW}"] [col-id="${COLUMN}"]`).textContent;
+    const display = cellText();
+    expect(display).not.toBe("");
+    const input = await openDatetimeCell();
+    input.focus();
+    if (value) {
+      fireEvent.input(input, { target: { value } });
+      expect(input.value).toContain(value);
+    } else {
+      leaveDateIncomplete(input);
+    }
+    if (action === "Enter") {
+      keyDown(input, "Enter", 13);
+    } else {
+      // AG Grid installs the outside-click listener on the next tick.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fireEvent.mouseDown(document.body);
+    }
+
+    await waitFor(() => expect(api.getEditingCells()).toEqual([]));
+    await waitFor(() => expect(document.body.textContent).toContain(warning));
+    await afterResponse();
+    expect(post).not.toHaveBeenCalled();
+    expect(storedCell()).toBe(STORED);
+    expect(cellText()).toBe(display);
+  });
+
+  it("saves a corrected date without warning", async () => {
+    await mountGrid("datetime", STORED);
+    const input = await openDatetimeCell();
+    leaveDateIncomplete(input).mockRestore();
+    fireEvent.input(input, { target: { value: "2026-03-05T16:05:09" } });
+    keyDown(input, "Enter", 13);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(body().new_value).toBe("2026-03-05 16:05:09");
+    expect(document.body.textContent).not.toContain(warning);
+  });
+
+  it("clears the date when every part is empty", async () => {
+    await mountGrid("datetime", STORED);
+    const input = await openDatetimeCell();
+    fireEvent.input(input, { target: { value: "" } });
+    expect(input.validity.badInput).toBe(false);
+    keyDown(input, "Enter", 13);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(body().new_value).toBe("");
+    expect(storedCell()).toBeNull();
+    expect(document.body.textContent).not.toContain(warning);
+  });
+
+  it("cancels a partial date silently on Escape", async () => {
+    await mountGrid("datetime", STORED);
+    const input = await openDatetimeCell();
+    leaveDateIncomplete(input);
+    keyDown(input, "Escape", 27);
+    await waitFor(() => expect(api.getEditingCells()).toEqual([]));
+    await afterResponse();
+    expect(post).not.toHaveBeenCalled();
+    expect(storedCell()).toBe(STORED);
+    expect(document.body.textContent).not.toContain(warning);
+  });
 
   it("opens with the stored date and time", async () => {
     await mountGrid("datetime", STORED);
