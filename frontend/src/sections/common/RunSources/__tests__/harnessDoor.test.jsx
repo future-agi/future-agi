@@ -56,7 +56,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
   vi.clearAllMocks();
   setLaunchOverrideForTest(null);
 });
@@ -268,38 +267,41 @@ describe("Agent harness", () => {
       const dlSpy = vi
         .spyOn(ScriptBlockMod, "downloadText")
         .mockImplementation(() => {});
-      window.history.replaceState({}, "", "/dashboard/develop/ds-1");
-      render(
-        <SourcePicker
-          {...props}
-          sdkContext={{
-            dataset: {
-              id: "ds-1",
-              name: "RefOnly",
-              sample: {
-                columns: [{ name: colName, role: "expected" }],
-                rows: [],
+      try {
+        window.history.replaceState({}, "", "/dashboard/develop/ds-1");
+        render(
+          <SourcePicker
+            {...props}
+            sdkContext={{
+              dataset: {
+                id: "ds-1",
+                name: "RefOnly",
+                sample: {
+                  columns: [{ name: colName, role: "expected" }],
+                  rows: [],
+                },
               },
-            },
-          }}
-        />,
-      );
-      fireEvent.click(screen.getByTestId("source-card-harness"));
-      fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
-      fireEvent.click(screen.getByTestId("sdk-door-download-agent"));
-      const [, cliAgent] = dlSpy.mock.calls.at(-1);
-      expect(cliAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
-      expect(cliAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
-      fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
-      const sdkScript = screen.getByTestId("sdk-door-script").textContent;
-      expect(sdkScript).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
-      expect(sdkScript).not.toContain(`INPUT_COLUMN = "${colName}"`);
-      fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
-      const standaloneAgent = agentFile();
-      expect(standaloneAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
-      expect(standaloneAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
-      dlSpy.mockRestore();
-      cleanup();
+            }}
+          />,
+        );
+        fireEvent.click(screen.getByTestId("source-card-harness"));
+        fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
+        fireEvent.click(screen.getByTestId("sdk-door-download-agent"));
+        const [, cliAgent] = dlSpy.mock.calls.at(-1);
+        expect(cliAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+        expect(cliAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
+        fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+        const sdkScript = screen.getByTestId("sdk-door-script").textContent;
+        expect(sdkScript).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+        expect(sdkScript).not.toContain(`INPUT_COLUMN = "${colName}"`);
+        fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
+        const standaloneAgent = agentFile();
+        expect(standaloneAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+        expect(standaloneAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
+      } finally {
+        dlSpy.mockRestore();
+        cleanup();
+      }
     }
   });
 
@@ -307,36 +309,40 @@ describe("Agent harness", () => {
     const copySpy = vi
       .spyOn(CopyButtonMod, "copyText")
       .mockResolvedValue(true);
-    const cards = [
-      {
-        r4: {
-          kind: "harness",
-          entryId: "claude_code",
-          runName: "Claude Code",
-          mode: "local",
-          limits: { tries: 1 },
-          reserved: { experimentId: "exp-1", runId: "run-1" },
-          config: { harness: { id: "claude_code" } },
+    try {
+      const cards = [
+        {
+          r4: {
+            kind: "harness",
+            entryId: "claude_code",
+            runName: "Claude Code",
+            mode: "local",
+            limits: { tries: 1 },
+            reserved: { experimentId: "exp-1", runId: "run-1" },
+            config: { harness: { id: "claude_code" } },
+          },
         },
-      },
-    ];
-    const runs = [{ letter: "A", configIndex: 0, name: "Claude Code" }];
-    render(
-      <StartItBlock
-        cards={cards}
-        runs={runs}
-        ordinal={1}
-        ctx={{
-          datasetId: "ds-1",
-          datasetName: "RefOnly",
-          inputColumn: null,
-          columns: [{ name: "input", role: "expected" }],
-        }}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("start-it-copy-script"));
-    const [copied] = copySpy.mock.calls.at(-1);
-    expect(copied).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
-    expect(copied).not.toContain('INPUT_COLUMN = "input"');
+      ];
+      const runs = [{ letter: "A", configIndex: 0, name: "Claude Code" }];
+      render(
+        <StartItBlock
+          cards={cards}
+          runs={runs}
+          ordinal={1}
+          ctx={{
+            datasetId: "ds-1",
+            datasetName: "RefOnly",
+            inputColumn: null,
+            columns: [{ name: "input", role: "expected" }],
+          }}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("start-it-copy-script"));
+      const [copied] = copySpy.mock.calls.at(-1);
+      expect(copied).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+      expect(copied).not.toContain('INPUT_COLUMN = "input"');
+    } finally {
+      copySpy.mockRestore();
+    }
   });
 });
