@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Alert, Box, Typography, useTheme } from "@mui/material";
 import Section from "src/components/section";
+import { useErrorFeedSettings } from "src/hooks/useErrorFeedSettings";
 import IntegrationAdminOnly from "../IntegrationAdminOnly";
 import PlatformLogo from "../PlatformLogo";
 import { INSTALL_FLOWS, LANGFUSE_UNSUPPORTED_NOTICE } from "../constants";
@@ -18,6 +19,7 @@ export default function StepPlatformSelect({
 }) {
   const theme = useTheme();
   const offeredPlatforms = useOfferedPlatforms();
+  const { lockReason: slackLockReason } = useErrorFeedSettings();
   const hasExplicitCapability = typeof langfuseImportSupported === "boolean";
   const probedLangfuse = useLangfuseImportCapability({
     enabled: !hasExplicitCapability,
@@ -30,6 +32,7 @@ export default function StepPlatformSelect({
     : probedLangfuse.supported;
 
   const handleSelect = (platformId) => {
+    if (platformId === "slack" && slackLockReason) return;
     if (platformId === "langfuse" && (isCheckingLangfuse || !canImportLangfuse)) {
       return;
     }
@@ -64,11 +67,12 @@ export default function StepPlatformSelect({
         // As on the page's own tiles: GitHub takes the organization's Owner or
         // Admin, whom a workspace Admin who opened this window need not be.
         const allowed = canConnect(platform.id);
+        const lockReason = platform.id === "slack" && slackLockReason;
         return (
           <IntegrationAdminOnly key={platform.id} block allowed={allowed}>
             <Section
               variant="panel"
-              disabled={isLangfuseDisabled || !allowed}
+              disabled={isLangfuseDisabled || !allowed || !!lockReason}
               onClick={
                 isLangfuseDisabled ? undefined : () => handleSelect(platform.id)
               }
@@ -99,7 +103,9 @@ export default function StepPlatformSelect({
                     </Typography>
                   </Box>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                    {platform.wizardDescription || platform.description}
+                    {lockReason ||
+                      platform.wizardDescription ||
+                      platform.description}
                   </Typography>
                 </Box>
               </Box>

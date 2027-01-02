@@ -228,9 +228,17 @@ const NOT_IN_APP_PATHS = [
   "https://example.invalid/dashboard",
 ];
 
-const renderIntegrations = (route) =>
+const settingsClient = (display_mode = "cloud", allowed = false) => {
+  const client = new QueryClient();
+  client.setQueryData(["capabilities"], {
+    data: { display_mode, features: { error_feed: { allowed } } },
+  });
+  return client;
+};
+
+const renderIntegrations = (route, client = settingsClient()) =>
   renderWithRouter(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <Routes>
         <Route path={INTEGRATIONS_PATH} element={<IntegrationsList />} />
         <Route
@@ -246,6 +254,34 @@ const renderIntegrations = (route) =>
     </QueryClientProvider>,
     { route },
   );
+
+describe("Error Feed Slack setup", () => {
+  const route = `${INTEGRATIONS_PATH}?platform=slack&return_to=/dashboard/error-feed/alerts`;
+  const slackTile = () => screen.getByText("Slack").closest('[role="button"]');
+
+  it("locks the tile and the automatic install link without a license", () => {
+    renderIntegrations(route, settingsClient("oss"));
+    expect(slackTile()).toHaveAttribute("aria-disabled", "true");
+    expect(slackTile()).toHaveTextContent(/license that includes Error Feed/);
+    expect(screen.queryByText(/Send Error Feed alerts/)).toBeNull();
+    fireEvent.click(slackTile());
+    fireEvent.keyDown(slackTile(), { key: "Enter" });
+    expect(mockStartSlackInstall).not.toHaveBeenCalled();
+    expect(
+      window.sessionStorage.getItem("slack-integration-return-to"),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["enterprise", true],
+    ["cloud", false],
+  ])("keeps the tile and install link available on %s", (mode, allowed) => {
+    renderIntegrations(route, settingsClient(mode, allowed));
+    expect(slackTile()).not.toHaveAttribute("aria-disabled", "true");
+    expect(slackTile()).toHaveTextContent("Send Error Feed alerts");
+    expect(mockStartSlackInstall).toHaveBeenCalledOnce();
+  });
+});
 
 describe("IntegrationsList return path after an install", () => {
   it("returns to a stored in-app path after Slack connects", async () => {
@@ -499,7 +535,7 @@ describe("IntegrationsList GitHub install request", () => {
     const openLink = (platform, role) => {
       mockAuth = { role, user: {} };
       renderWithRouter(
-        <QueryClientProvider client={new QueryClient()}>
+        <QueryClientProvider client={settingsClient()}>
           <Routes>
             <Route
               path="/dashboard/settings/integrations"

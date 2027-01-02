@@ -1,5 +1,6 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+// Error Feed is Enterprise-only: the licensed customer's org may use it (lib/licensed-customer.ts).
+import { test, expect } from '../../lib/licensed-customer';
 import { ApiClient } from '../../lib/api-client';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';

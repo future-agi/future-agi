@@ -1,4 +1,5 @@
 import { Route, Routes } from "react-router-dom";
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   renderWithRouter,
@@ -81,7 +82,7 @@ const DETAIL = {
 const button = (name) => screen.getByRole("button", { name });
 const reasonOf = (element) => element.closest(`[aria-label="${REASON}"]`);
 
-const renderAt = (route, element) =>
+const renderAt = (route, element, queryClient) =>
   renderWithRouter(
     <Routes>
       <Route path="/dashboard/settings/integrations" element={element} />
@@ -90,7 +91,7 @@ const renderAt = (route, element) =>
         element={element}
       />
     </Routes>,
-    { route },
+    { route, queryClient },
   );
 
 beforeEach(() => {
@@ -106,17 +107,32 @@ beforeEach(() => {
 });
 
 describe("Manage window of a connected action integration", () => {
-  const openManage = async (platform, role) => {
+  const openManage = async (platform, role, allowed = true) => {
+    const client = new QueryClient();
+    client.setQueryData(["capabilities"], {
+      data: {
+        display_mode: allowed ? "enterprise" : "oss",
+        features: { error_feed: { allowed } },
+      },
+    });
     h.role = role;
     const user = userEvent.setup();
     renderAt(
       "/dashboard/settings/integrations",
       <IntegrationCard connection={{ ...LISTED, platform }} />,
+      client,
     );
     await user.click(screen.getByText("Acme workspace"));
     await screen.findByText("Manage Acme workspace");
     return user;
   };
+  it("allows disconnect but locks Slack reconnect without Error Feed", async () => {
+    await openManage("slack", "Owner", false);
+    expect(screen.getByText(/Error Feed is locked/)).toBeInTheDocument();
+    expect(button("Reconnect Slack")).toBeDisabled();
+    expect(button("Disconnect")).toBeEnabled();
+  });
+
   const RECONNECT = { slack: "Reconnect Slack", github: "Reconnect GitHub" };
   const controls = (platform) =>
     [RECONNECT[platform], "Disconnect"].filter(Boolean).map(button);

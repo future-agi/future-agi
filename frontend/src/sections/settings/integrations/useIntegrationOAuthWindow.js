@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useErrorFeedSettings } from "src/hooks/useErrorFeedSettings";
 import {
   integrationKeys,
   useStartGitHubInstall,
@@ -157,6 +158,7 @@ export default function useIntegrationOAuthWindow({
   onFinished,
 } = {}) {
   const queryClient = useQueryClient();
+  const { lockReason: slackLockReason } = useErrorFeedSettings();
   const { mutate: startSlackInstall } = useStartSlackInstall();
   const { mutate: startGitHubInstall } = useStartGitHubInstall();
   const [status, setStatus] = useState("idle");
@@ -186,7 +188,7 @@ export default function useIntegrationOAuthWindow({
   const open = useCallback(
     (platformId, { connectionId } = {}) => {
       const flow = INSTALL_FLOWS[platformId];
-      if (!flow) return;
+      if (!flow || (platformId === "slack" && slackLockReason)) return;
       lastLaunch.current = { platformId, connectionId };
       setPlatform(platformId);
       setError(null);
@@ -234,7 +236,7 @@ export default function useIntegrationOAuthWindow({
         },
       });
     },
-    [fail, startGitHubInstall, startSlackInstall],
+    [fail, slackLockReason, startGitHubInstall, startSlackInstall],
   );
 
   const retry = useCallback(() => {
@@ -340,5 +342,14 @@ export default function useIntegrationOAuthWindow({
     [],
   );
 
-  return { open, retry, focus, dismiss, status, platform, error };
+  return {
+    open,
+    retry,
+    focus,
+    dismiss,
+    status,
+    platform,
+    error,
+    slackLockReason,
+  };
 }

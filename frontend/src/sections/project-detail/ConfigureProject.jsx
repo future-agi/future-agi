@@ -22,6 +22,7 @@ import React, { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import axios, { endpoints } from "src/utils/axios";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { useErrorFeedSettings } from "src/hooks/useErrorFeedSettings";
 import { useNavigate } from "react-router";
 import { zodResolver } from "@hookform/resolvers/zod";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
@@ -64,6 +65,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
 
   const observePermissions = useObserveProjectPermissions();
   const canEdit = module === "prototype" || observePermissions.canEdit;
+  const { isCloud, lockReason } = useErrorFeedSettings(
+    open && module === "observe",
+  );
+  const canEditSampling = canEdit && !lockReason;
   const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -145,7 +150,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       name: data.projectName,
     };
     if (module === "observe") {
-      payload["sampling_rate"] = data.samplingRate / 100;
+      if (canEditSampling) payload.sampling_rate = data.samplingRate / 100;
       payload.sampling_contact_attribute = data.samplingContactAttribute || "";
       payload.pii_redaction_enabled = data.piiRedactionEnabled;
       payload.pii_redaction_mode = data.piiRedactionMode;
@@ -371,9 +376,13 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                         fontWeight={"fontWeightRegular"}
                         color={"text.secondary"}
                       >
-                        Controls Error Feed only. Eval tasks have their own
-                        sampling rate and are not affected by this. Error Feed
-                        uses very few credits.
+                        {lockReason ?? (
+                          <>
+                            Controls Error Feed only. Eval tasks have their own
+                            sampling rate and are not affected by this.
+                            {isCloud && " Error Feed uses very few credits."}
+                          </>
+                        )}
                       </Typography>
                       <a
                         href="https://docs.futureagi.com/docs/error-feed/features/sampling"
@@ -412,14 +421,14 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                       typography={"s1"}
                       fontWeight={"fontWeightMedium"}
                     >
-                      {`${watchSamplingRate}%`}
+                      {lockReason ? "—" : `${watchSamplingRate}%`}
                     </Typography>
                   </Box>
                 </Box>
                 <RHFSlider
                   control={control}
                   name={"samplingRate"}
-                  disabled={!canEdit}
+                  disabled={!canEditSampling}
                   helperText={errors.samplingRate?.message}
                   defaultValue={getSamplingRatePercent(projectDetail, module)}
                   min={0}
@@ -461,7 +470,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   }}
                 >
                   <ButtonBase
-                    disabled={!canEdit}
+                    disabled={!canEditSampling}
                     onClick={() => setValue("samplingRate", 0)}
                   >
                     <Typography typography="s2" fontWeight="fontWeightMedium">
@@ -469,7 +478,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     </Typography>
                   </ButtonBase>
                   <ButtonBase
-                    disabled={!canEdit}
+                    disabled={!canEditSampling}
                     onClick={() => setValue("samplingRate", 100)}
                   >
                     <Typography typography="s2" fontWeight="fontWeightMedium">

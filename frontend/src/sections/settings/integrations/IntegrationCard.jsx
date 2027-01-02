@@ -66,6 +66,8 @@ export default function IntegrationCard({ connection }) {
   const oauthWindow = useIntegrationOAuthWindow({
     onFinished: () => setDisconnectOpen(false),
   });
+  const lockReason =
+    connection.platform === "slack" && oauthWindow.slackLockReason;
   const reconnecting =
     oauthWindow.status === "waiting" || oauthWindow.status === "checking";
 
@@ -175,7 +177,7 @@ export default function IntegrationCard({ connection }) {
           <DialogContent>
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               {installFlow
-                ? `Connected ${createdAt ? fDateTime(createdAt) : "—"}. ${installFlow.manageText}`
+                ? `Connected ${createdAt ? fDateTime(createdAt) : "—"}. ${lockReason || installFlow.manageText}`
                 : `Connected ${createdAt ? fDateTime(createdAt) : "—"}. Disconnecting will remove the API key and disable issue creation from Error Feed.`}
             </Typography>
             {oauthWindow.status === "waiting" && (
@@ -266,7 +268,7 @@ export default function IntegrationCard({ connection }) {
                 <Button
                   onClick={handleReconnect}
                   size="small"
-                  disabled={reconnecting || !canManage}
+                  disabled={reconnecting || !canManage || !!lockReason}
                 >
                   {reconnecting
                     ? "Connecting…"
