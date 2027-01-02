@@ -1101,6 +1101,7 @@ func TestBundleUsage_SelfHostedDefaultGatedOff(t *testing.T) {
 		{http.MethodGet, "/-/bundle/usage?subject=u1", ""},
 		{http.MethodGet, "/-/bundle/campaign-usage", ""},
 		{http.MethodPost, "/-/bundle/freeze", `{"frozen":true}`},
+		{http.MethodPost, "/-/bundle/campaign-limits", `{"promo_cap_usd":100000,"reason":"test"}`},
 		{http.MethodGet, "/-/oss-routing/status", ""},
 		{http.MethodPost, "/-/oss-routing/mode", `{"mode":"hybrid"}`},
 	} {

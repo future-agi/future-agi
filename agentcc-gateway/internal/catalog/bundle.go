@@ -461,7 +461,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CacheReadRateUSD:     "0.000000003",
 		CacheWriteRateUSD:    "0.00000015",
 		ReasoningRateUSD:     "0.00000060",
-		Aliases:              []string{"deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash", "deepseek-v4-1-flash"},
+		Aliases:              []string{"deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash", "deepseek-v4-1-flash", "deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017", "deepseek-ai/deepseek-v4.1-flash-1017"},
 	},
 	"glm-5.3": {
 		CanonicalID:       "glm-5.3",
@@ -509,7 +509,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-opus-5.5",
 		DisplayName:       "Claude Opus 5.5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000400",
@@ -523,7 +523,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-opus-5.6",
 		DisplayName:       "Claude Opus 5.6",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000400",
@@ -537,7 +537,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5",
 		DisplayName:       "Claude Fable 5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -551,7 +551,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5-1",
 		DisplayName:       "Claude Fable 5.1",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -565,7 +565,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5-2",
 		DisplayName:       "Claude Fable 5.2",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -579,7 +579,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "gpt-6.3-astra",
 		DisplayName:       "GPT-6.3 Astra",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000800",
@@ -593,21 +593,35 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "gemini-3-pro",
 		DisplayName:       "Gemini 3 Pro",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
-		PromptRateUSD:     "0.00000250",
-		CompletionRateUSD: "0.00001000",
-		CacheReadRateUSD:  "0.00000025",
-		CacheWriteRateUSD: "0.00000250",
-		ReasoningRateUSD:  "0.00001000",
+		PromptRateUSD:     "0.00000200",
+		CompletionRateUSD: "0.00001200",
+		CacheReadRateUSD:  "0.00000020",
+		CacheWriteRateUSD: "0.00000200",
+		ReasoningRateUSD:  "0.00001200",
 		Aliases:           []string{"google/gemini-3-pro", "gemini/gemini-3-pro"},
+	},
+	"grok-4.7": {
+		CanonicalID:       "grok-4.7",
+		DisplayName:       "Grok 4.7",
+		Class:             BundleClassFrontier,
+		ZDRVerified:       false,
+		OffPeakFactor:     1.0,
+		EvalFlexFactor:    1.0,
+		PromptRateUSD:     "0.00000200",
+		CompletionRateUSD: "0.00000600",
+		CacheReadRateUSD:  "0.00000050",
+		CacheWriteRateUSD: "0.00000200",
+		ReasoningRateUSD:  "0.00000600",
+		Aliases:           []string{"x-ai/grok-4.7", "xai/grok-4.7"},
 	},
 	"grok-5": {
 		CanonicalID:       "grok-5",
 		DisplayName:       "Grok 5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000300",
@@ -651,8 +665,13 @@ func BundleModels() []BundleModelSpec {
 }
 
 // AllowsModel reports whether this policy is permitted to fund spec.
+// OSS bundle classes strictly require ZDR verification; Frontier models remain
+// subject to gateway body-stripping ZDR controls without claiming upstream ZDR.
 func (p BundleTierPolicy) AllowsModel(spec BundleModelSpec) bool {
-	if spec.Class == BundleClassExcluded || !spec.ZDRVerified {
+	if spec.Class == BundleClassExcluded {
+		return false
+	}
+	if IsOSSBundleClass(spec.Class) && !spec.ZDRVerified {
 		return false
 	}
 	return p.AllowedClasses[spec.Class]

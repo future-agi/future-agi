@@ -23,27 +23,29 @@ import (
 // CROSSSLOT errors). Commercial campaign caps MUST be supplied explicitly via
 // BundleQuotaConfig (zero defaults fail closed).
 const (
-	BundleGlobalHashTag                = "{bundle_global}"
-	PromoFreezeRedisKey                = "{bundle_global}:freeze"
-	BundleCampaignRedisKey             = "{bundle_global}:campaign:promo"
-	BundleRevokedRedisHashKey          = "{bundle_global}:revoked"
-	BundleRevokedVerRedisHashKey       = "{bundle_global}:revoked_ver"
-	BundleRevokedTUIFamPrefix          = "{bundle_global}:revoked_tui_fam:"
-	DefaultTUIFamilyRevokeTTL          = 20 * time.Minute // 1200s > 15m TUI JWT TTL
-	MaxTUIFamilyRevokeTTL              = 24 * time.Hour
-	PromoFreezeEnvVar                  = "FREEZE_OSS_BUNDLE_PROMO"
-	BundlePoolFullUnits          int64 = 1_000_000_000 // 100.0000000% of one seat's shared OSS pool
-	SlowLaneMaxConcurrent        int64 = 1
-	SlowLaneMaxRPM               int64 = 15
-	SlowLaneMaxOutputTokens      int   = 2048
-	BundleWindow5hMs             int64 = 5 * 60 * 60 * 1000
-	BundleSlowRPMWindowMs        int64 = 60 * 1000
-	DefaultBundleHoldTTL               = 6 * time.Minute // >= max_request_timeout (5m) + 60s
-	BundleTerminalTTL                  = 7 * 24 * time.Hour
-	BundleTerminalTTLMs          int64 = int64(BundleTerminalTTL / time.Millisecond)
-	bundleQuotaProbeTimeout            = 500 * time.Millisecond
-	bundleOutboxMaxEntries             = 4096
-	bundleOutboxMaxAttempts            = 8
+	BundleGlobalHashTag                  = "{bundle_global}"
+	PromoFreezeRedisKey                  = "{bundle_global}:freeze"
+	BundleCampaignRedisKey               = "{bundle_global}:campaign:promo"
+	BundleCampaignOverridesHashKey       = "{bundle_global}:campaign_overrides"
+	MaxCampaignCapMicros           int64 = 10_000_000_000_000 // $10M safety ceiling
+	BundleRevokedRedisHashKey            = "{bundle_global}:revoked"
+	BundleRevokedVerRedisHashKey         = "{bundle_global}:revoked_ver"
+	BundleRevokedTUIFamPrefix            = "{bundle_global}:revoked_tui_fam:"
+	DefaultTUIFamilyRevokeTTL            = 20 * time.Minute // 1200s > 15m TUI JWT TTL
+	MaxTUIFamilyRevokeTTL                = 24 * time.Hour
+	PromoFreezeEnvVar                    = "FREEZE_OSS_BUNDLE_PROMO"
+	BundlePoolFullUnits            int64 = 1_000_000_000 // 100.0000000% of one seat's shared OSS pool
+	SlowLaneMaxConcurrent          int64 = 1
+	SlowLaneMaxRPM                 int64 = 15
+	SlowLaneMaxOutputTokens        int   = 2048
+	BundleWindow5hMs               int64 = 5 * 60 * 60 * 1000
+	BundleSlowRPMWindowMs          int64 = 60 * 1000
+	DefaultBundleHoldTTL                 = 6 * time.Minute // >= max_request_timeout (5m) + 60s
+	BundleTerminalTTL                    = 7 * 24 * time.Hour
+	BundleTerminalTTLMs            int64 = int64(BundleTerminalTTL / time.Millisecond)
+	bundleQuotaProbeTimeout              = 500 * time.Millisecond
+	bundleOutboxMaxEntries               = 4096
+	bundleOutboxMaxAttempts              = 8
 )
 
 // Canonical caller surfaces for per-surface usage accounting.
@@ -510,7 +512,12 @@ func (s *BundleQuotaStore) globalKeys() []string {
 		s.prefix + "{bundle_global}:terminal",   // KEYS[6] idempotent global terminal markers
 		s.prefix + "{bundle_global}:termexp",    // KEYS[7] 7d global terminal compaction ZSET
 		s.prefix + BundleRevokedVerRedisHashKey, // KEYS[8] monotonic revocation version hash
+		s.campaignOverridesKey(),                // KEYS[9] dynamic campaign cap & expiry overrides
 	}
+}
+
+func (s *BundleQuotaStore) campaignOverridesKey() string {
+	return s.prefix + BundleCampaignOverridesHashKey
 }
 
 // seatKeys returns ONLY keys sharing the "{<subject>}" Redis Cluster hash tag
@@ -1475,23 +1482,146 @@ type BundlePromoWeekUsage struct {
 	HeldMicros  int64 `json:"held_micros"`
 }
 
+// BundleCampaignLimitsUpdate specifies runtime overrides for promotional and
+// taste campaign ceilings and expiry (all stored in {bundle_global}:campaign_overrides).
+type BundleCampaignLimitsUpdate struct {
+	PromoCapMicros      *int64
+	TasteCapMicros      *int64
+	TasteDailyCapMicros *int64
+	PromoExpiresAtUnix  *int64
+	Reset               bool
+	Reason              string
+}
+
+// SetCampaignLimits validates and atomically persists dynamic campaign cap and
+// expiry overrides into Redis without restarting the gateway.
+func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleCampaignLimitsUpdate) error {
+	reason := strings.TrimSpace(update.Reason)
+	if reason == "" || len(reason) > 256 {
+		return fmt.Errorf("%w: reason is required (1..256 chars)", ErrInvalidBundleRequest)
+	}
+	if !update.Reset &&
+		update.PromoCapMicros == nil &&
+		update.TasteCapMicros == nil &&
+		update.TasteDailyCapMicros == nil &&
+		update.PromoExpiresAtUnix == nil {
+		return fmt.Errorf("%w: at least one campaign limit override or reset=true is required", ErrInvalidBundleRequest)
+	}
+	checkCap := func(name string, v *int64) error {
+		if v == nil {
+			return nil
+		}
+		if *v <= 0 || *v > MaxCampaignCapMicros {
+			return fmt.Errorf("%w: %s must be between 1 and %d micros", ErrInvalidBundleRequest, name, MaxCampaignCapMicros)
+		}
+		return nil
+	}
+	if err := checkCap("promo_cap_micros", update.PromoCapMicros); err != nil {
+		return err
+	}
+	if err := checkCap("taste_cap_micros", update.TasteCapMicros); err != nil {
+		return err
+	}
+	if err := checkCap("taste_daily_cap_micros", update.TasteDailyCapMicros); err != nil {
+		return err
+	}
+	if update.PromoExpiresAtUnix != nil && *update.PromoExpiresAtUnix <= 0 {
+		return fmt.Errorf("%w: promo_expires_at must be a positive UTC timestamp", ErrInvalidBundleRequest)
+	}
+
+	var invalidErr error
+	err := s.run(ctx, func(opCtx context.Context, rdb redis.UniversalClient) error {
+		if update.Reset {
+			return rdb.Del(opCtx, s.campaignOverridesKey()).Err()
+		}
+		nowTime, e := rdb.Time(opCtx).Result()
+		if e != nil {
+			return e
+		}
+		nowUTC := nowTime.UTC()
+		if update.PromoExpiresAtUnix != nil && *update.PromoExpiresAtUnix <= nowUTC.Unix() {
+			invalidErr = fmt.Errorf("%w: promo_expires_at must be in the future", ErrInvalidBundleRequest)
+			return nil
+		}
+		fields := []any{
+			"reason", reason,
+			"updated_at", nowUTC.Format(time.RFC3339),
+		}
+		if update.PromoCapMicros != nil {
+			fields = append(fields, "promo_cap_micros", strconv.FormatInt(*update.PromoCapMicros, 10))
+		}
+		if update.TasteCapMicros != nil {
+			fields = append(fields, "taste_cap_micros", strconv.FormatInt(*update.TasteCapMicros, 10))
+		}
+		if update.TasteDailyCapMicros != nil {
+			fields = append(fields, "taste_daily_cap_micros", strconv.FormatInt(*update.TasteDailyCapMicros, 10))
+		}
+		if update.PromoExpiresAtUnix != nil {
+			fields = append(fields, "promo_expires_at_sec", strconv.FormatInt(*update.PromoExpiresAtUnix, 10))
+		}
+		return rdb.HSet(opCtx, s.campaignOverridesKey(), fields...).Err()
+	})
+	if invalidErr != nil {
+		return invalidErr
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
+	}
+	return nil
+}
+
+// EffectivePromoExpiry returns max(seatExpiryUnix, overrideExpiryUnix) when
+// seatExpiryUnix > 0. An unset seatExpiryUnix (<= 0) always stays 0 (fail closed).
+func (s *BundleQuotaStore) EffectivePromoExpiry(ctx context.Context, seatExpiryUnix int64) (int64, error) {
+	if seatExpiryUnix <= 0 {
+		return 0, nil
+	}
+	var ovExp int64
+	err := s.run(ctx, func(opCtx context.Context, rdb redis.UniversalClient) error {
+		raw, e := rdb.HGet(opCtx, s.campaignOverridesKey(), "promo_expires_at_sec").Result()
+		if errors.Is(e, redis.Nil) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if parsed, perr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); perr == nil && parsed > 0 {
+			ovExp = parsed
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
+	}
+	if ovExp > seatExpiryUnix {
+		return ovExp, nil
+	}
+	return seatExpiryUnix, nil
+}
+
 // BundleCampaignUsageSnapshot exposes live global promotional & taste campaign
 // accounting metrics across all seats.
 type BundleCampaignUsageSnapshot struct {
-	PromoSpentMicros      int64                           `json:"promo_spent_micros"`
-	PromoHeldMicros       int64                           `json:"promo_held_micros"`
-	PromoCapMicros        int64                           `json:"promo_cap_micros"`
-	PromoByWeek           map[string]BundlePromoWeekUsage `json:"promo_by_week,omitempty"`
-	TasteSpentMicros      int64                           `json:"taste_spent_micros"`
-	TasteHeldMicros       int64                           `json:"taste_held_micros"`
-	TasteCapMicros        int64                           `json:"taste_cap_micros"`
-	TasteDayKey           string                          `json:"taste_day_key"`
-	TasteDaySpentMicros   int64                           `json:"taste_day_spent_micros"`
-	TasteDayHeldMicros    int64                           `json:"taste_day_held_micros"`
-	TasteDayCapMicros     int64                           `json:"taste_day_cap_micros"`
-	ExpiredUnsettledCount int64                           `json:"expired_unsettled_count,omitempty"`
-	PromoFrozen           bool                            `json:"promo_frozen"`
-	ComputedAt            string                          `json:"computed_at"`
+	PromoSpentMicros              int64                           `json:"promo_spent_micros"`
+	PromoHeldMicros               int64                           `json:"promo_held_micros"`
+	PromoCapMicros                int64                           `json:"promo_cap_micros"`
+	ConfiguredPromoCapMicros      int64                           `json:"configured_promo_cap_micros"`
+	PromoByWeek                   map[string]BundlePromoWeekUsage `json:"promo_by_week,omitempty"`
+	TasteSpentMicros              int64                           `json:"taste_spent_micros"`
+	TasteHeldMicros               int64                           `json:"taste_held_micros"`
+	TasteCapMicros                int64                           `json:"taste_cap_micros"`
+	ConfiguredTasteCapMicros      int64                           `json:"configured_taste_cap_micros"`
+	TasteDayKey                   string                          `json:"taste_day_key"`
+	TasteDaySpentMicros           int64                           `json:"taste_day_spent_micros"`
+	TasteDayHeldMicros            int64                           `json:"taste_day_held_micros"`
+	TasteDayCapMicros             int64                           `json:"taste_day_cap_micros"`
+	ConfiguredTasteDailyCapMicros int64                           `json:"configured_taste_daily_cap_micros"`
+	PromoExpiresAtOverride        string                          `json:"promo_expires_at_override,omitempty"`
+	OverrideReason                string                          `json:"override_reason,omitempty"`
+	OverrideUpdatedAt             string                          `json:"override_updated_at,omitempty"`
+	ExpiredUnsettledCount         int64                           `json:"expired_unsettled_count,omitempty"`
+	PromoFrozen                   bool                            `json:"promo_frozen"`
+	ComputedAt                    string                          `json:"computed_at"`
 }
 
 func bundlePercent(used, limit int64) float64 {
@@ -1510,6 +1640,24 @@ func nextMondayUTC(now time.Time) time.Time {
 	offset := (int(u.Weekday()) + 6) % 7
 	mon := time.Date(u.Year(), u.Month(), u.Day()-offset, 0, 0, 0, 0, time.UTC)
 	return mon.AddDate(0, 0, 7)
+}
+
+func parseRedisStringHashPairs(raw any) map[string]string {
+	out := make(map[string]string)
+	arr, ok := raw.([]any)
+	if !ok {
+		return out
+	}
+	for i := 0; i+1 < len(arr); i += 2 {
+		k, ok := arr[i].(string)
+		if !ok || k == "" {
+			continue
+		}
+		if v, ok := arr[i+1].(string); ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func parseRedisHashPairs(raw any) map[string]int64 {
@@ -1792,12 +1940,29 @@ func (s *BundleQuotaStore) CampaignUsageSnapshot(ctx context.Context) (BundleCam
 	if err != nil {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
 	}
-	if len(out) != 3 {
+	if len(out) != 4 {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: invalid campaign snapshot reply len %d", ErrBundleQuotaUnavailable, len(out))
 	}
 	camp := parseRedisHashPairs(out[0])
 	now := time.UnixMilli(asInt(out[2])).UTC()
 	dayKey := now.Format("2006-01-02")
+	ovStr := parseRedisStringHashPairs(out[3])
+	effPromoCap := s.promoCapMicros
+	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["promo_cap_micros"]), 10, 64); perr == nil && v > 0 {
+		effPromoCap = v
+	}
+	effTasteCap := s.tasteCapMicros
+	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["taste_cap_micros"]), 10, 64); perr == nil && v > 0 {
+		effTasteCap = v
+	}
+	effTasteDailyCap := s.tasteDailyMicros
+	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["taste_daily_cap_micros"]), 10, 64); perr == nil && v > 0 {
+		effTasteDailyCap = v
+	}
+	promoExpOverride := ""
+	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["promo_expires_at_sec"]), 10, 64); perr == nil && v > 0 {
+		promoExpOverride = time.Unix(v, 0).UTC().Format(time.RFC3339)
+	}
 	var promoByWeek map[string]BundlePromoWeekUsage
 	for k, v := range camp {
 		if !strings.HasPrefix(k, "promo_week:") {
@@ -1824,20 +1989,26 @@ func (s *BundleQuotaStore) CampaignUsageSnapshot(ctx context.Context) (BundleCam
 		}
 	}
 	return BundleCampaignUsageSnapshot{
-		PromoSpentMicros:      camp["promo_spent"],
-		PromoHeldMicros:       camp["promo_held"],
-		PromoCapMicros:        s.promoCapMicros,
-		PromoByWeek:           promoByWeek,
-		TasteSpentMicros:      camp["taste_spent"],
-		TasteHeldMicros:       camp["taste_held"],
-		TasteCapMicros:        s.tasteCapMicros,
-		TasteDayKey:           dayKey,
-		TasteDaySpentMicros:   camp["taste_day:"+dayKey+":spent"],
-		TasteDayHeldMicros:    camp["taste_day:"+dayKey+":held"],
-		TasteDayCapMicros:     s.tasteDailyMicros,
-		ExpiredUnsettledCount: camp["expired_unsettled"],
-		PromoFrozen:           asInt(out[1]) == 1,
-		ComputedAt:            now.Format(time.RFC3339),
+		PromoSpentMicros:              camp["promo_spent"],
+		PromoHeldMicros:               camp["promo_held"],
+		PromoCapMicros:                effPromoCap,
+		ConfiguredPromoCapMicros:      s.promoCapMicros,
+		PromoByWeek:                   promoByWeek,
+		TasteSpentMicros:              camp["taste_spent"],
+		TasteHeldMicros:               camp["taste_held"],
+		TasteCapMicros:                effTasteCap,
+		ConfiguredTasteCapMicros:      s.tasteCapMicros,
+		TasteDayKey:                   dayKey,
+		TasteDaySpentMicros:           camp["taste_day:"+dayKey+":spent"],
+		TasteDayHeldMicros:            camp["taste_day:"+dayKey+":held"],
+		TasteDayCapMicros:             effTasteDailyCap,
+		ConfiguredTasteDailyCapMicros: s.tasteDailyMicros,
+		PromoExpiresAtOverride:        promoExpOverride,
+		OverrideReason:                ovStr["reason"],
+		OverrideUpdatedAt:             ovStr["updated_at"],
+		ExpiredUnsettledCount:         camp["expired_unsettled"],
+		PromoFrozen:                   asInt(out[1]) == 1,
+		ComputedAt:                    now.Format(time.RFC3339),
 	}, nil
 }
 
@@ -1966,7 +2137,16 @@ end
 
 -- 1. Promo expiry check using authoritative Redis TIME (fail closed if unset!).
 if spec.is_promo and not spec.is_taste then
-  if (spec.promo_expires_at_sec or 0) <= 0 or nowSec >= spec.promo_expires_at_sec then
+  local seatExp = spec.promo_expires_at_sec or 0
+  if seatExp <= 0 then
+    return {'promo_expired', 0, 0, 0, string.format('%.0f', nowMs)}
+  end
+  local ovExp = hnum(KEYS[9], 'promo_expires_at_sec')
+  local effExp = seatExp
+  if ovExp > effExp then
+    effExp = ovExp
+  end
+  if nowSec >= effExp then
     return {'promo_expired', 0, 0, 0, string.format('%.0f', nowMs)}
   end
 end
@@ -2000,25 +2180,37 @@ end
 
 local campHold = spec.campaign_hold or 0
 if spec.is_promo then
-  if (spec.promo_cap or 0) <= 0 then
+  local effPromoCap = hnum(KEYS[9], 'promo_cap_micros')
+  if effPromoCap <= 0 then
+    effPromoCap = spec.promo_cap or 0
+  end
+  if effPromoCap <= 0 then
     return {'campaign_cap_exhausted', 0, 0, campHold, string.format('%.0f', nowMs)}
   end
   local used = hnum(KEYS[2], 'promo_spent') + hnum(KEYS[2], 'promo_held')
-  if used + campHold > spec.promo_cap then
-    return {'campaign_cap_exhausted', 0, math.max(0, spec.promo_cap - used), campHold, string.format('%.0f', nowMs)}
+  if used + campHold > effPromoCap then
+    return {'campaign_cap_exhausted', 0, math.max(0, effPromoCap - used), campHold, string.format('%.0f', nowMs)}
   end
 end
 if spec.is_taste then
-  if (spec.taste_cap or 0) <= 0 or (spec.taste_daily_cap or 0) <= 0 then
+  local effTasteCap = hnum(KEYS[9], 'taste_cap_micros')
+  if effTasteCap <= 0 then
+    effTasteCap = spec.taste_cap or 0
+  end
+  local effTasteDailyCap = hnum(KEYS[9], 'taste_daily_cap_micros')
+  if effTasteDailyCap <= 0 then
+    effTasteDailyCap = spec.taste_daily_cap or 0
+  end
+  if effTasteCap <= 0 or effTasteDailyCap <= 0 then
     return {'campaign_cap_exhausted', 0, 0, campHold, string.format('%.0f', nowMs)}
   end
   local used = hnum(KEYS[2], 'taste_spent') + hnum(KEYS[2], 'taste_held')
-  if used + campHold > spec.taste_cap then
-    return {'campaign_cap_exhausted', 0, math.max(0, spec.taste_cap - used), campHold, string.format('%.0f', nowMs)}
+  if used + campHold > effTasteCap then
+    return {'campaign_cap_exhausted', 0, math.max(0, effTasteCap - used), campHold, string.format('%.0f', nowMs)}
   end
   local dused = hnum(KEYS[2], 'taste_day:' .. spec.day_key .. ':spent') + hnum(KEYS[2], 'taste_day:' .. spec.day_key .. ':held')
-  if dused + campHold > spec.taste_daily_cap then
-    return {'campaign_cap_exhausted', 0, math.max(0, spec.taste_daily_cap - dused), campHold, string.format('%.0f', nowMs)}
+  if dused + campHold > effTasteDailyCap then
+    return {'campaign_cap_exhausted', 0, math.max(0, effTasteDailyCap - dused), campHold, string.format('%.0f', nowMs)}
   end
 end
 
@@ -2143,11 +2335,12 @@ local _, nowMs = redis_now_sec_ms()
 sweep_expired_global_holds(nowMs)
 sweep_expired_terminals(KEYS[6], KEYS[7], nowMs)
 local campArr = redis.call('HGETALL', KEYS[2])
+local ovArr = redis.call('HGETALL', KEYS[9])
 local frozen = 0
 if envFrozen == 1 or is_truthy(redis.call('GET', KEYS[1])) then
   frozen = 1
 end
-return {campArr, frozen, string.format('%.0f', nowMs)}
+return {campArr, frozen, string.format('%.0f', nowMs), ovArr}
 `)
 
 // Per-seat helpers: KEYS[1..10] all share {<subject>}.

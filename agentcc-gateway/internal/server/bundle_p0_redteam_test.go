@@ -3000,3 +3000,155 @@ func TestP0RedTeam_Round5_ClaudeNativePassThroughWithFailover_And_OptInFailClose
 		t.Fatalf("expected 1 upstream hit for legacy key, got %d", ossProv.hits.Load())
 	}
 }
+
+func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testing.T) {
+	mr := miniredis.RunT(t)
+	cur := time.Date(2030, 6, 10, 16, 0, 0, 0, time.UTC)
+	mr.SetTime(cur)
+	rc, err := redisstate.NewClient(redisstate.Config{Address: mr.Addr(), Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rc.Close() })
+
+	const (
+		adminTok  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		tierCKey  = "sk-agentcc-campaign-limits-tierc"
+		promoExp0 = "2030-06-15T00:00:00Z"
+		promoExp1 = "2030-07-15T00:00:00Z"
+	)
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Admin.Token = adminTok
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		{
+			Name:    "tier-c-seat",
+			Key:     tierCKey,
+			KeyType: "internal",
+			Metadata: map[string]string{
+				"org_id":                  "org-cl",
+				"user_id":                 "u-cl",
+				"bundle_seat_user_id":     "u-cl",
+				"bundle_tier":             "tier_c",
+				"bundle_promo":            "true",
+				"bundle_promo_expires_at": promoExp0,
+			},
+		},
+	}
+	cfg.Routing.OSSBundle = config.OSSBundleConfig{
+		Enabled:             true,
+		Mode:                "serverless",
+		PromoExpiresAt:      promoExp0,
+		PromoCampaignCapUSD: 10000,
+		TasteCampaignCapUSD: 2000,
+		TasteDailyCapUSD:    100,
+		Tiers:               testBundleTierConfigs(),
+		ServerlessTargets: map[string][]config.OSSTargetConfig{
+			"glm-5.3": {{Provider: "parasail", Priority: 1, ZDRVerified: true}},
+		},
+	}
+	reg, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	srv := New(cfg, "", reg, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, nil, tenant.NewStore(), nil, rc)
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+
+	postLimits := func(tok, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/-/bundle/campaign-limits", strings.NewReader(body))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.adminRouter.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Unauthenticated request refused 401/403.
+	if rec := postLimits("", `{"promo_cap_usd":20000,"reason":"unauth"}`); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated POST /-/bundle/campaign-limits: status=%d want 401/403", rec.Code)
+	}
+
+	// 2. Strict validation rejects unknown fields, trailing JSON, missing reason, bad caps, and bad/past expiry.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"unknown_field", `{"promo_cap_usd":20000,"extra":1,"reason":"bad"}`},
+		{"trailing_json", `{"promo_cap_usd":20000,"reason":"bad"}{}`},
+		{"missing_reason", `{"promo_cap_usd":20000}`},
+		{"zero_cap", `{"promo_cap_usd":0,"reason":"bad"}`},
+		{"negative_cap", `{"taste_cap_usd":-5,"reason":"bad"}`},
+		{"over_ceiling", `{"promo_cap_usd":10000001,"reason":"bad"}`},
+		{"bad_expiry", `{"promo_expires_at":"not-a-date","reason":"bad"}`},
+		{"past_expiry", `{"promo_expires_at":"2030-06-09T00:00:00Z","reason":"bad"}`},
+	} {
+		if rec := postLimits(adminTok, tc.body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d want 400; body=%s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Valid update applies overrides live and returns configured + effective caps.
+	recOK := postLimits(adminTok, `{"promo_cap_usd":25000,"taste_cap_usd":4000,"taste_daily_cap_usd":250,"promo_expires_at":"`+promoExp1+`","reason":"expand capacity"}`)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("valid POST /-/bundle/campaign-limits failed: %d %s", recOK.Code, recOK.Body.String())
+	}
+	var camp redisstate.BundleCampaignUsageSnapshot
+	if err := json.Unmarshal(recOK.Body.Bytes(), &camp); err != nil {
+		t.Fatal(err)
+	}
+	if camp.PromoCapMicros != 25_000_000_000 || camp.ConfiguredPromoCapMicros != 10_000_000_000 ||
+		camp.TasteCapMicros != 4_000_000_000 || camp.TasteDayCapMicros != 250_000_000 ||
+		camp.PromoExpiresAtOverride != promoExp1 || camp.OverrideReason != "expand capacity" {
+		t.Fatalf("unexpected campaign snapshot: %+v", camp)
+	}
+
+	// 4. GET /v1/bundle/usage reports extended promo_expires_at, zdr_verified=true on OSS pools & top-level,
+	//    and zdr_verified=false on the frontier pool entry.
+	usageReq := httptest.NewRequest(http.MethodGet, "/v1/bundle/usage", nil)
+	usageReq.Header.Set("Authorization", "Bearer "+tierCKey)
+	usageRec := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(usageRec, usageReq)
+	if usageRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/bundle/usage failed: %d %s", usageRec.Code, usageRec.Body.String())
+	}
+	var usage BundleUsageResponse
+	if err := json.Unmarshal(usageRec.Body.Bytes(), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if !usage.ZDRVerified {
+		t.Fatalf("expected top-level zdr_verified=true for tier with OSS pool, got false")
+	}
+	if usage.PromoExpiresAt != promoExp1 {
+		t.Fatalf("expected extended promo_expires_at %q, got %q", promoExp1, usage.PromoExpiresAt)
+	}
+	sawFrontier := false
+	for _, p := range usage.ModelPools {
+		if p.ModelID == "frontier" {
+			sawFrontier = true
+			if p.ZDRVerified {
+				t.Fatalf("frontier pool MUST report zdr_verified=false, got true")
+			}
+		} else if !p.ZDRVerified {
+			t.Fatalf("OSS pool %q MUST report zdr_verified=true, got false", p.ModelID)
+		}
+	}
+	if !sawFrontier {
+		t.Fatalf("expected frontier pool in tier_c usage response: %+v", usage.ModelPools)
+	}
+
+	// 5. Reset clears overrides back to configured caps.
+	recReset := postLimits(adminTok, `{"reset":true,"reason":"restore config"}`)
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("reset POST /-/bundle/campaign-limits failed: %d %s", recReset.Code, recReset.Body.String())
+	}
+	var afterReset redisstate.BundleCampaignUsageSnapshot
+	if err := json.Unmarshal(recReset.Body.Bytes(), &afterReset); err != nil {
+		t.Fatal(err)
+	}
+	if afterReset.PromoCapMicros != 10_000_000_000 || afterReset.PromoExpiresAtOverride != "" {
+		t.Fatalf("unexpected snapshot after reset: %+v", afterReset)
+	}
+}

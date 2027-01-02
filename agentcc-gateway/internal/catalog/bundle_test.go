@@ -214,12 +214,24 @@ func TestBundleCatalog_AntiModelConfusionAndExclusions(t *testing.T) {
 		{"parasail/glm-5.3", "glm-5.3", BundleClassOSSFlagship},
 		{"moonshotai/kimi-k3.1-pro", "kimi-k3.1-pro", BundleClassOSSFlagship},
 		{"deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek-ai/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
 		{"nebius/glm-5.4", "glm-5.4", BundleClassOSSPremium},
 		{"anthropic/claude-opus-5.5", "claude-opus-5.5", BundleClassFrontier},
 		{"claude-fable-5", "claude-fable-5", BundleClassFrontier},
 		{"openai/gpt-6.3-astra", "gpt-6.3-astra", BundleClassFrontier},
 		{"google/gemini-3-pro", "gemini-3-pro", BundleClassFrontier},
+		{"grok-4.7", "grok-4.7", BundleClassFrontier},
+		{"x-ai/grok-4.7", "grok-4.7", BundleClassFrontier},
+		{"xai/grok-4.7", "grok-4.7", BundleClassFrontier},
 		{"x-ai/grok-5", "grok-5", BundleClassFrontier},
+	}
+	frontierPolicy := BundleTierPolicy{
+		AllowedClasses: map[BundleModelClass]bool{
+			BundleClassOSSFlash: true,
+			BundleClassFrontier: true,
+		},
 	}
 	for _, tc := range valid {
 		spec, ok := ClassifyBundleModel(tc.raw)
@@ -229,6 +241,17 @@ func TestBundleCatalog_AntiModelConfusionAndExclusions(t *testing.T) {
 		if IsOSSBundleClass(spec.Class) && (!spec.ZDRVerified || spec.OffPeakFactor != 0.5 || spec.EvalFlexFactor != 0.5) {
 			t.Errorf("OSS model %q missing ZDR or 0.5x factors: %+v", tc.raw, spec)
 		}
+		if spec.Class == BundleClassFrontier && spec.ZDRVerified {
+			t.Errorf("Frontier model %q must report ZDRVerified=false: %+v", tc.raw, spec)
+		}
+		if !frontierPolicy.AllowsModel(spec) {
+			t.Errorf("policy allowing %q unexpectedly rejected spec %+v", tc.raw, spec)
+		}
+	}
+	// OSS models MUST still require ZDRVerified=true.
+	unverifiedOSS := BundleModelSpec{CanonicalID: "glm-5.3-flash", Class: BundleClassOSSFlash, ZDRVerified: false}
+	if frontierPolicy.AllowsModel(unverifiedOSS) {
+		t.Fatal("AllowsModel must reject OSS model when ZDRVerified is false")
 	}
 
 	attacks := []string{
@@ -537,6 +560,9 @@ func TestBundleCatalog_VerifiedDec312026RateCardAndAntiAliasing(t *testing.T) {
 		{"claude-fable-5-1", "claude-fable-5-1", "0.00001000", "0.00005000", "0.00000100", "0.00001250"},
 		{"claude-fable-5-2", "claude-fable-5-2", "0.00001000", "0.00005000", "0.00000100", "0.00001250"},
 		{"gpt-6.3-astra", "gpt-6.3-astra", "0.00000800", "0.00004000", "0.00000080", "0.00000800"},
+		{"gemini-3-pro", "gemini-3-pro", "0.00000200", "0.00001200", "0.00000020", "0.00000200"},
+		{"grok-4.7", "grok-4.7", "0.00000200", "0.00000600", "0.00000050", "0.00000200"},
+		{"grok-5", "grok-5", "0.00000300", "0.00001500", "0.00000030", "0.00000300"},
 		{"kimi-k3.1-pro", "kimi-k3.1-pro", "0.00000200", "0.00001000", "0.00000020", "0.00000200"},
 		{"glm-5.3", "glm-5.3", "0.00000140", "0.00000440", "0.00000026", "0.00000140"},
 		{"glm-5.4", "glm-5.4", "0.00000140", "0.00000440", "0.00000026", "0.00000140"},
