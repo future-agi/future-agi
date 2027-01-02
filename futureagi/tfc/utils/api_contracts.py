@@ -282,21 +282,28 @@ def validate_query_params(request, serializer_class):
     return serializer.validated_data
 
 
-def _request_from_call(args):
+def _is_request(value, reads_body):
+    """``hasattr(request, "data")`` parses the body, so an unread one asks the class."""
+    return hasattr(value, "method") and hasattr(
+        value if reads_body else type(value), "data"
+    )
+
+
+def _request_from_call(args, reads_body=True):
     """Return the DRF request from either a function view or APIView method call."""
-    if args and hasattr(args[0], "method") and hasattr(args[0], "data"):
+    if args and _is_request(args[0], reads_body):
         return args[0]
-    if len(args) >= 2 and hasattr(args[1], "method") and hasattr(args[1], "data"):
+    if len(args) >= 2 and _is_request(args[1], reads_body):
         return args[1]
     raise TypeError("validated_request could not locate a DRF request argument.")
 
 
-def _view_args_from_call(args):
+def _view_args_from_call(args, reads_body=True):
     """Return URL positional args without the view instance or request object."""
 
-    if args and hasattr(args[0], "method") and hasattr(args[0], "data"):
+    if args and _is_request(args[0], reads_body):
         return args[1:]
-    if len(args) >= 2 and hasattr(args[1], "method") and hasattr(args[1], "data"):
+    if len(args) >= 2 and _is_request(args[1], reads_body):
         return args[2:]
     return ()
 
@@ -420,7 +427,7 @@ def validated_request(
             return wrapper
 
         def prepare_request(*args, **kwargs):
-            request = _request_from_call(args)
+            request = _request_from_call(args, reads_body)
             request.validated_data = {}
             request.validated_query_data = {}
             request.validated_serializer = None
@@ -429,7 +436,7 @@ def validated_request(
             context = _serializer_context(
                 serializer_context,
                 request,
-                _view_args_from_call(args),
+                _view_args_from_call(args, reads_body),
                 kwargs,
             )
 
