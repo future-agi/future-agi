@@ -144,6 +144,7 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from tfc.ee_gating import EEFeature, FeatureUnavailable
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -298,7 +299,10 @@ class AgentccOrgConfigViewSet(
                 versions = versions.filter(version__lt=query["before_version"])
             # One more than the page, to know whether older versions remain.
             rows = list(versions[: limit + 1] if limit else versions)
-            page = with_history(rows[:limit], with_names=is_gateway_admin(request))
+            org_wide = not _is_workspace_bound_key(request)
+            page = with_history(
+                rows[:limit], with_names=is_gateway_admin(request) and org_wide
+            )
             serializer = OrgConfigVersionSerializer(page, many=True)
             response = self._gm.success_response(serializer.data)
             if limit and len(rows) > limit:

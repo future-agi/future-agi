@@ -47,6 +47,7 @@ from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
 )
+from agentcc.permissions import RefusesSupportWritesMixin
 from evaluations.ran_on import ran_on_label
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
@@ -1770,7 +1771,11 @@ def _eval_task_progress_by_id(tasks):
 
 
 def _webhook_signing_secret(request, task):
-    """The key of the task's deliveries, for a person who may edit the task."""
+    """The key of the task's deliveries, for a person who may edit the task.
+
+    A support session may not edit the task, so it gets none.
+    """
+    from accounts.authentication import is_support_session
     from tracer.services.eval_tasks.webhook import signing_secret
 
     workspace = getattr(request, "workspace", None)
@@ -1778,6 +1783,7 @@ def _webhook_signing_secret(request, task):
         not task.webhook_url
         or workspace is None
         or not request.user.can_write_to_workspace(workspace)
+        or is_support_session(request)
     ):
         return None
     return signing_secret(task)
@@ -1975,7 +1981,9 @@ def create_eval_task(view, data):
         ) from exc
 
 
-class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
+class EvalTaskView(
+    RefusesSupportWritesMixin, SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     pagination_class = _EvalTaskPageNumberPagination
     _gm = GeneralMethods()

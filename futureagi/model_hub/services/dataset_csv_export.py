@@ -1,4 +1,4 @@
-"""Streaming CSV export helpers for datasets."""
+"""Build bounded dataset CSV files before starting a download."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ import io
 import json
 import uuid
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from contextlib import ExitStack
+from contextvars import ContextVar
+from functools import partial
+from tempfile import NamedTemporaryFile
+from typing import IO, cast
 
 import structlog
 from django.db import (
@@ -17,20 +22,38 @@ from django.db import (
     connection,
 )
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.http import FileResponse
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.request import Request
 
+from accounts.models.user import User, uncached_membership_reads
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    recheck_access,
+    request_access_is_current,
+)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
+    DataTypeChoices,
     SourceChoices,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_csv_asgi import check_csv_disconnect, current_download
 from model_hub.services.dataset_row_state import shown_rows
-from tfc.services.csv_export import sanitize_csv_cell
+from tfc.constants.roles import OrganizationRoles
+from tfc.services.csv_export import sanitize_csv_cell, wants_exact_csv_values
 
 logger = structlog.get_logger(__name__)
 
 DATASET_CSV_EXPORT_CHUNK_SIZE = 1000
+DATASET_CSV_EXPORT_MAX_BYTES = 512 * 1024 * 1024
 MAX_EXPORT_FILENAME_STEM = 200
+
+_export_format_options: ContextVar[tuple[bool, Collection[uuid.UUID]]] = ContextVar(
+    "_export_format_options",
+    default=(True, frozenset()),
+)
 
 _EXPERIMENT_COLUMN_SOURCES = (
     SourceChoices.EXPERIMENT.value,
@@ -170,10 +193,15 @@ def _fetch_csv_batch(
     last_cursor: tuple[int, uuid.UUID] | None,
     batch_size: int,
     *,
-    sanitize_cells: bool = True,
-    persona_column_ids: Collection[uuid.UUID] = frozenset(),
+    sanitize_cells: bool | None = None,
+    persona_column_ids: Collection[uuid.UUID] | None = None,
 ) -> tuple[bytes | None, tuple[int, uuid.UUID] | None, bool]:
     """Fetch and encode one keyset-paginated batch of dataset rows."""
+    ctx_sanitize, ctx_persona_ids = _export_format_options.get()
+    effective_sanitize = ctx_sanitize if sanitize_cells is None else sanitize_cells
+    effective_persona_ids = (
+        ctx_persona_ids if persona_column_ids is None else persona_column_ids
+    )
     batch_qs = shown_rows(Row.objects.filter(dataset=dataset, deleted=False))
     if last_cursor is not None:
         last_order, last_id = last_cursor
@@ -197,8 +225,8 @@ def _fetch_csv_batch(
         (row_id, column_id): _format_csv_cell_value(
             value,
             cell_status=cell_status,
-            is_persona=column_id in persona_column_ids,
-            sanitize_cells=sanitize_cells,
+            is_persona=column_id in effective_persona_ids,
+            sanitize_cells=effective_sanitize,
         )
         for row_id, column_id, value, cell_status in cells_qs
     }
@@ -216,33 +244,6 @@ def _fetch_csv_batch(
     return _utf8_safe_text(chunk_buf.getvalue()).encode("utf-8"), next_cursor, has_more
 
 
-def _stream_remaining_csv_chunks(
-    dataset: Dataset,
-    column_ids: Sequence[uuid.UUID],
-    primed_chunks: tuple[bytes, ...],
-    last_cursor: tuple[int, uuid.UUID] | None,
-    has_more: bool,
-    batch_size: int,
-    *,
-    sanitize_cells: bool = True,
-    persona_column_ids: Collection[uuid.UUID] = frozenset(),
-) -> Iterator[bytes]:
-    yield from primed_chunks
-    cursor = last_cursor
-    while has_more:
-        chunk, cursor, has_more = _fetch_csv_batch(
-            dataset,
-            column_ids,
-            cursor,
-            batch_size,
-            sanitize_cells=sanitize_cells,
-            persona_column_ids=persona_column_ids,
-        )
-        if chunk is None:
-            break
-        yield chunk
-
-
 def stream_dataset_csv_chunks(
     dataset: Dataset,
     columns: Sequence[tuple[uuid.UUID, str]],
@@ -251,42 +252,151 @@ def stream_dataset_csv_chunks(
     sanitize_cells: bool = True,
     persona_column_ids: Collection[uuid.UUID] | None = None,
 ) -> Iterator[bytes]:
-    """Prime header and first row batch eagerly, then stream remaining batches."""
+    """Yield the header and one keyset page at a time to the file writer."""
     batch_size = DATASET_CSV_EXPORT_CHUNK_SIZE if chunk_size is None else chunk_size
     if batch_size <= 0:
         raise ValueError("chunk_size must be positive")
 
     if not columns:
-        return iter((b"\n",))
+        yield b"\n"
+        return
 
     persona_ids = frozenset(persona_column_ids or ())
     column_ids = [col_id for col_id, _col_name in columns]
     headers = [
-        str(sanitize_csv_cell(col_name)) if sanitize_cells else col_name
+        _utf8_safe_text(str(sanitize_csv_cell(col_name)))
+        if sanitize_cells
+        else _utf8_safe_text(col_name)
         for _col_id, col_name in columns
     ]
-    header_chunk = _encode_csv_row(headers)
-    first_chunk, last_cursor, has_more = _fetch_csv_batch(
+    yield _encode_csv_row(headers)
+
+    token = _export_format_options.set((sanitize_cells, persona_ids))
+    try:
+        cursor: tuple[int, uuid.UUID] | None = None
+        has_more = True
+        while has_more:
+            check_csv_disconnect()
+            chunk, cursor, has_more = _fetch_csv_batch(
+                dataset, column_ids, cursor, batch_size
+            )
+            check_csv_disconnect()
+            if chunk is None:
+                break
+            yield chunk
+    finally:
+        _export_format_options.reset(token)
+
+
+class DatasetCSVTooLarge(Exception):
+    """The encoded CSV would exceed the per-download disk budget."""
+
+
+def _write_dataset_csv(
+    dataset: Dataset,
+    output: IO[bytes],
+    *,
+    sanitize_cells: bool = True,
+) -> None:
+    column_specs = ordered_export_columns_with_types(dataset)
+    columns = [(col_id, col_name) for col_id, col_name, _ in column_specs]
+    persona_column_ids = frozenset(
+        col_id
+        for col_id, _col_name, data_type in column_specs
+        if data_type == DataTypeChoices.PERSONA.value
+    )
+    for chunk in stream_dataset_csv_chunks(
         dataset,
-        column_ids,
-        None,
-        batch_size,
+        columns,
         sanitize_cells=sanitize_cells,
-        persona_column_ids=persona_ids,
-    )
-    primed_chunks: tuple[bytes, ...] = (
-        (header_chunk,) if first_chunk is None else (header_chunk, first_chunk)
-    )
-    return _stream_remaining_csv_chunks(
-        dataset,
-        column_ids,
-        primed_chunks,
-        last_cursor,
-        has_more,
-        batch_size,
-        sanitize_cells=sanitize_cells,
-        persona_column_ids=persona_ids,
-    )
+        persona_column_ids=persona_column_ids,
+    ):
+        if output.tell() + len(chunk) > DATASET_CSV_EXPORT_MAX_BYTES:
+            raise DatasetCSVTooLarge
+        if output.write(chunk) != len(chunk):
+            raise OSError("Incomplete CSV write")
+    output.flush()
+    output.seek(0)
+
+
+def _download_access_is_current(request: Request, dataset: Dataset) -> bool:
+    workspace = getattr(request, "workspace", None)
+    # A scoped lookup with no workspace requires organization-wide access.
+    with uncached_membership_reads():
+        if request_access_is_current(
+            request, dataset.organization_id, every_workspace=workspace is None
+        ):
+            return True
+
+    # can_access_workspace requires an organization membership. Legacy owners
+    # predate both membership tables. Even a removed or inactive row rules out
+    # this fallback, and the account and role must still match on each read.
+    if workspace is None or workspace.organization_id != dataset.organization_id:
+        return False
+    user_id = request.user.pk
+    if user_id is None:
+        return False
+    return User.objects.filter(
+        pk=user_id,
+        is_active=True,
+        organization_id=dataset.organization_id,
+        organization_role=OrganizationRoles.OWNER,
+        organization_memberships__isnull=True,
+        workspace_memberships__isnull=True,
+    ).exists()
+
+
+class DatasetCSVFileResponse(FileResponse, IncrementalStreamingHttpResponse):
+    """Serve a finished file with live access checks under WSGI and ASGI."""
+
+    def __init__(self, request: Request, dataset: Dataset) -> None:
+        still_allowed = partial(_download_access_is_current, request, dataset)
+        if not still_allowed():
+            raise PermissionDenied()
+        check_csv_disconnect()
+        with ExitStack() as cleanup:
+            output = cleanup.enter_context(
+                NamedTemporaryFile(suffix=".csv", delete=True)
+            )
+            download_state = current_download.get()
+            if download_state is not None:
+                download_state.track(output)
+            try:
+                _write_dataset_csv(
+                    dataset,
+                    output,
+                    sanitize_cells=not wants_exact_csv_values(request),
+                )
+                check_csv_disconnect()
+                if not still_allowed():
+                    raise PermissionDenied()
+                check_csv_disconnect()
+            except (OperationalError, InterfaceError):
+                _close_broken_db_connection(dataset.id)
+                raise
+
+            super().__init__(
+                output,
+                as_attachment=True,
+                filename=export_filename(dataset.name),
+                content_type="text/csv",
+            )
+            guarded = recheck_access(
+                cast(Iterable[bytes], self.streaming_content), still_allowed
+            )
+
+            def download() -> Iterator[bytes]:
+                try:
+                    yield from terminate_csv_stream_on_error(
+                        guarded, dataset_id=dataset.id
+                    )
+                finally:
+                    output.close()
+
+            # Keep the file headers and close hook. Replacing the iterator
+            # prevents a WSGI file wrapper from bypassing membership checks.
+            self.streaming_content = download()
+            cleanup.pop_all()
 
 
 def _close_broken_db_connection(dataset_id: uuid.UUID | str) -> None:
@@ -307,16 +417,10 @@ def terminate_csv_stream_on_error(
     *,
     dataset_id: uuid.UUID | str,
 ) -> Iterator[bytes]:
-    """End an active CSV stream cleanly on mid-stream errors so ASGI closes it.
+    """Stop a file transfer on a read or access-check error after headers.
 
-    Once HTTP 200 streaming headers have been sent, propagating an unhandled
-    exception out of Django's ASGI response loop skips the terminal
-    ``more_body=False`` event and leaves granian 2.8.3 holding the socket open
-    until client timeout (fixed in granian >= 2.8.6 via
-    emmett-framework/granian#949). Logging the error, discarding any broken
-    database connection outside an active atomic block, closing the upstream
-    iterator, and returning cleanly ensures ASGI finishes the response
-    promptly.
+    Only the completed file passes through this guard. Build errors must
+    reach the view while it can still return a JSON error response.
     """
     source = iter(chunks)
     try:

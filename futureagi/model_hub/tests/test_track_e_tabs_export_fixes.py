@@ -346,6 +346,10 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> No
                 return_value=ds,
             ),
             patch(
+                "model_hub.services.dataset_csv_export._download_access_is_current",
+                return_value=True,
+            ),
+            patch(
                 "model_hub.services.dataset_csv_export.ordered_export_columns_with_types",
                 return_value=specs,
             ),
@@ -353,12 +357,9 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> No
                 "model_hub.services.dataset_csv_export.stream_dataset_csv_chunks",
                 side_effect=fake_stream,
             ),
-            patch(
-                "accounts.stream_access.stream_while_member",
-                side_effect=lambda chunks, *_a, **_kw: chunks,
-            ),
         ):
             resp = DownloadDatasetView.as_view()(req, dataset_id=ds.id)
+            resp.close()
 
         assert resp.status_code == 200
         assert captured["sanitize_cells"] is expected_sanitize

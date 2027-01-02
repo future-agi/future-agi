@@ -5,7 +5,8 @@ Owners and Admins manage; Members and Viewers can read, for the organization the
 request acts on; every queryset is built per request from that organization,
 so another org's destination or delivery is a 404. A webhook's signing secret
 appears in the create and rotate answers only; an OTLP header value never.
-Members and Viewers get a destination's URL without its path.
+Workspace-bound keys have read-only access. Like Members and Viewers,
+they get a destination's URL without its path.
 """
 
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ from django.views.defaults import page_not_found
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.permissions import RefusesSupportSession
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
 from agentcc.permissions import IsOrgGatewayAdmin, is_gateway_admin
 from agentcc.serializers.contracts import (
@@ -41,6 +42,7 @@ from agentcc.services import siem_destinations as service
 from agentcc.services.siem_hec import test_connection
 from agentcc.services.siem_settings import export_enabled
 from tfc.constants.levels import Level
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -105,6 +107,10 @@ def delivery_json(delivery):
     }
 
 
+def _can_manage_siem(request) -> bool:
+    return is_gateway_admin(request) and not _is_workspace_bound_key(request)
+
+
 class SIEMPermission(BasePermission):
     message = "Only an organization Owner or Admin can manage SIEM export."
 
@@ -113,7 +119,7 @@ class SIEMPermission(BasePermission):
         if organization is None:
             return False
         if request.method not in SAFE_METHODS:
-            return is_gateway_admin(request)
+            return _can_manage_siem(request)
         level = request.user.get_membership_level(organization)
         return level is not None and level >= Level.VIEWER
 
@@ -197,7 +203,7 @@ class SIEMDestinationListView(_SIEMView):
             )
         counts = _counts(organization)
         destinations = AgentccSIEMDestination.objects.filter(organization=organization)
-        can_manage = is_gateway_admin(request)
+        can_manage = _can_manage_siem(request)
         return self._gm.success_response(
             {
                 "export_available": export_enabled(),
@@ -239,7 +245,7 @@ class SIEMDestinationDetailView(_SIEMView):
             return self._gm.not_found("SIEM destination not found")
         counts = _counts(destination.organization).get(destination.id)
         return self._gm.success_response(
-            destination_json(destination, counts, full_url=is_gateway_admin(request))
+            destination_json(destination, counts, full_url=_can_manage_siem(request))
         )
 
     @validated_request(
@@ -369,7 +375,7 @@ class SIEMDeliveryDiscardView(_SIEMDeliveryActionView):
 
 
 class SIEMConnectionTestView(_SIEMView):
-    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
+    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin, RefusesWorkspaceBoundKey]
 
     @validated_request(
         request_serializer=SIEMConnectionTestRequestSerializer,
