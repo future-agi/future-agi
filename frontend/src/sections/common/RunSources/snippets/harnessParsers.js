@@ -455,7 +455,12 @@ const OPENHANDS_V0 = String.raw`def parse_try(lines, folder):
             action = ev["action"]
             if action == "finish":
                 finished = True
-                finish_final = args.get("final_thought") or args.get("message") or args.get("thought") or finish_final
+                finish_final = (
+                    args.get("final_thought")
+                    or args.get("message")
+                    or args.get("thought")
+                    or finish_final
+                )
                 turn["attrs"]["output"] = txt(finish_final)[:CAP]
             elif action == "message":
                 msg_final = args.get("content") or msg_final
@@ -476,8 +481,17 @@ const OPENHANDS_V0 = String.raw`def parse_try(lines, folder):
                 s["error"] = txt(ev.get("content"))[:300] or "error"
         prev = t
     unmatched(calls)
+    bad_states = (
+        "error",
+        "rejected",
+        "paused",
+        "stopped",
+        "rate_limited",
+        "awaiting_user_input",
+        "awaiting_user_confirmation",
+    )
     error = None
-    if state in ("error", "rejected", "paused", "stopped", "rate_limited", "awaiting_user_input", "awaiting_user_confirmation"):
+    if state in bad_states:
         error = f"OpenHands ended in state {state}"
     elif not finished and state != "finished":
         error = f"OpenHands did not finish (state={state or 'unknown'})"
@@ -657,7 +671,11 @@ def mini_steps(traj, fallback_t):
     cost = (info.get("model_stats") or {}).get("instance_cost")
     submission = str(info.get("submission") or "").strip()
     if not submission and status == "Submitted":
-        assistant_msgs = [str(m.get("content") or "").strip() for m in msgs if m.get("role") == "assistant"]
+        assistant_msgs = [
+            str(m.get("content") or "").strip()
+            for m in msgs
+            if m.get("role") == "assistant"
+        ]
         submission = next((m for m in reversed(assistant_msgs) if m), "Submitted")
     return parsed(steps, submission or None, cost, None, error)
 

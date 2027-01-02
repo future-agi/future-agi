@@ -213,17 +213,19 @@ describe("Agent harness", () => {
     expect(screen.getByTestId("copy-harness-script")).toBeDisabled();
   });
 
-  it("picks custom input column like prompt_text instead of inventing input", () => {
+  it("picks custom input column like prompt_text, skips expected-role columns, and forwards rows/tries to standalone", () => {
     window.history.replaceState({}, "", "/dashboard/develop/ds-1");
     render(
       <SourcePicker
         {...props}
+        tries={3}
         sdkContext={{
           dataset: {
             id: "ds-1",
             name: "Tickets",
             sample: {
               columns: [
+                { name: "response_text", role: "expected" },
                 { name: "ticket_ref" },
                 { name: "prompt_text" },
                 { name: "expected_output" },
@@ -247,5 +249,9 @@ describe("Agent harness", () => {
     expect(sdk).toContain('EXPERIMENT_ID = "exp-existing"');
     expect(sdk).toContain('ROW_IDS = ["r1", "r2"]');
     expect(sdk).toContain('RUN_LABEL = "My custom exp"');
+    fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
+    expect(
+      screen.getByTestId("sdk-door-standalone-command").textContent,
+    ).toContain("--rows r1,r2 --trials 3");
   });
 });

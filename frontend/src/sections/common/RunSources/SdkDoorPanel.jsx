@@ -64,7 +64,7 @@ function StandaloneRunner({
         : traceUploadSteps({ entry: undefined, ids }),
     [isTs, ids],
   );
-  const pick = { lang, runId };
+  const pick = { lang, runId, rows: ids.rowIds, trials: ids.tries };
   const command = isUpload ? sdkUploadCommand(pick) : sdkRunCodeCommand(pick);
   const { rows, columns } = sample;
   const nSample = Math.min(3, rows.length);

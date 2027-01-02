@@ -379,7 +379,7 @@ describe("codeLit and shellArg", () => {
 
 describe("cliCommands", () => {
   it("fills the ids the page knows", () => {
-    expect(cliCommands(IDS)).toEqual({
+    expect(cliCommands({ ...IDS, baseUrl: "https://api.futureagi.com" })).toEqual({
       local: `fagi eval run --dataset-id ${IDS.datasetId} --experiment-id ${IDS.experimentId} agent.py:target`,
       localPython: `python -m fi.experiments run agent.py:target --dataset-id ${IDS.datasetId} --experiment-id ${IDS.experimentId} --upload`,
       platform: `fagi experiments run --dataset ${IDS.datasetId} --name '#4A' --source prompt:PROMPT_ID@VERSION:MODEL --eval Tone --eval 'Is it correct' --wait`,
@@ -593,6 +593,18 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       "{task}",
     ]);
     expect(custom.invalidCommand).toBe(false);
+
+    // Standalone harness runner also tokenizes quoted custom commands without leaving literal quotes.
+    const standaloneCustom = harnessScript({
+      entry: HARNESSES.find((e) => e.id === "custom_command"),
+      ids: IDS,
+      recipe: {
+        harness: "custom_command",
+        command: 'my-agent --task "{task}"',
+      },
+    });
+    expect(standaloneCustom).toContain('"{task}"');
+    expect(standaloneCustom).not.toContain('\\"{task}\\"');
 
     // Blank / whitespace-only or invalid-quoted custom commands mark invalidCommand and never fall back to Echo.
     const blankCustom = harnessShortSpec({

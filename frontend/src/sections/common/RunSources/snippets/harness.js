@@ -37,7 +37,10 @@ import {
   parserLines,
   parserOf,
 } from "./harnessParsers";
-import { stripInvalidMiniConfigFlag } from "./harnessAgent";
+import {
+  stripInvalidMiniConfigFlag,
+  tokenizeCommand,
+} from "./harnessAgent";
 import { MODEL_PRICES } from "../declaredUses";
 import {
   PERMISSION_ORDER,
@@ -321,10 +324,16 @@ function cliArgvByLevel(recipe) {
   const out = {};
   PERMISSION_ORDER.forEach((level) => {
     const r = { ...recipe, permissions: level };
-    out[level] = stripInvalidMiniConfigFlag(
-      commandPreview(r, { task: "{task}" }).argv,
-      r.harness,
-    );
+    let argv = commandPreview(r, { task: "{task}" }).argv;
+    if (r.harness === "custom_command") {
+      try {
+        const tokens = tokenizeCommand(r.command || "your-agent --task {task}");
+        if (tokens.length && String(tokens[0]).trim()) argv = tokens;
+      } catch {
+        // Invalid quoting is surfaced by the UI; keep preview fallback.
+      }
+    }
+    out[level] = stripInvalidMiniConfigFlag(argv, r.harness);
   });
   return out;
 }

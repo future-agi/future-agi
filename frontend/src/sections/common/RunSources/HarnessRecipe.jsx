@@ -245,13 +245,10 @@ export default function HarnessRecipe({
     compact ? confirmMachine ?? null : boundMachine,
   );
   const recordKey = recordKeyOf(entry, { mode, form });
-  const scriptIds = useScriptIds(
-    dataset
-      ? { ...dataset, inputColumn: dataset.inputColumn ?? "instruction" }
-      : null,
-    ids,
-    { enabled: !compact },
-  );
+  const scriptIds = useScriptIds(dataset ?? null, ids, {
+    enabled: !compact,
+    fallbackInput: "instruction",
+  });
   const flag = permissionFlag(entry.id, recipe.permissions);
   // The recipe's model and helper: the one key row in CI and sandbox mode.
   const keyModels = [
