@@ -1031,7 +1031,7 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       assert.deepEqual(job.env, workflow.jobs[IMAGES_JOB].env, id);
       assert.equal(
         job.strategy.matrix.include.length,
-        id === IMAGES_JOB ? 5 : 1,
+        id === IMAGES_JOB ? 6 : 1,
         id,
       );
     }

@@ -54,3 +54,6 @@ COPY e2e/stack/backend/bootstrap_attachments_storage.py /app/backend/bootstrap_a
 
 # J4: test-image-only retention clock seam (see e2e_j4_evidence_clock.py).
 COPY e2e/stack/backend/e2e_j4_evidence_clock.py /app/backend/model_hub/views/e2e_j4_evidence_clock.py
+
+# Reading direct-route E2E fixture and route-log capture (absent from release image).
+COPY e2e/stack/backend/e2e_reading_route.py /app/backend/simulate/views/e2e_reading_route.py

@@ -103,3 +103,13 @@ target "gateway" {
   cache-from = ["type=registry,ref=${CACHE_REPO}:gateway"]
   output     = ["type=docker"]
 }
+
+# Built only for ordinary distributed E2E legs (kept outside the default group
+# so standalone, Skills cohorts, and error-feed legs never build or load it).
+target "reading-route" {
+  context    = "e2e/stack/reading-route"
+  dockerfile = "Dockerfile"
+  tags       = ["futureagi/reading-route:${IMAGE_TAG}"]
+  cache-from = ["type=registry,ref=${CACHE_REPO}:reading-route"]
+  output     = ["type=docker"]
+}

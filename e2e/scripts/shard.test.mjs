@@ -2753,7 +2753,7 @@ test("both workflows record and upload each shard's pulled images under one name
   for (const [file, count] of [
     ["e2e-ci.yml", 3],
     ["e2e-stack-profile.yml", 6],
-    ["../../e2e/stack/docker-bake.hcl", 5],
+    ["../../e2e/stack/docker-bake.hcl", 6],
   ]) {
     const text = readFileSync(
       new URL(`../../.github/workflows/${file}`, import.meta.url),

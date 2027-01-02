@@ -1487,6 +1487,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     "fi-collector",
     "frontend",
     "gateway",
+    "reading-route",
   ]);
   for (const [, name, body] of targets) {
     // code-executor-base is only the code-executor target's base context.
