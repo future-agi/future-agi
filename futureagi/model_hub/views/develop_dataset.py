@@ -1752,8 +1752,10 @@ class AddAsNewDataset(APIView):
             source_dataset = (
                 _request_dataset_queryset(request).filter(id=dataset_id).first()
             )
-            exp_dataset = False
-            if not source_dataset:
+            experiment = None
+            if source_dataset:
+                working_dataset = source_dataset
+            else:
                 source_dataset = ExperimentDatasetTable.objects.filter(
                     _request_workspace_filter(
                         request,
@@ -1765,7 +1767,25 @@ class AddAsNewDataset(APIView):
                 ).first()
                 if not source_dataset:
                     return self._gm.not_found("Dataset not found")
-                exp_dataset = True
+                try:
+                    experiment = _scoped_experiment_for_dataset(request, source_dataset)
+                except ExperimentDatasetIntegrityError:
+                    return self._gm.not_found("Dataset not found")
+                working_dataset_id = (
+                    experiment.snapshot_dataset_id or experiment.dataset_id
+                )
+                working_dataset = (
+                    _request_dataset_queryset(request)
+                    .filter(id=working_dataset_id)
+                    .first()
+                )
+                if not working_dataset:
+                    return self._gm.not_found("Dataset not found")
+
+            refusal = active_file_import_refusal(working_dataset)
+            if refusal is not None:
+                return refusal
+
             new_dataset_name = request.validated_data.get(
                 "name", f"Copy of {source_dataset.name}"
             )
@@ -1794,9 +1814,11 @@ class AddAsNewDataset(APIView):
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
 
-            if exp_dataset:
+            if experiment is not None:
                 experiment_columns = list(
-                    source_dataset.columns.filter(id__in=columns.keys(), deleted=False)
+                    source_dataset.columns.filter(
+                        id__in=columns.keys(), dataset=working_dataset, deleted=False
+                    )
                 )
                 if len(experiment_columns) != len(columns):
                     return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
@@ -1828,7 +1850,7 @@ class AddAsNewDataset(APIView):
 
             # ------------------- Added Row Check -------------------
             # total_rows_allowed = get_number_of_rows_allowed(getattr(request, "organization", None) or request.user.organization)
-            if not exp_dataset:
+            if experiment is None:
                 # As in CloneDatasetView: archived rows stay out of a copy.
                 source_rows = shown_rows(
                     Row.objects.filter(dataset=source_dataset, deleted=False)
@@ -1853,12 +1875,13 @@ class AddAsNewDataset(APIView):
                     call_log_row.save()
             # ---------------------------------------------------------
 
-            if exp_dataset:
+            if experiment is not None:
                 new_dataset = self._write_copy(
                     request,
                     source_dataset,
                     new_dataset_name,
                     columns,
+                    experiment=experiment,
                     experiment_columns=experiment_columns,
                 )
             else:
@@ -1895,6 +1918,7 @@ class AddAsNewDataset(APIView):
         new_dataset_name,
         columns,
         *,
+        experiment=None,
         experiment_columns=None,
         source_columns_by_id=None,
         source_rows=None,
@@ -2003,8 +2027,6 @@ class AddAsNewDataset(APIView):
                         Cell.objects.bulk_create(cells_to_create)
 
             else:
-                list(source_dataset.columns.all())
-                experiment = source_dataset.experiments_datasets_created.first()
                 user_eval_metric = list(experiment.user_eval_template_ids.all())
                 total_columns = []
                 for metric in user_eval_metric:
@@ -15825,6 +15847,11 @@ class MergeDatasetView(APIView):
                 return self._gm.bad_request(
                     "Source and target datasets cannot be the same"
                 )
+
+            for dataset in (source_dataset, target_dataset):
+                refusal = active_file_import_refusal(dataset)
+                if refusal is not None:
+                    return refusal
 
             if selected_all_rows:
                 source_rows = shown_rows(

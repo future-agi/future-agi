@@ -707,16 +707,128 @@ def _experiment_run(dataset, answer_column, base_column):
     return run
 
 
-def _copy_run(auth_client, run, column, name):
+def _add_as_new(auth_client, source, column, name):
     return auth_client.post(
         "/model-hub/develops/add-as-new/",
         {
-            "dataset_id": str(run.id),
+            "dataset_id": str(source.id),
             "name": name,
             "columns": {str(column.id): "answer"},
         },
         format="json",
     )
+
+
+def _mark_importing(dataset, monkeypatch):
+    dataset.dataset_config = {
+        "file_processing_status": "creating_cells",
+        "file_processing_attempt_id": "current",
+    }
+    dataset.save(update_fields=["dataset_config"])
+
+    def unexpected_copy(*args, **kwargs):
+        pytest.fail("Refuse the import before validation, usage or writes")
+
+    monkeypatch.setattr(
+        "model_hub.validators.dataset_validators.validate_dataset_name_unique",
+        unexpected_copy,
+    )
+    for name in (
+        "merged_rows_refusal",
+        "log_and_deduct_cost_for_resource_request",
+        "lock_dataset_for_append",
+    ):
+        monkeypatch.setattr(f"model_hub.views.develop_dataset.{name}", unexpected_copy)
+
+
+def _assert_import_conflict(response):
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    assert response.json()["code"] == "dataset_processing"
+    assert response.json()["message"] == (
+        "Dataset import is still processing. Try again after it completes."
+    )
+    assert response["Retry-After"] == "2"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_kind", ["dataset", "experiment", "snapshot"])
+def test_add_as_new_refuses_import_before_creating_a_copy(
+    auth_client, dataset_factory, recommended, monkeypatch, source_kind
+):
+    dataset, question, answer = dataset_factory("Import source")
+    add_row(dataset, {answer: "partial"})
+    source = dataset
+    if source_kind == "experiment":
+        source = _experiment_run(dataset, answer, question)
+    elif source_kind == "snapshot":
+        original, base, _ = dataset_factory("Original")
+        source = _experiment_run(original, answer, base)
+        source.experiment.snapshot_dataset = dataset
+        source.experiment.save(update_fields=["snapshot_dataset"])
+    _mark_importing(dataset, monkeypatch)
+
+    response = _add_as_new(auth_client, source, answer, "New copy")
+
+    _assert_import_conflict(response)
+    assert not _left_behind("New copy")
+    assert recommended == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("importing", ["source", "target"])
+def test_merge_refuses_import_before_appending_rows(
+    auth_client, dataset_factory, monkeypatch, importing
+):
+    source, question, _ = dataset_factory("Merge source")
+    target, existing, _ = dataset_factory("Merge target")
+    add_row(source, {question: "partial"})
+    original = add_row(target, {existing: "keep"})
+    _mark_importing(source if importing == "source" else target, monkeypatch)
+
+    response = auth_client.post(
+        f"/model-hub/datasets/{source.id}/merge/",
+        {"target_dataset_id": str(target.id), "selected_all_rows": True},
+        format="json",
+    )
+
+    _assert_import_conflict(response)
+    assert Row.objects.get(dataset=target) == original
+    assert Cell.objects.get(dataset=target).value == "keep"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["add-as-new", "merge"])
+@pytest.mark.parametrize("completed", [False, True], ids=["idle", "completed"])
+def test_ready_datasets_copy_the_saved_cells(
+    auth_client, dataset_factory, recommended, operation, completed
+):
+    source, question, _ = dataset_factory("Ready source")
+    row = add_row(source, {question: "saved"})
+    if completed:
+        source.dataset_config = {
+            "file_processing_status": "completed",
+            "file_processing_attempt_id": "finished",
+        }
+        source.save(update_fields=["dataset_config"])
+
+    if operation == "add-as-new":
+        response = _add_as_new(auth_client, source, question, "Ready copy")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        copied_id = response.json()["result"]["dataset_id"]
+    else:
+        target, _, _ = dataset_factory("Ready target")
+        target.dataset_config = source.dataset_config
+        target.save(update_fields=["dataset_config"])
+        response = auth_client.post(
+            f"/model-hub/datasets/{source.id}/merge/",
+            {"target_dataset_id": str(target.id), "row_ids": [str(row.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["rows_added"] == 1
+        copied_id = target.id
+
+    assert Cell.objects.get(dataset_id=copied_id).value == "saved"
 
 
 @pytest.mark.django_db
@@ -728,7 +840,7 @@ def test_a_run_that_cannot_be_copied_leaves_no_dataset_behind(
     add_row(dataset, {answer: "Hello"})
     run = _experiment_run(dataset, answer, base_column=None)
 
-    response = _copy_run(auth_client, run, answer, "Copy of a run")
+    response = _add_as_new(auth_client, run, answer, "Copy of a run")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert not _left_behind("Copy of a run")
@@ -743,7 +855,7 @@ def test_a_run_of_an_older_experiment_still_copies(
     add_row(dataset, {answer: "Hello"})
     run = _experiment_run(dataset, answer, base_column=input_column)
 
-    response = _copy_run(auth_client, run, answer, "Copy of an older run")
+    response = _add_as_new(auth_client, run, answer, "Copy of an older run")
 
     assert response.status_code == status.HTTP_200_OK, response.content
     copied = Cell.objects.get(dataset_id=response.json()["result"]["dataset_id"])
