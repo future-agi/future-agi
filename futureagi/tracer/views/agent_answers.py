@@ -11,6 +11,7 @@ of the web app and the SDKs do not pass through this module.
 
 import difflib
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
@@ -662,6 +663,62 @@ _PROMPT_LABEL_KEYS = (
 
 
 _MAX_METADATA_JSON_CHARS = 16_384
+_MAX_METADATA_DEPTH = 32
+
+
+def _safe_utf8(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _is_utf8_safe(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _reject_json_constant(token: str) -> None:
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
+def _is_safe_metadata_value(
+    value: Any, *, max_depth: int = _MAX_METADATA_DEPTH
+) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            if depth >= max_depth:
+                return False
+            for key, child in item.items():
+                if isinstance(key, str) and not _is_utf8_safe(key):
+                    return False
+                stack.append((child, depth + 1))
+        elif isinstance(item, list | tuple):
+            if depth >= max_depth:
+                return False
+            for child in item:
+                stack.append((child, depth + 1))
+        elif isinstance(item, str):
+            if not _is_utf8_safe(item):
+                return False
+        elif isinstance(item, float) and not math.isfinite(item):
+            return False
+    return True
+
+
+def _bounded_text(value: Any, limit: int) -> str:
+    try:
+        text = _safe_utf8(_text(value))
+    except RecursionError:
+        return ""
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return (
+        f"{text[:half]}… [{len(text) - 2 * half} characters left out] …{text[-half:]}"
+    )
 
 
 def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
@@ -670,14 +727,17 @@ def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
         if isinstance(value, str):
             if not value.strip():
                 continue
-            if len(value) <= 200:
-                return value
+            cleaned = _safe_utf8(value)
+            if len(cleaned) <= 200:
+                return cleaned
             half = 100
             return (
-                f"{value[:half]}… [{len(value) - 2 * half} characters left out] …"
-                f"{value[-half:]}"
+                f"{cleaned[:half]}… [{len(cleaned) - 2 * half} characters left out] …"
+                f"{cleaned[-half:]}"
             )
-        if isinstance(value, bool | int | float):
+        if isinstance(value, bool | int):
+            return value
+        if isinstance(value, float) and math.isfinite(value):
             return value
     return None
 
@@ -695,23 +755,39 @@ def _prompt_info(span: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
-def _parse_metadata_value(value: Any) -> Any:
-    if isinstance(value, str):
-        stripped = value.strip()
+def _format_metadata_candidate(candidate: Any) -> Any:
+    if candidate is None:
+        return None
+    if isinstance(candidate, str):
+        stripped = candidate.strip()
         if not stripped:
-            return ""
+            return None
         if stripped[0] in '[{"' and len(stripped) <= _MAX_METADATA_JSON_CHARS:
             try:
-                return json.loads(stripped)
+                parsed = json.loads(stripped, parse_constant=_reject_json_constant)
             except (ValueError, RecursionError):
-                return value
-    return value
+                return _bounded_text(candidate, 1000)
+            if _empty(parsed):
+                return None
+            if not _is_safe_metadata_value(parsed):
+                return _bounded_text(candidate, 1000)
+            if len(_text(parsed)) <= 1000:
+                return parsed
+            return _bounded_text(parsed, 1000)
+        return _bounded_text(candidate, 1000)
+    if _empty(candidate):
+        return None
+    if not _is_safe_metadata_value(candidate):
+        return _bounded_text(candidate, 1000)
+    if len(_text(candidate)) <= 1000:
+        return candidate
+    return _bounded_text(candidate, 1000)
 
 
 def _trace_metadata(trace: Mapping[str, Any], spans: list[dict[str, Any]]) -> Any:
-    direct = _parse_metadata_value(trace.get("metadata"))
+    direct = _format_metadata_candidate(trace.get("metadata"))
     if not _empty(direct):
-        return preview(direct, 1000)
+        return direct
     ordered = [span for span in spans if not span.get("parent_span_id")] + [
         span for span in spans if span.get("parent_span_id")
     ]
@@ -721,9 +797,9 @@ def _trace_metadata(trace: Mapping[str, Any], spans: list[dict[str, Any]]) -> An
             span.get("metadata"),
             attrs.get("metadata") if isinstance(attrs, Mapping) else None,
         ):
-            parsed = _parse_metadata_value(candidate)
-            if not _empty(parsed):
-                return preview(parsed, 1000)
+            formatted = _format_metadata_candidate(candidate)
+            if not _empty(formatted):
+                return formatted
     return None
 
 

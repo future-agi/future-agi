@@ -1543,6 +1543,61 @@ def test_compact_trace_bounds_metadata_and_keeps_prompt_scalar():
     assert "characters left out" in huge_answer["trace"]["metadata"]
 
 
+def test_compact_trace_rejects_deep_surrogate_and_nonfinite_values():
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+
+    # Real json.loads: 120 nested arrays exceed MCP's depth limiter (100).
+    deep_120 = "[" * 120 + "]" * 120
+    deep_answer = compact_trace(
+        {"trace": {"id": "t1", "metadata": deep_120}, "observation_spans": []}
+    )
+    assert deep_answer["trace"]["metadata"] == deep_120
+    json.dumps(deep_answer, allow_nan=False).encode("utf-8")
+
+    # Real json.loads: unpaired surrogate escape inside JSON string.
+    surrogate_json = '{"note": "\\ud800"}'
+    surrogate_answer = compact_trace(
+        {
+            "trace": {"id": "t2", "metadata": surrogate_json},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "observation_type": "llm",
+                        "start_time": start,
+                        "span_attributes": {
+                            "gen_ai.prompt.template.name": "bad\ud800name",
+                            "gen_ai.prompt.template.version": float("nan"),
+                            "fi.prompt.version": float("inf"),
+                            "prompt.version": False,
+                            "fi.prompt.label": 0,
+                        },
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert surrogate_answer["trace"]["metadata"] == surrogate_json
+    assert surrogate_answer["spans"][0]["prompt"] == {
+        "name": "bad\ufffdname",
+        "version": False,
+        "label": 0,
+    }
+    json.dumps(surrogate_answer, allow_nan=False).encode("utf-8")
+
+    # Non-finite JSON constants and Python float values remain strict JSON.
+    for bad_meta in ('{"x": NaN}', '{"x": Infinity}', {"x": float("-inf")}):
+        answer = compact_trace(
+            {"trace": {"id": "t3", "metadata": bad_meta}, "observation_spans": []}
+        )
+        assert isinstance(answer["trace"]["metadata"], str)
+        json.dumps(answer, allow_nan=False).encode("utf-8")
+
+
 def test_list_page_omits_total_rows_when_lower_bound():
     from tracer.views.agent_answers import TRACE, list_page
 
