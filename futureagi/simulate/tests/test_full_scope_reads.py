@@ -933,6 +933,7 @@ _STREAM_CONSTRUCTORS = {
     "StreamingHttpResponse",
     "IncrementalStreamingHttpResponse",
     "FileResponse",
+    "DatasetCSVFileResponse",
     "_StorageStreamingResponse",
 }
 _STREAM_NEEDLES = (*_STREAM_CONSTRUCTORS, "text/event-stream")
