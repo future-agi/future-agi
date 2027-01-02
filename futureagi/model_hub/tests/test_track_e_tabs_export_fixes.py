@@ -61,13 +61,51 @@ def test_export_filename_sanitizes_dots_quotes_control_chars_and_caps_length() -
     assert len(long_name) == MAX_EXPORT_FILENAME_STEM + len(".csv")
 
 
-def test_format_csv_cell_value_blanks_errors_formats_persona_and_sanitizes() -> None:
+def test_format_csv_cell_value_preserves_error_values_formats_persona_and_sanitizes() -> (
+    None
+):
+    media_url = "https://example.com/private.png"
     assert (
         _format_csv_cell_value(
-            "Traceback: sensitive error",
+            media_url,
             cell_status=CellStatus.ERROR.value,
             is_persona=False,
             sanitize_cells=True,
+        )
+        == media_url
+    )
+    assert (
+        _format_csv_cell_value(
+            media_url,
+            cell_status=CellStatus.ERROR.value,
+            is_persona=False,
+            sanitize_cells=False,
+        )
+        == media_url
+    )
+    assert (
+        _format_csv_cell_value(
+            media_url,
+            is_persona=False,
+            sanitize_cells=True,
+        )
+        == media_url
+    )
+    assert (
+        _format_csv_cell_value(
+            None,
+            cell_status=CellStatus.ERROR.value,
+            is_persona=False,
+            sanitize_cells=True,
+        )
+        == ""
+    )
+    assert (
+        _format_csv_cell_value(
+            None,
+            cell_status=CellStatus.PASS.value,
+            is_persona=False,
+            sanitize_cells=False,
         )
         == ""
     )
@@ -171,11 +209,11 @@ def test_persona_surrogate_json_and_legacy_literals_stream_without_truncation() 
         [],
     ]
     cell_batches = [
-        [(row_1, col_persona, "{'name': 'First'}", CellStatus.PASS.value)],
-        [(row_2, col_persona, surrogate_json, CellStatus.PASS.value)],
-        [(row_3, col_persona, lone_surrogate, CellStatus.PASS.value)],
-        [(row_4, col_persona, bytes_literal, CellStatus.PASS.value)],
-        [(row_5, col_persona, "{'name': 'AfterBytes'}", CellStatus.PASS.value)],
+        [(row_1, col_persona, "{'name': 'First'}")],
+        [(row_2, col_persona, surrogate_json)],
+        [(row_3, col_persona, lone_surrogate)],
+        [(row_4, col_persona, bytes_literal)],
+        [(row_5, col_persona, "{'name': 'AfterBytes'}")],
     ]
     row_iter = iter(row_batches)
     cell_iter = iter(cell_batches)
@@ -272,8 +310,8 @@ def test_stream_dataset_csv_uses_shown_rows_and_formats_cells() -> None:
 
     cell_qs = MagicMock()
     cell_qs.values_list.return_value = [
-        (row_id, col_text, "=SUM(A1)", CellStatus.PASS.value),
-        (row_id, col_persona, "{'role': 'buyer'}", CellStatus.PASS.value),
+        (row_id, col_text, "=SUM(A1)"),
+        (row_id, col_persona, "{'role': 'buyer'}"),
     ]
 
     shown_calls: list[Any] = []
@@ -317,11 +355,11 @@ def test_interleaved_csv_streams_isolate_sanitize_and_persona_options() -> None:
         ds_safe.id: iter([[(row_s1, 0)], [(row_s2, 1)], []]),
         ds_exact.id: iter([[(row_e1, 0)], [(row_e2, 1)], []]),
     }
-    cells_by_row: dict[uuid.UUID, list[tuple[uuid.UUID, uuid.UUID, str, str]]] = {
-        row_s1: [(row_s1, col_id, "=SUM(A1)", CellStatus.PASS.value)],
-        row_s2: [(row_s2, col_id, "{'role': 'buyer'}", CellStatus.PASS.value)],
-        row_e1: [(row_e1, col_id, "=SUM(A1)", CellStatus.PASS.value)],
-        row_e2: [(row_e2, col_id, "{'role': 'buyer'}", CellStatus.PASS.value)],
+    cells_by_row: dict[uuid.UUID, list[tuple[uuid.UUID, uuid.UUID, str]]] = {
+        row_s1: [(row_s1, col_id, "=SUM(A1)")],
+        row_s2: [(row_s2, col_id, "{'role': 'buyer'}")],
+        row_e1: [(row_e1, col_id, "=SUM(A1)")],
+        row_e2: [(row_e2, col_id, "{'role': 'buyer'}")],
     }
 
     def make_row_qs(*_args: Any, **kwargs: Any) -> MagicMock:
@@ -443,13 +481,101 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> No
         assert captured["persona_column_ids"] == frozenset({col_persona})
 
 
-def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -> None:
+def test_download_dataset_view_preserves_error_media_link_for_browser_and_api_key() -> (
+    None
+):
+    factory = APIRequestFactory()
+    ds = _fake_dataset(
+        id=uuid.uuid4(),
+        name="media-ds",
+        organization_id=uuid.uuid4(),
+    )
+    user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+    row_id = uuid.uuid4()
+    col_image = uuid.uuid4()
+    col_formula = uuid.uuid4()
+    col_empty = uuid.uuid4()
+    media_url = "https://example.com/private.png"
+    specs = [
+        (col_image, "image", DataTypeChoices.IMAGE.value),
+        (col_formula, "formula", DataTypeChoices.TEXT.value),
+        (col_empty, "empty", DataTypeChoices.TEXT.value),
+    ]
+
+    for has_api_key, expected_formula in [(False, "'=SUM(A1)"), (True, "=SUM(A1)")]:
+        req: Any = factory.get(f"/model-hub/develops/{ds.id}/download_dataset/")
+        force_authenticate(req, user=user)
+        if has_api_key:
+            req.org_api_key = SimpleNamespace(type="org", id=uuid.uuid4())
+
+        row_qs = MagicMock()
+        row_qs.order_by.return_value = row_qs
+        row_qs.values_list.return_value = [(row_id, 0)]
+
+        # Media cell stored with CellStatus.ERROR.value in DB still carries
+        # its customer URL; export must neither filter out ERROR rows nor
+        # blank their stored value, while value=None exports as "".
+        cell_qs = MagicMock()
+        cell_qs.values_list.return_value = [
+            (row_id, col_image, media_url),
+            (row_id, col_formula, "=SUM(A1)"),
+            (row_id, col_empty, None),
+        ]
+
+        with (
+            patch(
+                "model_hub.views.develop_dataset._request_dataset_queryset",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_object_or_404",
+                return_value=ds,
+            ),
+            patch(
+                "model_hub.services.dataset_csv_export._download_access_is_current",
+                return_value=True,
+            ),
+            patch(
+                "model_hub.services.dataset_csv_export.ordered_export_columns_with_types",
+                return_value=specs,
+            ),
+            patch.object(dataset_csv_export, "shown_rows", side_effect=lambda qs: qs),
+            patch.object(dataset_csv_export.Row.objects, "filter", return_value=row_qs),
+            patch.object(
+                dataset_csv_export.Cell.objects, "filter", return_value=cell_qs
+            ) as mock_cell_filter,
+        ):
+            resp = DownloadDatasetView.as_view()(req, dataset_id=ds.id)
+            try:
+                body = b"".join(resp.streaming_content).decode("utf-8")
+            finally:
+                resp.close()
+
+        assert resp.status_code == 200
+        mock_cell_filter.assert_called_once_with(
+            row_id__in=[row_id],
+            column_id__in=[col_image, col_formula, col_empty],
+            deleted=False,
+        )
+        cell_qs.values_list.assert_called_once_with("row_id", "column_id", "value")
+        parsed = list(csv.reader(io.StringIO(body)))
+        assert parsed == [
+            ["image", "formula", "empty"],
+            [media_url, expected_formula, ""],
+        ]
+
+
+def test_dataset_split_export_filters_columns_pushes_limit_and_preserves_values() -> (
+    None
+):
     factory = APIRequestFactory()
     ds_id = uuid.uuid4()
     split_id = uuid.uuid4()
     row_id = uuid.uuid4()
     col_a = uuid.uuid4()
     col_b = uuid.uuid4()
+    col_c = uuid.uuid4()
+    media_url = "https://example.com/private.png"
     user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
 
     req: Any = factory.get(
@@ -470,10 +596,14 @@ def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -
 
     cells_qs = MagicMock()
     cells_values = MagicMock()
+    # Media cell stored with CellStatus.ERROR.value in DB still carries its
+    # original link; split export must preserve it verbatim without filtering
+    # or blanking on status.
     cells_values.iterator.return_value = iter(
         [
-            (row_id, col_a, "good answer", CellStatus.PASS.value),
-            (row_id, col_b, "ERROR: stack trace", CellStatus.ERROR.value),
+            (row_id, col_a, "good answer"),
+            (row_id, col_b, media_url),
+            (row_id, col_c, None),
         ]
     )
     cells_qs.values_list.return_value = cells_values
@@ -494,12 +624,12 @@ def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -
         ),
         patch(
             "model_hub.views.dataset_splits.ordered_export_columns",
-            return_value=[(col_a, "question"), (col_b, "notes")],
+            return_value=[(col_a, "question"), (col_b, "image"), (col_c, "empty")],
         ) as mock_ordered,
         patch(
             "model_hub.views.dataset_splits.Cell.no_workspace_objects.filter",
             return_value=cells_qs,
-        ),
+        ) as mock_cell_filter,
         patch(
             "model_hub.views.dataset_splits.DatasetSplit.objects.filter",
             return_value=MagicMock(),
@@ -520,10 +650,21 @@ def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -
     assert resp.status_code == 200, getattr(resp, "data", resp.content)
     mock_ordered.assert_called_once()
     assert mock_ordered.call_args.kwargs["limit"] == 201
+    mock_cell_filter.assert_called_once_with(
+        dataset=ds,
+        row_id__in=[row_id],
+        column_id__in={col_a: "question", col_b: "image", col_c: "empty"},
+        deleted=False,
+    )
+    cells_qs.values_list.assert_called_once_with("row_id", "column_id", "value")
     assert resp.data["result"]["rows"] == [
         {
             "row_id": str(row_id),
-            "fields": {"question": "good answer", "notes": ""},
+            "fields": {
+                "question": "good answer",
+                "image": media_url,
+                "empty": None,
+            },
         }
     ]
 

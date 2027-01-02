@@ -9,7 +9,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from model_hub.models.choices import CellStatus
 from model_hub.models.dataset_splits import DatasetSplit
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.serializers.dataset_splits import (
@@ -197,11 +196,9 @@ class DatasetSplitExportView(APIView):
                 column_id__in=columns,
                 deleted=False,
             )
-            for row_id, column_id, value, cell_status in cells.values_list(
-                "row_id", "column_id", "value", "status"
+            for row_id, column_id, value in cells.values_list(
+                "row_id", "column_id", "value"
             ).iterator(chunk_size=500):
-                if cell_status == CellStatus.ERROR.value:
-                    value = ""
                 size += len((value or "").encode("utf-8"))
                 if size > 16 * 1024 * 1024:
                     raise SplitExportTooLarge()

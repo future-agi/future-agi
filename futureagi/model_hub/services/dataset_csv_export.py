@@ -33,7 +33,6 @@ from accounts.stream_access import (
     request_access_is_current,
 )
 from model_hub.models.choices import (
-    CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
     SourceChoices,
@@ -166,11 +165,12 @@ def _parse_persona_payload(text: str) -> str:
 def _format_csv_cell_value(
     value: object,
     *,
-    cell_status: str | None,
+    cell_status: str | None = None,
     is_persona: bool,
     sanitize_cells: bool,
 ) -> str:
-    if cell_status == CellStatus.ERROR.value or value is None:
+    del cell_status
+    if value is None:
         return ""
     text = value if isinstance(value, str) else str(value)
     if is_persona:
@@ -220,15 +220,14 @@ def _fetch_csv_batch(
         row_id__in=row_ids,
         column_id__in=column_ids,
         deleted=False,
-    ).values_list("row_id", "column_id", "value", "status")
+    ).values_list("row_id", "column_id", "value")
     cell_values: dict[tuple[uuid.UUID, uuid.UUID], str] = {
         (row_id, column_id): _format_csv_cell_value(
             value,
-            cell_status=cell_status,
             is_persona=column_id in effective_persona_ids,
             sanitize_cells=effective_sanitize,
         )
-        for row_id, column_id, value, cell_status in cells_qs
+        for row_id, column_id, value in cells_qs
     }
 
     chunk_buf = io.StringIO()
