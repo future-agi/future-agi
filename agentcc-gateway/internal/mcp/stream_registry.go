@@ -3,7 +3,10 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -45,9 +48,15 @@ func (st *sessionStream) end() { st.once.Do(func() { close(st.done) }) }
 
 // streamHub is this process's registry of open GET streams, by session hash,
 // oldest first.
+type waiterKey struct {
+	sessionHash string
+	reqID       string
+}
+
 type streamHub struct {
 	mu      sync.Mutex
 	streams map[string][]*sessionStream
+	waiters map[waiterKey]chan *Message
 	closed  bool
 
 	tapOnce sync.Once
@@ -55,7 +64,11 @@ type streamHub struct {
 }
 
 func newStreamHub() *streamHub {
-	return &streamHub{streams: map[string][]*sessionStream{}, tapStop: make(chan struct{})}
+	return &streamHub{
+		streams: map[string][]*sessionStream{},
+		waiters: map[waiterKey]chan *Message{},
+		tapStop: make(chan struct{}),
+	}
 }
 
 // register adds a stream for the session; false once the hub is closed.
@@ -127,9 +140,19 @@ func (h *streamHub) endSession(hash string) {
 	h.mu.Lock()
 	list := h.streams[hash]
 	delete(h.streams, hash)
+	var stale []chan *Message
+	for k, ch := range h.waiters {
+		if k.sessionHash == hash {
+			stale = append(stale, ch)
+			delete(h.waiters, k)
+		}
+	}
 	h.mu.Unlock()
 	for _, st := range list {
 		st.end()
+	}
+	for _, ch := range stale {
+		close(ch)
 	}
 }
 
@@ -139,12 +162,17 @@ func (h *streamHub) close() {
 	h.closed = true
 	all := h.streams
 	h.streams = map[string][]*sessionStream{}
+	allWaiters := h.waiters
+	h.waiters = map[waiterKey]chan *Message{}
 	h.mu.Unlock()
 	close(h.tapStop)
 	for _, list := range all {
 		for _, st := range list {
 			st.end()
 		}
+	}
+	for _, ch := range allWaiters {
+		close(ch)
 	}
 }
 
@@ -246,4 +274,127 @@ func (s *Server) sessionEventsAfter(ctx context.Context, sess *Session, afterID 
 	}
 	s.sessions.events.after(sess.eventsKey(), afterID, sessionEventLogMax, each)
 	return nil
+}
+
+// errNoSessionStream is returned when a session has no active GET SSE stream
+// to deliver a server-initiated JSON-RPC request.
+var errNoSessionStream = errors.New("mcp: session has no open server-to-client stream")
+
+func canonicalRPCID(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return "s:" + s
+	}
+	var n json.Number
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if dec.Decode(&n) == nil {
+		return "n:" + n.String()
+	}
+	return "r:" + string(trimmed)
+}
+
+func (h *streamHub) registerWaiter(hash string, rawID json.RawMessage) (chan *Message, func(), bool) {
+	key := waiterKey{sessionHash: hash, reqID: canonicalRPCID(rawID)}
+	if key.sessionHash == "" || key.reqID == "" {
+		return nil, func() {}, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || len(h.streams[hash]) == 0 {
+		return nil, func() {}, false
+	}
+	if _, dup := h.waiters[key]; dup {
+		return nil, func() {}, false
+	}
+	ch := make(chan *Message, 1)
+	h.waiters[key] = ch
+	cleanup := func() {
+		h.mu.Lock()
+		if cur, ok := h.waiters[key]; ok && cur == ch {
+			delete(h.waiters, key)
+		}
+		h.mu.Unlock()
+	}
+	return ch, cleanup, true
+}
+
+func (h *streamHub) deliverResponse(hash string, msg *Message) bool {
+	if msg == nil {
+		return false
+	}
+	key := waiterKey{sessionHash: hash, reqID: canonicalRPCID(msg.ID)}
+	if key.sessionHash == "" || key.reqID == "" {
+		return false
+	}
+	h.mu.Lock()
+	ch, ok := h.waiters[key]
+	if ok {
+		delete(h.waiters, key)
+	}
+	h.mu.Unlock()
+	if !ok {
+		return false
+	}
+	copied := *msg
+	select {
+	case ch <- &copied:
+		return true
+	default:
+		return false
+	}
+}
+
+// HasOpenSessionStream reports whether sess currently has an open SSE GET
+// stream on this gateway process able to receive server-initiated requests.
+func (s *Server) HasOpenSessionStream(sess *Session) bool {
+	if s == nil || s.sessions == nil || s.sessions.hub == nil || sess == nil {
+		return false
+	}
+	return s.sessions.hub.hasStreams(sess.Hash())
+}
+
+// SendSessionRequest publishes a server-initiated JSON-RPC request over sess's
+// active SSE stream and blocks until the client POSTs the matching JSON-RPC
+// response, the session closes, or ctx expires.
+func (s *Server) SendSessionRequest(ctx context.Context, sess *Session, reqID json.RawMessage, payload []byte) (*Message, error) {
+	if s == nil || s.sessions == nil || s.sessions.hub == nil || sess == nil {
+		return nil, errNoSessionStream
+	}
+	ch, cleanup, ok := s.sessions.hub.registerWaiter(sess.Hash(), reqID)
+	if !ok {
+		return nil, errNoSessionStream
+	}
+	defer cleanup()
+	s.publishSessionEvent(sess, payload)
+	select {
+	case resp, open := <-ch:
+		if !open || resp == nil {
+			return nil, errors.New("mcp: session closed before client responded")
+		}
+		return resp, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// deliverClientResponse routes a client's JSON-RPC response on POST /mcp to a
+// pending server-initiated request waiter after verifying session binding.
+func (s *Server) deliverClientResponse(r *http.Request, msg *Message) {
+	if s == nil || s.sessions == nil || s.sessions.hub == nil || r == nil || msg == nil {
+		return
+	}
+	sid := r.Header.Get("MCP-Session-Id")
+	if sid == "" {
+		return
+	}
+	sess, err := s.resumeSession(r.Context(), sid, r)
+	if err != nil || sess == nil {
+		return
+	}
+	s.sessions.hub.deliverResponse(sess.Hash(), msg)
 }

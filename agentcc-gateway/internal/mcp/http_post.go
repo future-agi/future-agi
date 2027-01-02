@@ -128,7 +128,9 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 		writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "a request needs a method, and a response a result or an error")
 		return
 	case msg.Method == "" && msg.ID != nil:
-		// A client's response to a server request: accepted (bug 20).
+		// A client's response to a server request: deliver to any pending
+		// server-request waiter on this bound session, then accept (bug 20).
+		s.deliverClientResponse(req, &msg)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	case msg.Method == "":

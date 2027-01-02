@@ -63,3 +63,44 @@ func (g *GuardrailState) add(v GuardVerdict) string {
 	}
 	return v.Reason
 }
+
+// AddChecked records a guardrail check that ran on the call.
+func (g *GuardrailState) AddChecked(name string) {
+	if g == nil || name == "" || slices.Contains(g.Checked, name) {
+		return
+	}
+	g.Checked = append(g.Checked, name)
+}
+
+// AddBlocked records a guardrail check that blocked the call.
+func (g *GuardrailState) AddBlocked(name string) {
+	if g == nil || name == "" {
+		return
+	}
+	g.AddChecked(name)
+	if !slices.Contains(g.Blocked, name) {
+		g.Blocked = append(g.Blocked, name)
+	}
+}
+
+// AddMasked records a guardrail check that redacted, masked or overrode content.
+func (g *GuardrailState) AddMasked(name string) {
+	if g == nil || name == "" {
+		return
+	}
+	g.AddChecked(name)
+	if !slices.Contains(g.Masked, name) {
+		g.Masked = append(g.Masked, name)
+	}
+}
+
+// AddShadow records a guardrail check that matched in shadow mode.
+func (g *GuardrailState) AddShadow(name string) {
+	if g == nil || name == "" {
+		return
+	}
+	g.AddChecked(name)
+	if !slices.Contains(g.Shadow, name) {
+		g.Shadow = append(g.Shadow, name)
+	}
+}

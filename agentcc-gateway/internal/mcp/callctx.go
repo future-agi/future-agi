@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -68,6 +69,9 @@ type CallContext struct {
 	// PolicyApproval is the id of the tool-policy rule that pre-approved
 	// the call, or "".
 	PolicyApproval string
+	// ApprovalGranted is true once an approval (async or interactive elicitation)
+	// has been verified for this call.
+	ApprovalGranted bool
 	// Evidence holds optional record fields by name (identity, account_label,
 	// policy, flow, shaped). The meter writes each entry as the
 	// same-named mcp-tool-call-v1 field. Set it with SetEvidence.
@@ -302,6 +306,72 @@ func (cc *CallContext) Request() *http.Request { return cc.req }
 
 // Message is the JSON-RPC message of the call, or nil.
 func (cc *CallContext) Message() *Message { return cc.msg }
+
+// Session is the MCP session the call arrived on, or nil.
+func (cc *CallContext) Session() *Session {
+	if cc == nil {
+		return nil
+	}
+	return cc.session
+}
+
+// SetSession attaches an MCP session to the call context (for tests and wiring).
+func (cc *CallContext) SetSession(sess *Session) {
+	if cc != nil {
+		cc.session = sess
+	}
+}
+
+// ClientSupportsElicitation reports whether the caller's MCP session declared
+// client elicitation capability during initialize (MCP 2025).
+func (cc *CallContext) ClientSupportsElicitation() bool {
+	if cc == nil || cc.session == nil {
+		return false
+	}
+	raw := bytes.TrimSpace(cc.session.Capabilities.Elicitation)
+	return len(raw) > 0 && !bytes.Equal(raw, []byte("null")) && !bytes.Equal(raw, []byte("false"))
+}
+
+// SetArgs replaces the call's raw arguments JSON and keeps legacy.arguments
+// synchronized (used when pre-call redaction or a webhook override rewrites args).
+func (cc *CallContext) SetArgs(raw json.RawMessage) error {
+	if cc == nil {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		cc.Args = nil
+		cc.legacy.arguments = nil
+		return nil
+	}
+	var obj map[string]interface{}
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return err
+	}
+	cc.Args = append(json.RawMessage(nil), trimmed...)
+	cc.legacy.arguments = obj
+	return nil
+}
+
+// SetResult replaces the call's raw result JSON and keeps legacy.toolResult
+// synchronized (used when post-call redaction, webhook override, or result
+// shaping rewrites the result).
+func (cc *CallContext) SetResult(raw json.RawMessage) {
+	if cc == nil {
+		return
+	}
+	trimmed := bytes.TrimSpace(raw)
+	cc.Result = append(json.RawMessage(nil), trimmed...)
+	if cc.legacy.toolResult != nil && len(trimmed) > 0 {
+		var updated ToolCallResult
+		if json.Unmarshal(trimmed, &updated) == nil {
+			updated.Raw = cc.Result
+			cc.legacy.toolResult = &updated
+		} else {
+			cc.legacy.toolResult.Raw = cc.Result
+		}
+	}
+}
 
 // SetEvidence stores v as JSON under name, for the tool-call record field of
 // that name. A json.RawMessage is stored as it is; a value that does not

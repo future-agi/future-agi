@@ -18,7 +18,22 @@ const hookScanArgs = "scanArgs"
 // Keep observeHook as its first statement.
 func scanArgs(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanArgs)
+	if d := s.Deps().FlowControl.Before(cc); d != nil {
+		if d.Code == "approval_required" && cc.PolicyApproval != "" && !cc.ApprovalGranted {
+			if _, isNoop := s.Deps().Approvals.(noApprovals); !isNoop {
+				return s.checkApprovalWithElicitation(cc)
+			}
+		}
+		return d
+	}
 	return s.Deps().Scanner.ScanArgs(cc)
+}
+
+// DefaultScanner returns the server's built-in ToolCallGuard scanner (org and
+// static mcpsec checks) so a composite Scanner installed via SetDeps can chain
+// it ahead of MCP scanning rules.
+func (s *Server) DefaultScanner() Scanner {
+	return guardScanner{s: s}
 }
 
 // guardScanner is today's guard: the server's ToolCallGuard (SetGuard), read

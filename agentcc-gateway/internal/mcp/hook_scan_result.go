@@ -22,7 +22,18 @@ const (
 // Keep observeHook as its first statement.
 func scanResult(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResult)
-	return s.Deps().Scanner.ScanResult(cc)
+	if d := s.Deps().Scanner.ScanResult(cc); d != nil {
+		return d
+	}
+	if d := s.Deps().FlowControl.After(cc, cc.Result); d != nil {
+		return d
+	}
+	if len(cc.Result) > 0 {
+		if shaped := s.Deps().ResultShaper.Shape(cc, cc.Result); len(shaped) > 0 && !bytes.Equal(shaped, cc.Result) {
+			cc.SetResult(shaped)
+		}
+	}
+	return nil
 }
 
 // scanResource scans every string in a resources/read result.

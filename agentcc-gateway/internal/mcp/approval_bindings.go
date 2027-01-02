@@ -341,13 +341,25 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 		policy = vs.Approval
 	}
 	if policy.Require == "" || policy.Require == "none" {
-		return policy, false, nil
+		if cc.PolicyApproval == "" {
+			return policy, false, nil
+		}
+		if policy.Validity == "" {
+			policy.Validity = "once"
+		}
+		if policy.TTLSeconds <= 0 {
+			policy.TTLSeconds = 900
+		}
+		return policy, true, nil
 	}
 	if policy.Validity != "once" && policy.Validity != "ttl" {
 		return policy, false, errors.New("unsupported approval validity")
 	}
 	if policy.TTLSeconds <= 0 || int64(policy.TTLSeconds) > int64((time.Duration(1<<63-1)-approvalRetention)/time.Second) {
 		return policy, false, errors.New("invalid approval TTL")
+	}
+	if cc.PolicyApproval != "" {
+		return policy, true, nil
 	}
 	// "write" and "destructive" go by what a tool says about itself, so they have a
 	// list of their own for tools that wait beside it. A Tools list there has never
