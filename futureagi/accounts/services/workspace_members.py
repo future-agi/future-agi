@@ -138,8 +138,10 @@ def is_member_elsewhere(user, organization) -> bool:
     """Whether ``user`` is a member of an organization other than ``organization``.
 
     A member as in ``org_member_user_ids``. Somebody who leaves ``organization``
-    keeps their account only then. Read from the database, so that a caller that
-    holds the account's row lock sees what was committed before it.
+    keeps their account only then. Ask after the membership in ``organization`` is
+    written: every such write locks the person's scope revision, so it waits for a
+    request that creates or joins another organization at this moment, and the answer
+    counts that one.
     """
     from accounts.models.user import User
 

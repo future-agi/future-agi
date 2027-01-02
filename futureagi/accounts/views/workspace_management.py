@@ -2646,8 +2646,10 @@ class DeactivateUserAPIView(APIView):
                         actor=request.user,
                     )
                     from accounts.key_cache import disable_member_org_keys_on_commit
+                    from accounts.services.service_grants import revoke_person_grants
 
                     disable_member_org_keys_on_commit(target_user.id, organization)
+                    revoke_person_grants(target_user.id, organization.id)
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.

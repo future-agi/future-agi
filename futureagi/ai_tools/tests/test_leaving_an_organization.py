@@ -10,12 +10,16 @@ import uuid
 
 import pytest
 from django.db import connection, connections, transaction
+from rest_framework.test import APIClient
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.service_grant import BatchCancellationIntent, ServiceGrant
 from accounts.models.user import User
+from accounts.services import member_role_service
 from accounts.services.workspace_members import org_member_user_ids
+from accounts.views import organization_views
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
 from tfc.constants.levels import Level
@@ -51,13 +55,14 @@ def _membership(account, organization, **state):
     )
 
 
-def _account(organization):
+def _account(organization, **fields):
     return User.objects.create_user(
         email=f"leaves-{uuid.uuid4().hex[:8]}@example.com",
         password="testpassword123",
         name="Leaves",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
+        **fields,
     )
 
 
@@ -199,6 +204,62 @@ def test_sessions_of_another_organization_stay_with_the_account(
     assert active == ({other_id} if elsewhere else set()), (here_id, unbound_id)
 
 
+@pytest.mark.parametrize("way", [*LEAVE, "page"])
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_running_batches_end_in_this_organization_only(
+    auth_client, tool_context, way, elsewhere
+):
+    here, other = tool_context.organization, Organization.objects.create(name="Other")
+    account = _account(here)
+    _membership(account, here, **ACTIVE)
+    _membership(account, other, is_active=elsewhere)
+    grants = {
+        organization.pk: ServiceGrant.objects.create(
+            jti=uuid.uuid4().hex[:24],
+            kind="batch",
+            kid="k1",
+            aud="agentcc-gateway",
+            org=organization.pk,
+            user=account.pk,
+            via="grant",
+            sub="batch:1",
+            scope="batch",
+            iat=int(time.time()),
+            exp=int(time.time()) + 3600,
+            batch_ref=uuid.uuid4(),
+        ).pk
+        for organization in (here, other)
+    }
+
+    _leave(way, account, auth_client, tool_context)
+
+    ended = ServiceGrant.objects.filter(user=account.pk, revoked_at__isnull=False)
+    assert list(ended.values_list("pk", flat=True)) == [grants[here.pk]]
+    assert BatchCancellationIntent.objects.filter(grant_id=grants[here.pk]).exists()
+
+
+def _in_thread(tool, params, context):
+    """The thread, and a list that gets the tool's result."""
+    results = []
+
+    def call():
+        try:
+            results.append(run_tool(tool, params, context))
+        finally:
+            connections.close_all()
+
+    return threading.Thread(target=call), results
+
+
+def _context(tool_context, actor):
+    return ToolContext(
+        user=User.objects.get(pk=actor.pk),
+        organization=tool_context.organization,
+        workspace=tool_context.workspace,
+        support_session=False,
+    )
+
+
 def _wait_for_blocked(count):
     """Until ``count`` connections to this database wait for a lock."""
     for _ in range(200):
@@ -238,12 +299,7 @@ def test_two_owners_at_the_same_time_leave_one(
     results = {}
 
     def leave(actor, target):
-        context = ToolContext(
-            user=User.objects.get(pk=actor.pk),
-            organization=here,
-            workspace=tool_context.workspace,
-            support_session=False,
-        )
+        context = _context(tool_context, actor)
         try:
             results[actor.pk] = run_tool(tool, {"user_id": str(target.pk)}, context)
         finally:
@@ -265,3 +321,76 @@ def test_two_owners_at_the_same_time_leave_one(
     left = [User.objects.get(pk=owner.pk) for owner in owners]
     levels = [owner.get_membership_level(here) for owner in left if owner.is_active]
     assert [level for level in levels if level is not None] == [Level.OWNER]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("tool", LEAVE)
+def test_an_organization_created_at_the_same_time_keeps_the_account_on(
+    tool_context, tool, monkeypatch
+):
+    here = tool_context.organization
+    account = _account(here)
+    _membership(account, here, **ACTIVE)
+    thread, results = _in_thread(
+        tool, {"user_id": str(account.pk)}, _context(tool_context, tool_context.user)
+    )
+    create_seat = organization_views.create_workspace_membership
+
+    def meanwhile(*args, **kwargs):
+        # The new membership is written and not committed yet.
+        thread.start()
+        _wait_for_blocked(1)
+        return create_seat(*args, **kwargs)
+
+    monkeypatch.setattr(organization_views, "create_workspace_membership", meanwhile)
+    client = APIClient()
+    client.force_authenticate(user=User.objects.get(pk=account.pk))
+
+    response = client.post(
+        "/accounts/organizations/new/", {"name": "My own"}, format="json"
+    )
+    thread.join(timeout=30)
+
+    assert response.status_code == 201, response.data
+    assert not results[0].is_error, results[0].content
+    account = User.objects.get(pk=account.pk)
+    own = Organization.objects.get(name="My own")
+    assert account.is_active
+    assert account.get_membership_level(here) is None
+    assert account.get_membership_level(own) == Level.OWNER
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("tool", LEAVE)
+def test_a_role_change_at_the_same_time_does_not_stop_it(
+    tool_context, tool, monkeypatch
+):
+    here = tool_context.organization
+    # Who acts comes first in id order.
+    actor, account = (
+        _account(here, id=uuid.UUID(int=number)) for number in (2**64, 2**127)
+    )
+    _membership(actor, here, role=OrganizationRoles.OWNER, level=Level.OWNER)
+    _membership(account, here, **ACTIVE)
+    target = {"user_id": str(account.pk)}
+    thread, results = _in_thread(tool, target, _context(tool_context, actor))
+    update_role = member_role_service.update_member_role
+
+    def meanwhile(*args, **kwargs):
+        # The role tool holds its first locks.
+        thread.start()
+        _wait_for_blocked(1)
+        return update_role(*args, **kwargs)
+
+    monkeypatch.setattr(member_role_service, "update_member_role", meanwhile)
+
+    role = run_tool(
+        "update_user_role",
+        {**target, "level": "org", "new_role": "Admin"},
+        _context(tool_context, actor),
+    )
+    thread.join(timeout=30)
+
+    assert not role.is_error, role.content
+    assert not results[0].is_error, results[0].content
+    assert User.objects.get(pk=account.pk).get_membership_level(here) is None
