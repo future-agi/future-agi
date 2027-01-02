@@ -11,7 +11,6 @@ import tempfile
 import time
 import traceback
 import uuid
-import wave
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urljoin, urlparse
@@ -516,19 +515,9 @@ _MIME_TO_EXT = {
     "video/x-msvideo": "avi",
     # docs
     "application/pdf": "pdf",
-    "application/msword": "doc",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-    "application/vnd.ms-excel": "xls",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
-    "application/vnd.ms-powerpoint": "ppt",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
     "text/plain": "txt",
-    "text/rtf": "rtf",
-    "application/rtf": "rtf",
     "text/csv": "csv",
     "text/html": "html",
-    "application/xml": "xml",
-    "text/xml": "xml",
     "application/json": "json",
 }
 
@@ -541,65 +530,16 @@ def _ext_from_mime(content_type: str | None) -> str:
     return _MIME_TO_EXT.get(content_type.split(";")[0].strip().lower(), "")
 
 
-def _append_ext_if_missing(object_key: str, ext: str) -> str:
-    """Append ``.<ext>`` when ``object_key``'s final segment carries no extension."""
-    if not object_key or not ext:
-        return object_key
-    leaf = object_key.rsplit("/", 1)[-1]
-    if "." in leaf and not leaf.endswith("."):
-        return object_key
-    return f"{object_key}.{ext.lstrip('.')}"
-
-
 # Maximum audio file size (50MB) - prevents memory exhaustion attacks
 MAX_AUDIO_FILE_SIZE = 50 * 1024 * 1024
 
 
-def _wav_duration_seconds(audio_bytes: bytes) -> float | None:
-    """Compute WAV duration using Python's stdlib ``wave`` module (no PyAV/ffmpeg)."""
-    if not audio_bytes or len(audio_bytes) < 12:
-        return None
-    if not (audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE"):
-        return None
-    try:
-        with wave.open(BytesIO(audio_bytes), "rb") as wf:
-            framerate = wf.getframerate()
-            if framerate <= 0:
-                return None
-            return wf.getnframes() / float(framerate)
-    except (wave.Error, EOFError, OSError):
-        return None
-
-
-def _sniff_audio_format(audio_bytes: bytes) -> str | None:
-    """Detect natively supported audio container headers without ffmpeg."""
-    if not audio_bytes:
-        return None
-    if _wav_duration_seconds(audio_bytes) is not None:
-        return "wav"
-    if audio_bytes.startswith(b"ID3") or (
-        len(audio_bytes) >= 2
-        and audio_bytes[0] == 0xFF
-        and (audio_bytes[1] & 0xE0) == 0xE0
-        and (audio_bytes[1] & 0x18) != 0x08
-        and (audio_bytes[1] & 0x06) == 0x02
-    ):
-        return "mp3"
-    if audio_bytes.startswith(b"OggS") and b"OpusHead" in audio_bytes[:64]:
-        return "opus"
-    return None
-
-
 def get_audio_duration(audio_bytes: bytes) -> float:
     """
-    Get audio duration in seconds using stdlib wave for WAV or PyAV with fallbacks.
+    Get audio duration in seconds using the av library, with fallbacks.
     """
     if not audio_bytes:
         return 0.0
-
-    wav_duration = _wav_duration_seconds(audio_bytes)
-    if wav_duration is not None:
-        return wav_duration
 
     try:
         with io.BytesIO(audio_bytes) as buf:
@@ -636,12 +576,6 @@ def get_audio_duration(audio_bytes: bytes) -> float:
 
             finally:
                 container.close()
-    except ImportError:
-        logger.warning(
-            "audio_duration_unavailable_missing_av",
-            missing_extra="audio",
-        )
-        return 0.0
     except Exception as e:
         logger.warning(f"[Audio] Failed to determine duration with PyAV: {e}")
         return 0.0
@@ -743,20 +677,9 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
         "application/pdf",
         "application/msword",  # .doc
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # .docx
-        "application/vnd.ms-excel",  # .xls
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # .xlsx
-        "application/vnd.ms-powerpoint",  # .ppt
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",  # .pptx
         "text/plain",  # .txt
         "application/rtf",  # .rtf
         "text/rtf",  # Alternative RTF MIME type
-        "text/csv",  # .csv
-    }
-
-    format_to_doc_mime = {
-        "pdf": "application/pdf",
-        "doc": "application/msword",
-        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     }
 
     file_signatures = {
@@ -810,19 +733,10 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
                         logger.warning("PDF file may be incomplete or corrupted")
 
                 if is_valid_doc:
-                    resolved_content_type = (
-                        content_type_main
-                        if content_type_main in valid_doc_types
-                        else (
-                            format_to_doc_mime.get(detected_format, content_type_main)
-                            if detected_format is not None
-                            else content_type_main
-                        )
-                    )
                     logger.info(
                         f"Successfully downloaded document (format: {detected_format}, size: {len(doc_bytes)} bytes)"
                     )
-                    return doc_bytes, resolved_content_type
+                    return doc_bytes, content_type_main
 
                 else:
                     raise ValueError(
@@ -893,6 +807,8 @@ def upload_document_to_s3(
             "text/plain",  # TXT
             "text/rtf",  # RTF
             "application/rtf",  # RTF alternative
+            "text/html",  # HTML
+            "application/xml",  # XML
             "text/csv",  # CSV
         }
 
@@ -907,73 +823,54 @@ def upload_document_to_s3(
                 raise ValueError(get_storage_error_message("INVALID_URL"))
         else:
             # Handle base64 input
-            if file_url.startswith("data:"):
-                if "," not in file_url:
-                    raise ValueError(get_error_message("INVALID_BASE64_STRING"))
-                # Split the data URI to get the metadata and base64 data
-                header, base64_data = file_url.split(",", 1)
+            try:
+                if file_url.startswith("data:"):
+                    # Split the data URI to get the metadata and base64 data
+                    header, base64_data = file_url.split(",", 1)
 
-                # Extract and normalize content type from header ("data:content/type;...")
-                content_type = (
-                    header.removeprefix("data:").split(";", 1)[0].strip().lower()
-                )
-                if content_type not in supported_document_types:
-                    raise ValueError(get_storage_error_message("INVALID_FILE_TYPE"))
+                    # Extract content type from the header (format: "data:content/type;base64")
+                    content_type = header.replace("data:", "").split(";")[0]
+                    if content_type not in supported_document_types:
+                        raise ValueError(get_storage_error_message("INVALID_FILE_TYPE"))
 
-                try:
-                    doc_bytes = base64.b64decode(base64_data)
-                except binascii.Error as e:
-                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-                except Exception as e:
-                    traceback.print_exc()
-                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-            else:
-                # Plain base64 without data URI prefix - decode first to detect content type
-                try:
+                    # Use the base64 data for decoding
+                    file_url = base64_data
                     doc_bytes = base64.b64decode(file_url)
-                except binascii.Error as e:
-                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-                except Exception as e:
-                    traceback.print_exc()
-                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+                else:
+                    # Plain base64 without data URI prefix - decode first to detect content type
+                    doc_bytes = base64.b64decode(file_url)
 
-                # Try to detect content type from magic bytes
-                file_signatures = {
-                    b"%PDF": "application/pdf",
-                    b"\xd0\xcf\x11\xe0": "application/msword",  # DOC signature
-                    b"PK\x03\x04": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # DOCX signature (ZIP-based)
-                }
+                    # Try to detect content type from magic bytes
+                    file_signatures = {
+                        b"%PDF": "application/pdf",
+                        b"\xd0\xcf\x11\xe0": "application/msword",  # DOC signature
+                        b"PK\x03\x04": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # DOCX signature (ZIP-based)
+                    }
 
-                # Check magic bytes to detect content type
-                content_type = None
-                for signature, detected_type in file_signatures.items():
-                    if doc_bytes.startswith(signature):
-                        content_type = detected_type
-                        break
+                    # Check magic bytes to detect content type
+                    content_type = None
+                    for signature, detected_type in file_signatures.items():
+                        if doc_bytes.startswith(signature):
+                            content_type = detected_type
+                            break
 
-                # Default to text/plain if no magic bytes match (for plain text input)
-                if content_type is None:
-                    content_type = "text/plain"
+                    # Default to text/plain if no magic bytes match (for plain text input)
+                    if content_type is None:
+                        content_type = "text/plain"
 
-                # Validate the detected/default content type
-                if content_type not in supported_document_types:
-                    raise ValueError(get_storage_error_message("INVALID_FILE_TYPE"))
+                    # Validate the detected/default content type
+                    if content_type not in supported_document_types:
+                        raise ValueError(get_storage_error_message("INVALID_FILE_TYPE"))
 
-            if len(doc_bytes) > MAX_DOCUMENT_FILE_SIZE:
-                raise ValueError(
-                    f"Document exceeds maximum size of {MAX_DOCUMENT_FILE_SIZE // (1024 * 1024)} MB"
-                )
+            except binascii.Error as e:
+                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+            except Exception as e:
+                traceback.print_exc()
+                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
 
-        if content_type == "application/pdf" and not doc_bytes.lstrip(
-            b"\xef\xbb\xbf \t\r\n"
-        ).startswith(b"%PDF"):
-            raise ValueError(get_storage_error_message("INVALID_FILE_TYPE"))
-
-        ext = _ext_from_mime(content_type) or "bin"
         if _generated_object_key:
+            ext = _ext_from_mime(content_type) or "bin"
             object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
-        elif object_key:
-            object_key = _append_ext_if_missing(object_key, ext)
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -1122,8 +1019,6 @@ def upload_image_to_s3(
             # (upload_key_prefix), unless the caller names the prefix.
             prefix: str = key_prefix or upload_key_prefix(org_id)
             object_key = f"{prefix}/{uuid.uuid4()}.{format_detected}"
-        elif object_key:
-            object_key = _append_ext_if_missing(object_key, format_detected)
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -1342,9 +1237,7 @@ def upload_audio_to_s3_duration(
 
                     # Get duration using the new utility function
                     duration_seconds = get_audio_duration(audio_bytes)
-                return audio_base64_str, (
-                    float(duration_seconds) if duration_seconds is not None else None
-                )
+                return audio_base64_str, float(duration_seconds)
 
             # Check if the input is already a URL
             parsed_url = urlparse(audio_base64_str)
@@ -1373,51 +1266,37 @@ def upload_audio_to_s3_duration(
                         get_storage_error_message("CORRUPTED_AUDIO")
                     ) from e
 
-        wav_duration = _wav_duration_seconds(audio_bytes)
-        if wav_duration is not None:
-            duration_seconds = wav_duration
-            if not audio_format:
-                audio_format = "wav"
-        else:
-            try:
-                container = av.open(BytesIO(audio_bytes))
+        try:
+            container = av.open(BytesIO(audio_bytes))
 
-                # Get duration in seconds
-                if container.duration:
-                    # Container duration is in microseconds
-                    duration_seconds = container.duration / 1000000.0
+            # Get duration in seconds
+            if container.duration:
+                # Container duration is in microseconds
+                duration_seconds = container.duration / 1000000.0
+            else:
+                # Fallback to stream duration
+                audio_stream = container.streams.audio[0]
+                if audio_stream.duration and audio_stream.time_base:
+                    duration_seconds = float(
+                        audio_stream.duration * audio_stream.time_base
+                    )
                 else:
-                    # Fallback to stream duration
-                    audio_stream = container.streams.audio[0]
-                    if audio_stream.duration and audio_stream.time_base:
-                        duration_seconds = float(
-                            audio_stream.duration * audio_stream.time_base
-                        )
-                    else:
-                        # Last resort: decode and calculate
-                        total_frames = 0
-                        for packet in container.demux(audio_stream):
-                            for frame in packet.decode():
-                                total_frames += frame.samples
-                        duration_seconds = total_frames / float(audio_stream.rate)
+                    # Last resort: decode and calculate
+                    total_frames = 0
+                    for packet in container.demux(audio_stream):
+                        for frame in packet.decode():
+                            total_frames += frame.samples
+                    duration_seconds = total_frames / float(audio_stream.rate)
 
-                container.close()
+            container.close()
 
-            except ImportError:
-                # PyAV is in the optional `audio` extra; gracefully skip
-                # duration extraction instead of failing uploads or logging
-                # install instructions.
-                logger.warning(
-                    "audio_duration_unavailable_missing_av",
-                    missing_extra="audio",
-                )
-                duration_seconds = None
-            except Exception as e:
-                logger.exception(f"Error decoding audio: {e}")
-                raise ValueError(get_storage_error_message("CORRUPTED_AUDIO")) from e
-
-        if not audio_format:
-            audio_format = _sniff_audio_format(audio_bytes)
+        except ImportError as e:
+            # PyAV is in the optional `audio` extra, which the default image
+            # does not install: name the extra instead of blaming the file.
+            raise ValueError(str(e)) from e
+        except Exception as e:
+            logger.exception(f"Error decoding audio: {e}")
+            raise ValueError(get_storage_error_message("CORRUPTED_AUDIO")) from e
 
         if not audio_format:
             audio_format = detect_audio_format(audio_bytes)
@@ -1433,11 +1312,9 @@ def upload_audio_to_s3_duration(
         # Upload the audio bytes to S3
         content_type = _FORMAT_TO_MIME.get(audio_format, "audio/mpeg")
 
-        ext = _ext_from_mime(content_type) or audio_format or "mp3"
         if _generated_object_key:
+            ext = _ext_from_mime(content_type) or audio_format or "mp3"
             object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
-        elif object_key:
-            object_key = _append_ext_if_missing(object_key, ext)
 
         minio_client.put_object(
             bucket_name=bucket_name,
@@ -2884,11 +2761,9 @@ def upload_audio_to_s3(
                 else "audio/mpeg"
             )
 
-        ext = _ext_from_mime(content_type) or "mp3"
         if _generated_object_key:
+            ext = _ext_from_mime(content_type) or "mp3"
             object_key = f"{upload_key_prefix(org_id)}/{uuid.uuid4()}.{ext}"
-        elif object_key:
-            object_key = _append_ext_if_missing(object_key, ext)
 
         minio_client = get_storage_client()
         logger.info(

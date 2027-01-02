@@ -27,7 +27,6 @@ import { charDelta } from "./diffSegments";
 import { rawText } from "./valueKind";
 import RowMedia from "src/sections/common/Media/RowMedia";
 import { mediaCellKind } from "src/sections/common/Media/mediaModel";
-import { storedDocumentNameOf } from "src/sections/common/DevelopCellRenderer/CellRenderers/common";
 
 const ROLE_LABEL = {
   input: "Input",
@@ -342,9 +341,7 @@ const FieldCard = ({
   clampLines,
   formSchema,
   onFormCommit,
-  valueInfos,
 }) => {
-  const documentName = storedDocumentNameOf(valueInfos) || undefined;
   const viewState = useValueView({
     value,
     dataType,
@@ -522,11 +519,7 @@ const FieldCard = ({
                 onCommit={onFormCommit}
               />
             ) : media ? (
-              <RowMedia
-                value={value}
-                dataType={dataType}
-                fileName={documentName}
-              />
+              <RowMedia value={value} dataType={dataType} />
             ) : children == null && clampLines && viewState.view !== "html" ? (
               <ClampBox lines={clampLines} fieldKey={name}>
                 {viewer}
@@ -615,7 +608,6 @@ FieldCard.propTypes = {
   transcript: PropTypes.string,
   previous: PropTypes.any,
   clampLines: PropTypes.number,
-  valueInfos: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
 };
 
 export default FieldCard;

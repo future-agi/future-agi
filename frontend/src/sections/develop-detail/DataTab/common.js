@@ -40,12 +40,11 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
-import { replacesPendingCell } from "./Versions/classicWrites";
+import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
   versionedCellEdit,
-  withName,
 } from "./Versions/versionedCellEdit";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import { usesClassicDatasetWrites } from "./dataAccessGate";
@@ -92,11 +91,8 @@ const NonEditableColumns = [
   "run_prompt",
   "evaluation",
   "optimization",
-  "optimisation",
-  "optimisation_evaluation",
   "annotation_label",
   "retrieval",
-  "vector_db",
   "extracted_entities",
   "extracted_json",
   "python_code",
@@ -104,9 +100,6 @@ const NonEditableColumns = [
   "api_call",
   "conditional",
   "evaluation_reason",
-  "experiment",
-  "experiment_evaluation",
-  "expression",
 ];
 
 export const getTypeDefinitions = () => {
@@ -500,15 +493,9 @@ export const getColumnConfig = ({
         return false;
       }
       const cell = params.data[eachCol?.id];
-      if (!cell) {
-        if (params.data && eachCol?.id) {
-          params.data[eachCol.id] = { cell_value: params?.newValue };
-        }
-        return true;
-      }
-      if ("cell_value" in cell) {
+      if (cell && "cell_value" in cell) {
         cell.cell_value = params?.newValue;
-      } else {
+      } else if (cell) {
         cell.cellValue = params?.newValue;
       }
       return true;
@@ -611,9 +598,8 @@ export const getColumnConfig = ({
     return {
       ...baseConfig,
       valueGetter: (v) => {
-        const pending = pendingValue(v?.data);
         const cell = v.data?.[eachCol.id];
-        const rawValue = pending !== undefined ? pending : cell?.cell_value;
+        const rawValue = cell?.cell_value;
         const date = parseDate(rawValue);
         return date;
       },
@@ -624,34 +610,16 @@ export const getColumnConfig = ({
           return false;
         }
 
-        const cell = params.data?.[eachCol.id];
-        const existing = cell?.cell_value ?? cell?.cellValue;
+        const cell = params.data[eachCol.id];
         // The editor always hands back a new Date, so AG Grid takes a cell that
         // was only opened for an edit. `false` says nothing changed: no
         // cellValueChanged, no write, and the stored text stays as it is.
-        if (sameDatetimeCell(existing, date)) {
+        if (sameDatetimeCell(cell?.cell_value ?? cell?.cellValue, date)) {
           return false;
         }
-        if (staged) {
-          const formatted = date ? format(date, DATETIME_CELL_FORMAT) : "";
-          useChangeSetStore.getState().addOp(dataset, {
-            op: "update_cell",
-            row_id: params.data?.row_id,
-            column_id: eachCol?.id,
-            value: formatted,
-            before: existing ?? null,
-          });
-          return false;
-        }
-        if (!cell) {
-          if (params.data && eachCol?.id) {
-            params.data[eachCol.id] = { cell_value: date };
-          }
-          return true;
-        }
-        if ("cell_value" in cell) {
+        if (cell && "cell_value" in cell) {
           cell.cell_value = date;
-        } else {
+        } else if (cell) {
           cell.cellValue = date;
         }
         return true;
@@ -778,10 +746,7 @@ export const columnActionMenuItems = (
     // "Edit Column Name" doesn't make sense for evaluation columns — the
     // name is derived from the eval template and is changed by editing
     // the eval itself.
-    if (
-      column?.originType !== "evaluation" &&
-      column?.originType !== "evaluation_reason"
-    ) {
+    if (column?.originType !== "evaluation") {
       extraMenuItems.push({
         name: "Edit Column Name",
         action: () => {
@@ -892,17 +857,6 @@ export const cellWriter = ({ versioned, queryClient, dataset }) => {
 
 const lastRetryNoticeEpisode = new Map();
 const lastExhaustedNoticeEpisode = new Map();
-const tempBlobUrlsByCell = new Map();
-
-const setCellTempBlobUrl = (key, file) => {
-  const prev = tempBlobUrlsByCell.get(key);
-  if (prev) {
-    URL.revokeObjectURL(prev);
-  }
-  const next = URL.createObjectURL(file);
-  tempBlobUrlsByCell.set(key, next);
-  return next;
-};
 
 const notifyCellWriteRetrying = (dataset, rateLimited, episode) => {
   const ds = String(dataset);
@@ -985,23 +939,9 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
       onPermanentError: (e) => {
         logger.error("Failed to update cell:", e);
         display.failed();
-        // Surface only structured server error fields (schema_mismatch,
-        // invalid type/URL/file, etc.); never surface generic client errors
-        // like Error("Network Error").
-        const candidate =
-          e?.result ??
-          e?.response?.data?.result ??
-          e?.response?.data?.message ??
-          e?.response?.data?.detail;
-        const rawReason =
-          typeof candidate === "string" && candidate.trim()
-            ? candidate.trim()
-            : "";
-        const reason = rawReason
-          ? /[.!?]$/.test(rawReason)
-            ? rawReason
-            : `${rawReason}.`
-          : "";
+        // A dataset set to reject answers which row and column broke its schema.
+        const reason =
+          e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
         enqueueSnackbar(
           `${reason || "Failed to update cell value."} Reverting to previous value.`,
           {
@@ -1043,16 +983,13 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         formData.append("column_id", columnId);
         formData.append("row_id", rowId);
         formData.append("new_value", newValue);
-        const blobKey = `${dataset}:${rowId}:${columnId}`;
         updateCellValue(
           formData,
           () => {
-            const tempUrl = setCellTempBlobUrl(blobKey, newValue);
+            const tempUrl = URL.createObjectURL(newValue);
             display.saved(tempUrl);
-            gridApi?.refreshServerSide?.({});
           },
           display,
-          newValue.name,
         );
       } else if (
         typeof newValue === "string" &&
@@ -1080,18 +1017,14 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
           date,
         );
       } else if (dataType === "document") {
-        const docValue =
-          typeof newValue === "string" && newValue.startsWith("data:")
-            ? withName(newValue, _fileName)
-            : newValue;
         updateCellValue(
-          { column_id: columnId, row_id: rowId, new_value: docValue },
+          { column_id: columnId, row_id: rowId, new_value: newValue },
           () => {
-            display.saved(docValue);
+            display.saved(newValue);
             gridApi?.refreshServerSide({});
           },
           display,
-          docValue,
+          newValue,
         );
       } else if (dataType === "integer") {
         const checked =

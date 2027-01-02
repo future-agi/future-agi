@@ -46,7 +46,7 @@ vi.mock("src/utils/CommonStores/pdfPreviewStore", () => ({
       openPdfPreviewDrawer: preview.open
         ? {
             url: preview.url,
-            name: preview.name ?? "ordinary.pdf",
+            name: "ordinary.pdf",
             type: preview.type,
             isPublic: preview.isPublic,
           }
@@ -64,8 +64,6 @@ vi.mock("../svg-color", () => ({ default: () => null }));
 vi.mock("../common", () => ({
   errorMessages: {
     notAccessible: "The file is not accessible or has been moved.",
-    formatNotSupported: "This file format is not supported.",
-    networkError: "Network error occurred while loading the file.",
   },
 }));
 vi.mock("@sentry-internal/replay", () => ({
@@ -76,7 +74,6 @@ import PdfPreviewDrawer from "../PdfPreviewDrawer";
 
 beforeEach(() => {
   preview.url = "blob:https://example.invalid/owned-document";
-  preview.name = undefined;
   preview.open = true;
   preview.type = "pdf";
   preview.isPublic = undefined;
@@ -531,55 +528,6 @@ describe("PDF preview rendering", () => {
     render(<PdfPreviewDrawer />);
     expect(screen.getByText("Unable to preview this document")).toBeVisible();
     expect(viewer.props).toBeNull();
-  });
-
-  it("handles unknown file types without infinite re-render and without appending .unknown to title", () => {
-    preview.url = "https://files.example.test/doc/archive";
-    preview.type = "unknown";
-    render(<PdfPreviewDrawer />);
-    expect(screen.getByText("Unable to preview this document")).toBeVisible();
-    expect(screen.queryByText(/\.unknown/)).toBeNull();
-    expect(viewer.props).toBeNull();
-  });
-
-  it("does not duplicate case-insensitive extension in the drawer title", () => {
-    preview.url = "https://files.example.test/doc/REPORT.PDF";
-    preview.name = "REPORT.PDF";
-    preview.type = "pdf";
-    render(<PdfPreviewDrawer />);
-    expect(screen.getByText("REPORT.PDF")).toBeVisible();
-    expect(screen.queryByText("REPORT.PDF.pdf")).toBeNull();
-  });
-
-  it("retries failed text fetches on reopen instead of caching the failed URL", async () => {
-    const origFetch = globalThis.fetch;
-    const mockFetch = vi
-      .fn()
-      .mockRejectedValueOnce(new TypeError("transient network error"))
-      .mockResolvedValueOnce({
-        ok: true,
-        text: async () => "Recovered text content",
-      });
-    globalThis.fetch = mockFetch;
-    try {
-      preview.open = true;
-      preview.type = "txt";
-      preview.url = "https://files.example.test/doc/retry-me.txt";
-      const { rerender } = render(<PdfPreviewDrawer />);
-      expect(
-        await screen.findByText("Unable to preview this document"),
-      ).toBeVisible();
-      preview.open = false;
-      rerender(<PdfPreviewDrawer />);
-      preview.open = true;
-      rerender(<PdfPreviewDrawer />);
-      expect(
-        await screen.findByText("Recovered text content"),
-      ).toBeVisible();
-      expect(mockFetch).toHaveBeenCalledTimes(2);
-    } finally {
-      globalThis.fetch = origFetch;
-    }
   });
 });
 

@@ -771,32 +771,23 @@ def delete_datasets(*, dataset_ids, organization):
     Returns:
         dict with deleted count and names or ServiceError
     """
-    from django.db import transaction
-
     from model_hub.models.develop_dataset import Dataset
-    from model_hub.signals import _cascade_soft_delete_dataset_experiments
 
-    with transaction.atomic():
-        datasets = Dataset.objects.filter(
-            id__in=dataset_ids,
-            deleted=False,
-            organization=organization,
+    datasets = Dataset.objects.filter(
+        id__in=dataset_ids,
+        deleted=False,
+        organization=organization,
+    )
+
+    found_ids = {str(d) for d in datasets.values_list("id", flat=True)}
+    missing_ids = [did for did in dataset_ids if did not in found_ids]
+    if missing_ids:
+        return ServiceError(
+            f"Datasets not found: {', '.join(missing_ids)}", "NOT_FOUND"
         )
-        dataset_list = list(datasets)
 
-        found_ids = {str(d.id) for d in dataset_list}
-        missing_ids = [did for did in dataset_ids if str(did) not in found_ids]
-        if missing_ids:
-            return ServiceError(
-                f"Datasets not found: {', '.join(str(did) for did in missing_ids)}",
-                "NOT_FOUND",
-            )
-
-        names = [d.name for d in dataset_list]
-        for ds in dataset_list:
-            _cascade_soft_delete_dataset_experiments(ds)
-
-        deleted = bulk_soft_delete(datasets)
+    names = list(datasets.values_list("name", flat=True))
+    deleted = bulk_soft_delete(datasets)
 
     return {"deleted": deleted, "names": names}
 

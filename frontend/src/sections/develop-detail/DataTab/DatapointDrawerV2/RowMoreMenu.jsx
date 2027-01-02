@@ -95,7 +95,6 @@ const RowMoreMenu = ({ items, canEdit }) => {
             "solar:inbox-in-linear",
             {
               key: "addToQueue",
-              write: true,
             },
           ),
           entry(
@@ -117,7 +116,7 @@ const RowMoreMenu = ({ items, canEdit }) => {
           entry("download", "Download row (JSON)", "solar:download-linear"),
           isSurfaceShown("dataset.versions") &&
             entry("history", "Open version history", "solar:history-linear"),
-          items.delete && canEdit ? <Divider key="d" /> : null,
+          items.delete ? <Divider key="d" /> : null,
           entry("delete", "Delete row", "solar:trash-bin-trash-linear", {
             write: true,
             danger: true,

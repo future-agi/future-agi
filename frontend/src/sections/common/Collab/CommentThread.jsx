@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Skeleton, Stack, Typography } from "@mui/material";
 import ErrorState from "src/sections/common/ux/ErrorState";
@@ -23,12 +23,9 @@ import {
   resolvedLine,
 } from "./commentModel";
 
-function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
+function Thread({ thread, data, mutations, runLabel }) {
   const [replying, setReplying] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
-  useEffect(() => {
-    if (readOnly) setReplying(false);
-  }, [readOnly]);
   const { root, replies } = thread;
   const me = data?.me ?? {};
   if (root.resolved && !unfolded)
@@ -55,7 +52,7 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
         >
           Show
         </ButtonBase>
-        {!readOnly && thread.can_resolve && (
+        {thread.can_resolve && (
           <ButtonBase
             onClick={() =>
               mutations.patch(root, { resolved: false }, "Thread reopened")
@@ -86,8 +83,7 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
         data={data}
         runLabel={runLabel}
         mutations={mutations}
-        readOnly={readOnly}
-        onReply={readOnly ? undefined : () => setReplying(true)}
+        onReply={() => setReplying(true)}
       />
       {replies.length > 0 && (
         <Stack gap={1} sx={{ mt: 1, pl: 3.75 }}>
@@ -98,7 +94,6 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
               thread={thread}
               data={data}
               mutations={mutations}
-              readOnly={readOnly}
             />
           ))}
         </Stack>
@@ -113,7 +108,7 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
           <Typography typography="s3" color="text.secondary">
             {resolvedLine(root, me.id)}
           </Typography>
-          {!readOnly && thread.can_resolve && (
+          {thread.can_resolve && (
             <ButtonBase
               onClick={() =>
                 mutations.patch(root, { resolved: false }, "Thread reopened")
@@ -129,7 +124,7 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
           </ButtonBase>
         </Stack>
       )}
-      {!readOnly && replying && (
+      {replying && (
         <Box sx={{ mt: 1, pl: 3.75 }}>
           <CommentComposer
             limits={data?.limits}
@@ -140,7 +135,6 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
             testId="comment-reply-composer"
             onCancel={() => setReplying(false)}
             onSubmit={async (body) => {
-              if (readOnly) return false;
               const ok = await mutations.post({ body, parent_id: root.id });
               if (ok) setReplying(false);
               return ok;
@@ -157,7 +151,6 @@ Thread.propTypes = {
   data: PropTypes.object,
   mutations: PropTypes.object.isRequired,
   runLabel: PropTypes.string,
-  readOnly: PropTypes.bool,
 };
 
 /**
@@ -181,7 +174,6 @@ const CommentThreads = ({
   stepOptions,
   emptyText = "No comments on this row yet. Comments are visible to people on this dataset.",
   showComposer = true,
-  readOnly = false,
   focusComposer = "",
   onComposerFocused,
   composerAnchorKey = "",
@@ -282,11 +274,10 @@ const CommentThreads = ({
             data={data}
             mutations={mutations}
             runLabel={t.run_label ?? runLabel}
-            readOnly={readOnly}
           />
         ))
       )}
-      {showComposer && !readOnly && data?.me?.perms?.view !== false && (
+      {showComposer && data?.me?.perms?.view !== false && (
         <Box
           sx={{
             position: "sticky",
@@ -325,7 +316,6 @@ CommentThreads.propTypes = {
   emptyText: PropTypes.string,
   composerAnchorKey: PropTypes.string,
   showComposer: PropTypes.bool,
-  readOnly: PropTypes.bool,
   focusComposer: PropTypes.string,
   onComposerFocused: PropTypes.func,
 };

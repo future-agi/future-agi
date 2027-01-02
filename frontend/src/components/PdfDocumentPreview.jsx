@@ -64,12 +64,7 @@ const areaTopInView = (viewport, area) => {
   return Math.max(0, first);
 };
 
-export default function PdfDocumentPreview({
-  fileUrl,
-  onLoad,
-  onError,
-  hideError = false,
-}) {
+export default function PdfDocumentPreview({ fileUrl, onLoad, onError }) {
   const container = useRef(null);
   const [width, setWidth] = useState(600);
   const [pages, setPages] = useState(0);
@@ -149,11 +144,7 @@ export default function PdfDocumentPreview({
         externalLinkTarget="_blank"
         externalLinkRel="noopener noreferrer nofollow"
         loading={<Typography role="status">Loading PDF…</Typography>}
-        error={
-          hideError ? null : (
-            <Typography role="alert">Failed to load Resource</Typography>
-          )
-        }
+        error={<Typography role="alert">Failed to load Resource</Typography>}
       >
         {pages > 0 && (
           <>
@@ -211,5 +202,4 @@ PdfDocumentPreview.propTypes = {
   fileUrl: PropTypes.string.isRequired,
   onLoad: PropTypes.func.isRequired,
   onError: PropTypes.func.isRequired,
-  hideError: PropTypes.bool,
 };

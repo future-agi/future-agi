@@ -327,11 +327,6 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
     (s) => s.views[datasetId]?.pendingSplitNames ?? null,
   );
   const hydrated = useRef(false);
-  const hydratedDatasetRef = useRef(datasetId);
-  if (hydratedDatasetRef.current !== datasetId) {
-    hydratedDatasetRef.current = datasetId;
-    hydrated.current = false;
-  }
   const splitsReady = Boolean(splits) || !searchParams.get("splits");
 
   // Only a split-name link needs the split catalog. Other filters must also

@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useParams } from "react-router";
 import { z } from "zod";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -35,9 +35,7 @@ const EditColumnType = () => {
   const [isAlert, setIsAlert] = React.useState(false);
   // The type the confirm is about (the form's pick when Update was pressed).
   const [pendingType, setPendingType] = React.useState(null);
-  const { dataset: paramDataset } = useParams();
-  const [searchParams] = useSearchParams();
-  const dataset = paramDataset || searchParams.get("datasetId");
+  const { dataset } = useParams();
   const defaultValues = {
     newColumnType: editColumnType?.dataType || "",
   };
@@ -57,7 +55,7 @@ const EditColumnType = () => {
     defaultValues,
     resolver: zodResolver(
       z.object({
-        newColumnType: z.string().min(1, "Column type is required"),
+        newColumnType: z.string().min(1, "Dataset name is required"),
       }),
     ),
   });
@@ -80,15 +78,7 @@ const EditColumnType = () => {
         endpoints.develop.updateColumnType(dataset, editColumnType.id),
         d,
       ),
-    onSuccess: (res, variables) => {
-      trackEvent(Events.editColumnTypeSuccessful, {
-        [PropertyName.columnType]: {
-          dataset: dataset,
-          columnId: editColumnType?.id,
-          old_column_type: editColumnType?.dataType,
-          new_column_type: variables?.new_column_type,
-        },
-      });
+    onSuccess: (res) => {
       // The server says what happened (how many values were emptied).
       enqueueSnackbar(
         res?.data?.result?.message || "Column type updated successfully",
@@ -125,6 +115,14 @@ const EditColumnType = () => {
         force_update: false,
       });
     }
+    trackEvent(Events.editColumnTypeSuccessful, {
+      [PropertyName.columnType]: {
+        dataset: dataset,
+        columnId: editColumnType.id,
+        old_column_type: data.newColumnType,
+        new_column_type: editColumnType.dataType,
+      },
+    });
   };
 
   const forceUpdate = (data) => {
@@ -263,22 +261,13 @@ const EditColumnType = () => {
       {isAlert && (
         <ConfirmDialog
           content={
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                data-testid="edit-column-type-confirm-text"
-              >
-                {confirmText}
-              </Typography>
-              {isError && (
-                <Alert severity="error">
-                  {error?.result?.message ||
-                    error?.message ||
-                    "Couldn't update the column type."}
-                </Alert>
-              )}
-            </Box>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              data-testid="edit-column-type-confirm-text"
+            >
+              {confirmText}
+            </Typography>
           }
           action={
             <LoadingButton

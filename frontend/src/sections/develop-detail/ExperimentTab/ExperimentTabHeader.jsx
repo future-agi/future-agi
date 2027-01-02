@@ -420,7 +420,6 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
         keywords: ["evals", "threshold", "pass"],
         icon: "solar:checklist-linear",
         run: () => setOpenRunEvaluation(true),
-        when: () => canEdit,
       },
     ],
     [
@@ -735,12 +734,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
                 : "Pass rules"
             }
             evalsAlert={noThreshold > 0}
-            evalsDisabled={!canEdit}
-            evalsDisabledReason={
-              gates.editReason ||
-              "Viewers can't edit evaluations. Ask a workspace admin for Member access."
-            }
-            onEvals={canEdit ? () => setOpenRunEvaluation(true) : undefined}
+            onEvals={() => setOpenRunEvaluation(true)}
             group={
               canGroup ? (
                 <GroupBySelect

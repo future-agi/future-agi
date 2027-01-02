@@ -574,13 +574,7 @@ const RowView = ({ grid, suppressed = false }) => {
     enabled: open && !traceOpen,
     full: url.full,
     setFull: url.setFull,
-    closeRow: () => {
-      if (editingId) {
-        setEditingId(null);
-        return;
-      }
-      url.closeRow();
-    },
+    closeRow: url.closeRow,
     goNext: () => {
       bumpJk();
       nav.goNext();
@@ -960,21 +954,12 @@ const RowView = ({ grid, suppressed = false }) => {
       ? {
           newExperiment: {
             onClick: actions.newExperiment,
-            disabled: isNew || access.can.run === false,
-            hint: isNew
-              ? NEW_HINT
-              : access.can.run === false
-                ? access.reason("run") ||
-                  "Your access to this dataset doesn't include Run"
-                : undefined,
+            disabled: isNew,
+            hint: isNew ? NEW_HINT : undefined,
           },
         }
       : {}),
-    duplicate: {
-      onClick: actions.duplicate,
-      disabled: isImported || pendingDelete,
-      hint: isImported ? NEW_HINT : undefined,
-    },
+    duplicate: { onClick: actions.duplicate },
     copyTo: {
       onClick: actions.selectInGrid,
       disabled: isNew,
@@ -982,10 +967,9 @@ const RowView = ({ grid, suppressed = false }) => {
     },
     // the interface contract §9 (M6): the row's JSON is a download of dataset content.
     download: downloadItem,
-    delete: { onClick: askDelete, disabled: pendingDelete || isImported },
+    delete: { onClick: askDelete, disabled: pendingDelete },
   };
   const menuItems = asOf ? asOfMenuItems : latestMenuItems;
-  const rowReady = Boolean(row) && !nav.notFound && !nav.isError;
 
   return (
     <>
@@ -1107,7 +1091,10 @@ const RowView = ({ grid, suppressed = false }) => {
               />
             ) : null,
             menu: row ? (
-              <RowHeaderMenu menuItems={menuItems} canEdit={canEdit} />
+              <RowHeaderMenu
+                menuItems={menuItems}
+                canEdit={!viewer && gate.annotate}
+              />
             ) : null,
             line2: row ? (
               <RowHeaderLine2
@@ -1150,14 +1137,13 @@ const RowView = ({ grid, suppressed = false }) => {
           }}
         >
           {/* the interface contract: Cmd/Ctrl+F finds in this row; `/` keeps Find field. */}
-          {open && rowReady && (!KindBody || hasKindContent) ? (
+          {open && row && (!KindBody || hasKindContent) ? (
             <FindBar
               scope='[data-testid="row-panel"]'
               label="Find in this row"
             />
           ) : null}
           {open &&
-            rowReady &&
             KindBody &&
             (hasKindContent ? (
               <KindBody datasetId={datasetId} rowId={rowId} row={row} />
@@ -1166,7 +1152,7 @@ const RowView = ({ grid, suppressed = false }) => {
                 No source recorded for this row
               </Box>
             ))}
-          {open && rowReady && !KindBody && rowTab === "raw" && (
+          {open && !KindBody && rowTab === "raw" && row && (
             <>
               {asOf && (
                 <RowBanner icon="solar:lock-linear" testId="row-banner-asof">
@@ -1176,7 +1162,7 @@ const RowView = ({ grid, suppressed = false }) => {
               <RowRawTab model={model} rowJson={rowJson} />
             </>
           )}
-          {open && (!rowReady || (!KindBody && rowTab !== "raw")) && (
+          {open && !KindBody && rowTab !== "raw" && (
             <RowViewBody
               datasetId={datasetId}
               rowId={rowId}

@@ -376,24 +376,6 @@ export function formatBlocker(format, roles) {
 }
 
 /**
- * Parquet schemas require unique leaf column names. Keep the first column's
- * label verbatim and suffix any duplicate labels (`name_2`, `name_3`, ...).
- */
-export function dedupeParquetColumns(columns) {
-  const seen = new Set();
-  return (columns ?? []).map((col) => {
-    const base =
-      String(col?.label ?? col?.key ?? "column").trim() || "column";
-    let label = base;
-    for (let n = 2; seen.has(label); n += 1) {
-      label = `${base}_${n}`;
-    }
-    seen.add(label);
-    return { ...col, label };
-  });
-}
-
-/**
  * The file for one format: `{data, mime, name}`. `data` is text, or bytes
  * for Parquet. CSV writes the cell text (`flatRows`) of `csvColumns`; Parquet
  * the typed values (`typedRows`) of `flat`. A dataset file is read by programs
@@ -440,7 +422,7 @@ export function datasetFile({
       data = toJsonl(records);
       break;
     case "parquet":
-      data = toParquet(typedRows ?? flatRows, dedupeParquetColumns(flat));
+      data = toParquet(typedRows ?? flatRows, flat);
       break;
     case "openai_ft":
       data = toOpenAiFineTune(messageRows(), messageRoles);

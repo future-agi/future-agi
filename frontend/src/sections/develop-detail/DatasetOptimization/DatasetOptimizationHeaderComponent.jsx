@@ -184,12 +184,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
 
   const queryClient = useQueryClient();
   const handleStopSuccess = () => {
-    queryClient.invalidateQueries({
-      queryKey: ["dataset-optimization-details"],
-    });
-    queryClient.invalidateQueries({
-      queryKey: ["dataset-optimization-runs"],
-    });
+    queryClient.invalidateQueries(["dataset-optimization-details"]);
   };
 
   const handleRerunOptimization = () => {
@@ -236,7 +231,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
           <Typography variant="m3" fontWeight="fontWeightSemiBold">
             {optimiserName}
           </Typography>
-          {status ? <CallStatus value={status} /> : null}
+          <CallStatus value={status ?? "completed"} />
         </Box>
 
         <ShowComponent condition={!!startTime && !!formattedStartTime}>

@@ -27,7 +27,6 @@ import { getFileIcon } from "src/sections/knowledge-base/sheet-view/icons";
 import { errorMessages } from "./common";
 
 const TEXT_PREVIEW_TYPES = new Set(["txt", "text", "md"]);
-const OFFICE_PREVIEW_TYPES = new Set(["doc", "docx", "rtf"]);
 const IMAGE_PREVIEW_TYPES = new Set([
   "png",
   "jpg",
@@ -36,12 +35,6 @@ const IMAGE_PREVIEW_TYPES = new Set([
   "gif",
   "svg",
   "bmp",
-]);
-const SUPPORTED_PREVIEW_TYPES = new Set([
-  "pdf",
-  ...TEXT_PREVIEW_TYPES,
-  ...OFFICE_PREVIEW_TYPES,
-  ...IMAGE_PREVIEW_TYPES,
 ]);
 
 const saveFile = (href, name) => {
@@ -100,49 +93,26 @@ const PdfPreviewDrawer = () => {
   };
 
   useEffect(() => {
-    if (!isOpen) {
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
     if (!fileUrl) {
       setLoading(false);
-      setError(
-        errorMessages.notAccessible ||
-          "The file is not accessible or has been moved.",
-      );
+      if (isOpen) setError(errorMessages.notAccessible);
       return;
     }
 
-    const lowerType = type?.toLowerCase();
-    if (!SUPPORTED_PREVIEW_TYPES.has(lowerType)) {
+    if (fetchedUrlsRef.current === fileUrl) {
       setLoading(false);
-      setError(
-        errorMessages.formatNotSupported ||
-          "This file format is not supported.",
-      );
       return;
     }
 
-    if (
-      TEXT_PREVIEW_TYPES.has(lowerType) &&
-      fetchedUrlsRef.current === fileUrl
-    ) {
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
+    setLoading(true);
     setError(null);
 
+    const lowerType = type?.toLowerCase();
     if (TEXT_PREVIEW_TYPES.has(lowerType)) {
-      setLoading(true);
-      setTextContent("");
+      fetchedUrlsRef.current = fileUrl;
       fetchTextContent(fileUrl);
-    } else if (lowerType === "pdf" || IMAGE_PREVIEW_TYPES.has(lowerType)) {
-      // Wait for PdfDocumentPreview or image onLoad / onError to clear loading state.
-      setLoading(true);
+    } else if (IMAGE_PREVIEW_TYPES.has(lowerType)) {
+      // Wait for image onLoad / onError to clear loading state.
     } else {
       setLoading(false);
     }
@@ -159,23 +129,16 @@ const PdfPreviewDrawer = () => {
     try {
       const response = await fetch(targetUrl);
       if (!response.ok) {
-        setError(
-          errorMessages.notAccessible ||
-            "The file is not accessible or has been moved.",
-        );
+        setError(errorMessages.notAccessible);
         setLoading(false);
         return;
       }
       const text = await response.text();
-      fetchedUrlsRef.current = targetUrl;
       setTextContent(text);
       setLoading(false);
     } catch (err) {
       logger.error("Failed to fetch text:", err);
-      setError(
-        errorMessages.networkError ||
-          "Network error occurred while loading the file.",
-      );
+      setError(errorMessages.networkError);
       setLoading(false);
     }
   };
@@ -192,11 +155,10 @@ const PdfPreviewDrawer = () => {
             <PdfDocumentPreview
               key={fileUrl}
               fileUrl={fileUrl}
-              hideError
               onLoad={() => setLoading(false)}
               onError={() => {
                 setLoading(false);
-                setError(errorMessages.generic || "Failed to load Resource");
+                setError("Failed to load Resource");
               }}
             />
           </Box>
@@ -364,21 +326,10 @@ const PdfPreviewDrawer = () => {
         );
 
       default:
+        setError(errorMessages.formatNotSupported);
         return null;
     }
   };
-
-  const normalizedType =
-    typeof type === "string" &&
-    type.trim() &&
-    type.trim().toLowerCase() !== "unknown"
-      ? type.trim().toLowerCase()
-      : "";
-  const drawerTitle = !name
-    ? "File Preview"
-    : normalizedType && !name.toLowerCase().endsWith(`.${normalizedType}`)
-      ? `${name}.${normalizedType}`
-      : name;
 
   return (
     <Drawer
@@ -436,7 +387,9 @@ const PdfPreviewDrawer = () => {
               noWrap
               sx={{ flex: 1, mr: 2 }}
             >
-              {drawerTitle}
+              {`${name || "File Preview"}${
+                name && !name.endsWith(type) ? `.${type}` : ""
+              }`}
             </Typography>
           </Box>
 
@@ -531,9 +484,8 @@ const PdfPreviewDrawer = () => {
                   </Typography>
 
                   <Typography variant="s1" fontWeight="fontWeightRegular">
-                    {typeof error === "string" && error.trim()
-                      ? error
-                      : "We couldn’t load the document preview. The file may be unsupported, unavailable, or temporarily inaccessible."}
+                    We couldn’t load the document preview. The file may be
+                    unsupported, unavailable, or temporarily inaccessible.
                   </Typography>
                 </Stack>
               </Stack>

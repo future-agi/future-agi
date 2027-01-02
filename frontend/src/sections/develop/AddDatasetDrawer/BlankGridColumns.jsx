@@ -10,8 +10,6 @@ import {
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 
-const COLUMN_NAME_MAX = 255;
-
 const TYPES = [
   ["text", "Text"],
   ["integer", "Integer"],
@@ -20,9 +18,6 @@ const TYPES = [
   ["json", "JSON"],
   ["array", "Array"],
   ["datetime", "Datetime"],
-  ["document", "Document"],
-  ["image", "Image"],
-  ["audio", "Audio"],
 ];
 
 export default function BlankGridColumns({ columns, setColumns, roles }) {
@@ -40,11 +35,9 @@ export default function BlankGridColumns({ columns, setColumns, roles }) {
       </Typography>
       <Box sx={{ display: "grid", gap: 1 }}>
         {columns.map((column, index) => {
-          const trimmed = column.name.trim();
           const invalid =
             !names[index] ||
             names.filter((name) => name === names[index]).length > 1;
-          const tooLong = trimmed.length > COLUMN_NAME_MAX;
           return (
             <Box
               key={index}
@@ -65,15 +58,11 @@ export default function BlankGridColumns({ columns, setColumns, roles }) {
                 onChange={(event) => patch(index, { name: event.target.value })}
                 inputProps={{
                   "aria-label": `Column ${index + 1} name`,
-                  maxLength: COLUMN_NAME_MAX,
+                  maxLength: 2000,
                 }}
-                error={invalid || tooLong}
+                error={invalid}
                 helperText={
-                  invalid
-                    ? "Use a unique, non-empty name"
-                    : tooLong
-                      ? `Keep column names under ${COLUMN_NAME_MAX} characters`
-                      : undefined
+                  invalid ? "Use a unique, non-empty name" : undefined
                 }
                 sx={{ gridColumn: { xs: "1 / -1", sm: "auto" }, minWidth: 0 }}
               />

@@ -12,7 +12,7 @@ import React, { useMemo, useState } from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
-const DatasetSelectDropDownContent = React.forwardRef(
+const DatasetSelectDropDown = React.forwardRef(
   (
     {
       open,
@@ -47,21 +47,16 @@ const DatasetSelectDropDownContent = React.forwardRef(
       [list],
     );
 
-    const handleClose = () => {
-      setSearchText("");
-      onClose?.();
-    };
-
     const handleSelect = (value) => {
-      onSelect?.(value);
-      handleClose();
+      onSelect(value);
+      onClose();
     };
 
     return (
       <Popover
         open={open}
         anchorEl={ref?.current}
-        onClose={handleClose}
+        onClose={onClose}
         anchorOrigin={{
           vertical: "bottom",
           horizontal: "right",
@@ -108,6 +103,7 @@ const DatasetSelectDropDownContent = React.forwardRef(
                   flexDirection: "column",
                   alignItems: "center",
                   gap: 1,
+                  height: "30px",
                 }}
               >
                 <CircularProgress size={20} />
@@ -140,7 +136,9 @@ const DatasetSelectDropDownContent = React.forwardRef(
   },
 );
 
-const selectDropDownPropTypes = {
+DatasetSelectDropDown.displayName = "DatasetSelectDropDown";
+
+DatasetSelectDropDown.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   multiple: PropTypes.bool,
@@ -149,17 +147,5 @@ const selectDropDownPropTypes = {
   searchPlaceholder: PropTypes.string,
   labelText: PropTypes.string,
 };
-
-DatasetSelectDropDownContent.displayName = "DatasetSelectDropDownContent";
-DatasetSelectDropDownContent.propTypes = selectDropDownPropTypes;
-
-const DatasetSelectDropDown = React.forwardRef((props, ref) => {
-  if (!props.open) return null;
-  return <DatasetSelectDropDownContent ref={ref} {...props} />;
-});
-
-DatasetSelectDropDown.displayName = "DatasetSelectDropDown";
-
-DatasetSelectDropDown.propTypes = selectDropDownPropTypes;
 
 export default DatasetSelectDropDown;

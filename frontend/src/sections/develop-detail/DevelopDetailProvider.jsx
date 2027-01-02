@@ -9,7 +9,6 @@ import {
   parseVersionParam,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
-import { rowViewKeys } from "src/api/develop/row-view";
 import { withLiveGridApi } from "src/utils/gridApi";
 
 const DevelopDetailProvider = ({ children }) => {
@@ -31,9 +30,6 @@ const DevelopDetailProvider = ({ children }) => {
     queryClient.invalidateQueries({
       queryKey: ["dataset-detail-average", dataset],
     });
-    if (dataset) {
-      queryClient.invalidateQueries({ queryKey: rowViewKeys.all(dataset) });
-    }
     // refetch() ignores `enabled: false`. Under a `?version=` link it would
     // read live rows, so it waits until the cached N1 list holds the version
     // (as versionedQueryOptions resolves it); resolving or unavailable skip.

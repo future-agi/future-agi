@@ -1090,16 +1090,9 @@ class TestOptimizerSettingLimits:
         ],
     )
     def test_create_accepts_values_in_range(
-        self,
-        auth_client,
-        output_column,
-        started_workflows,
-        algorithm,
-        config,
-        django_capture_on_commit_callbacks,
+        self, auth_client, output_column, started_workflows, algorithm, config
     ):
-        with django_capture_on_commit_callbacks(execute=True):
-            response = self._create(auth_client, output_column, algorithm, config)
+        response = self._create(auth_client, output_column, algorithm, config)
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         run = OptimizeDataset.objects.get(name="Limited optimization")

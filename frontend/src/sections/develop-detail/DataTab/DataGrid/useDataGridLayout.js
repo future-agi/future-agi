@@ -112,14 +112,9 @@ export default function useDataGridLayout(
   datasetId,
   { commands = true, enabled = true } = {},
 ) {
-  const tableQ = useQuery(
+  const { data } = useQuery(
     getDatasetQueryOptions(datasetId, 0, [], [], "", { enabled: false }),
   );
-  const avgQ = useQuery({
-    queryKey: ["dataset-detail-average", datasetId],
-    queryFn: () => null,
-    enabled: false,
-  });
   const splitsShown = isSurfaceShown("dataset.splits");
   const { data: splitData } = useDatasetSplits(datasetId, {
     enabled:
@@ -127,20 +122,10 @@ export default function useDataGridLayout(
       splitsShown &&
       isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
   });
-  const tableConfig = tableQ.data?.data?.result?.column_config;
-  const avgConfig =
-    avgQ.data?.data?.result?.column_config ??
-    avgQ.data?.data?.result?.columnConfig;
-  // Prefer whichever cached column_config is fresher so a newly added column
-  // enters the layout catalog before `system:source` immediately (no reload).
-  const config =
-    avgConfig?.length &&
-    (!tableConfig?.length || avgQ.dataUpdatedAt >= tableQ.dataUpdatedAt)
-      ? avgConfig
-      : tableConfig;
+  const config = data?.data?.result?.column_config;
   // The split list can be in the cache from another reader.
   const hasSplits = splitsShown && (splitData?.splits?.length ?? 0) > 0;
-  const hasTags = datasetHasTags(tableQ.data?.data?.result?.metadata);
+  const hasTags = datasetHasTags(data?.data?.result?.metadata);
   const commentsOffered = rowCommentsOffered();
   const assigningOffered = rowAssigningOffered();
   const columns = useMemo(

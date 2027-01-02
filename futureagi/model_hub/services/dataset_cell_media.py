@@ -21,7 +21,7 @@ from tfc.utils.storage import (
 
 logger = structlog.get_logger(__name__)
 
-BUCKET = UPLOAD_BUCKET_NAME
+BUCKET = "fi-customer-data-dev"
 MEDIA_TYPES = frozenset(
     {
         DataTypeChoices.DOCUMENT.value,
@@ -53,31 +53,20 @@ def _infos(existing):
 def _record_upload(uploaded, url, bucket, key):
     """Note an object this write created; never a pass-through URL.
 
-    The media uploaders hand an existing own-bucket URL back unchanged, and
-    may append a detected file extension when ``key`` carried none. Only a
-    returned URL ending in ``/{key}`` or ``/{key}.<ext>`` counts as new.
+    The image uploader hands an existing own-bucket URL back unchanged, so a
+    returned URL only counts as new when it ends with the key generated for
+    this write.
     """
-    if uploaded is None or not isinstance(url, str):
-        return
-    if url.endswith(f"/{key}"):
+    if uploaded is not None and isinstance(url, str) and url.endswith(f"/{key}"):
         uploaded.append((bucket, key))
-        return
-    prefix = f"/{key}."
-    idx = url.rfind(prefix)
-    if idx != -1:
-        ext = url[idx + len(prefix) :]
-        if ext and "/" not in ext and "?" not in ext and "#" not in ext:
-            uploaded.append((bucket, f"{key}.{ext}"))
 
 
 def store_document(
     value, dataset_id, name, existing_infos=None, upload=None, uploaded=None
 ):
     key = f"documents/{dataset_id}/{uuid.uuid4()}"
-    url = (upload or upload_document_to_s3)(
-        value, bucket_name=UPLOAD_BUCKET_NAME, object_key=key
-    )
-    _record_upload(uploaded, url, UPLOAD_BUCKET_NAME, key)
+    url = (upload or upload_document_to_s3)(value, bucket_name=BUCKET, object_key=key)
+    _record_upload(uploaded, url, BUCKET, key)
     infos = _infos(existing_infos)
     infos["document_url"] = url
     infos["document_name"] = (name or "")[:400]
@@ -86,9 +75,7 @@ def store_document(
 
 def store_image(value, dataset_id, upload=None, uploaded=None):
     key = f"images/{dataset_id}/{uuid.uuid4()}"
-    url = (upload or upload_image_to_s3)(
-        value, bucket_name=UPLOAD_BUCKET_NAME, object_key=key
-    )
+    url = (upload or upload_image_to_s3)(value, bucket_name=BUCKET, object_key=key)
     # The image uploader always writes to the upload bucket.
     _record_upload(uploaded, url, UPLOAD_BUCKET_NAME, key)
     return url, {}
@@ -105,11 +92,11 @@ def store_audio(
     key = f"audio/{dataset_id}/{uuid.uuid4()}"
     url, _duration = (upload or upload_audio_to_s3_duration)(
         value,
-        bucket_name=UPLOAD_BUCKET_NAME,
+        bucket_name=BUCKET,
         object_key=key,
         duration_seconds=duration_seconds,
     )
-    _record_upload(uploaded, url, UPLOAD_BUCKET_NAME, key)
+    _record_upload(uploaded, url, BUCKET, key)
     infos = _infos(existing_infos)
     infos["audio_url"] = url
     return url, infos

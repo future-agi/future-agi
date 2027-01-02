@@ -5,7 +5,7 @@ Following the same patterns as simulate.views.agent_prompt_optimiser.
 """
 
 import structlog
-from django.db import DatabaseError, close_old_connections, transaction
+from django.db import transaction
 from django.db.models import Avg, Count, Q
 from django.http import Http404
 from django.utils import timezone
@@ -85,75 +85,6 @@ def _request_workspace_filter(request, field_name="column__dataset__workspace"):
         query |= Q(**{f"{field_name}__isnull": True})
         return query
     return Q(**{field_name: workspace})
-
-
-def _mark_pending_dispatch_failed(run_id, error_message: str) -> bool:
-    """Conditionally transition a still-PENDING run and its PENDING steps to FAILED.
-
-    Using a conditional ``status=PENDING`` update ensures a lost ack after
-    Temporal accepted the workflow never clobbers a worker that already moved
-    the run to RUNNING or COMPLETED.
-    """
-    now = timezone.now()
-    with transaction.atomic():
-        updated = OptimizeDataset.no_workspace_objects.filter(
-            id=run_id,
-            status=OptimizeDataset.StatusType.PENDING,
-            deleted=False,
-        ).update(
-            status=OptimizeDataset.StatusType.FAILED,
-            error_message=error_message,
-            updated_at=now,
-        )
-        if updated:
-            DatasetOptimizationStep.no_workspace_objects.filter(
-                optimization_run_id=run_id,
-                status=DatasetOptimizationStep.Status.PENDING,
-                deleted=False,
-            ).update(
-                status=DatasetOptimizationStep.Status.FAILED,
-                updated_at=now,
-            )
-    return bool(updated)
-
-
-def _mark_pending_dispatch_failed_with_retry(
-    run_id,
-    run_id_str: str,
-    error_message: str,
-    *,
-    max_attempts: int = 3,
-) -> tuple[bool, bool]:
-    """Retry conditional PENDING -> FAILED cleanup on transient DB errors.
-
-    Returns ``(marked_failed, cleanup_ok)``. Never raises so ``on_commit``
-    callbacks cannot drop unhandled exceptions.
-    """
-    for attempt in range(1, max_attempts + 1):
-        try:
-            return _mark_pending_dispatch_failed(run_id, error_message), True
-        except Exception:
-            if attempt < max_attempts:
-                logger.warning(
-                    "dataset_optimization_mark_failed_retry",
-                    optimization_id=run_id_str,
-                    attempt=attempt,
-                    max_attempts=max_attempts,
-                )
-                try:
-                    close_old_connections()
-                except (DatabaseError, OSError):
-                    logger.warning(
-                        "dataset_optimization_close_old_connections_failed",
-                        optimization_id=run_id_str,
-                    )
-            else:
-                logger.exception(
-                    "dataset_optimization_mark_failed_error",
-                    optimization_id=run_id_str,
-                    attempts=max_attempts,
-                )
-    return False, False
 
 
 def _pointless_run_reason(validated_data) -> str | None:
@@ -302,9 +233,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         queryset = queryset.filter(optimizer_algorithm__isnull=False)
 
         if self.action == "list":
-            queryset = queryset.annotate(
-                trial_count=Count("trials", filter=Q(trials__deleted=False))
-            )
+            queryset = queryset.annotate(trial_count=Count("trials"))
 
         return queryset
 
@@ -374,6 +303,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(f"Error listing DatasetOptimizationRuns: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
         try:
             # The API receives the model as top-level `optimizer_model_id`;
@@ -402,88 +332,31 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             ):
                 return self._gm.bad_request(reason)
 
-            with transaction.atomic():
-                self.perform_create(serializer)
-                run_instance = serializer.instance
-                if not isinstance(run_instance, OptimizeDataset):
-                    raise RuntimeError("Optimization serializer did not create a run.")
+            self.perform_create(serializer)
+            run_instance = serializer.instance
 
-                # Create optimization steps inside the same transaction so the
-                # worker sees both the run and its steps once committed.
-                create_dataset_optimization_steps(str(run_instance.id))
+            # Create optimization steps
+            create_dataset_optimization_steps(str(run_instance.id))
 
-            run_id = run_instance.id
-            run_id_str = str(run_id)
-            error_message = get_error_message("FAILED_TO_OPTIMISE_PROMPT")
-
-            # If an outer transaction is still open (either ATOMIC_REQUESTS or
-            # an enclosing transaction.atomic() block), defer workflow dispatch
-            # until commit so rollbacks never launch Temporal workflows and
-            # workers never race ahead of uncommitted DB state.
-            if transaction.get_connection().in_atomic_block:
-
-                def _dispatch_after_commit(
-                    opt_id_str: str = run_id_str,
-                    opt_id=run_id,
-                    fail_msg: str = error_message,
-                ) -> None:
-                    try:
-                        from tfc.temporal.dataset_optimization.client import (
-                            start_dataset_optimization_workflow,
-                        )
-
-                        start_dataset_optimization_workflow(opt_id_str)
-                    except Exception:
-                        logger.exception(
-                            "dataset_optimization_workflow_start_failed",
-                            optimization_id=opt_id_str,
-                        )
-                        _mark_pending_dispatch_failed_with_retry(
-                            opt_id, opt_id_str, fail_msg
-                        )
-
-                transaction.on_commit(_dispatch_after_commit)
-                return Response(
-                    serializer.data,
-                    status=status.HTTP_201_CREATED,
-                )
-
-            # Start the Temporal workflow outside the transaction so the worker
-            # cannot race ahead of an uncommitted DB transaction.
+            # Start the Temporal workflow
             try:
                 from tfc.temporal.dataset_optimization.client import (
                     start_dataset_optimization_workflow,
                 )
 
-                start_dataset_optimization_workflow(run_id_str)
-            except Exception:
+                start_dataset_optimization_workflow(str(run_instance.id))
+            except Exception as e:
                 logger.exception(
                     "dataset_optimization_workflow_start_failed",
-                    optimization_id=run_id_str,
+                    optimization_id=str(run_instance.id),
+                    error=str(e),
                 )
-                marked_failed, cleanup_ok = _mark_pending_dispatch_failed_with_retry(
-                    run_id, run_id_str, error_message
+                # Mark run as failed
+                run_instance.mark_as_failed(
+                    error_message=get_error_message("FAILED_TO_OPTIMISE_PROMPT")
                 )
-                if (
-                    cleanup_ok
-                    and not marked_failed
-                    and OptimizeDataset.no_workspace_objects.filter(
-                        id=run_id,
-                        status__in=[
-                            OptimizeDataset.StatusType.RUNNING,
-                            OptimizeDataset.StatusType.COMPLETED,
-                        ],
-                        deleted=False,
-                    ).exists()
-                ):
-                    return Response(
-                        serializer.data,
-                        status=status.HTTP_201_CREATED,
-                    )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    error_message,
-                    code="service_unavailable",
+                return self._gm.bad_request(
+                    get_error_message("FAILED_TO_OPTIMISE_PROMPT")
                 )
 
             return Response(

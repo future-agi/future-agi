@@ -11,10 +11,6 @@ const EmptyCard = ({
   tab,
   setCurrentTab,
   action,
-  actionLabel,
-  targetTab = "data",
-  showAction,
-  requireEditPermission = true,
   datasetId,
   icon = "",
   title = "",
@@ -22,14 +18,10 @@ const EmptyCard = ({
 }) => {
   const theme = useTheme();
   const handleAddEvaluation = () => {
-    if (targetTab) {
-      setCurrentTab?.(targetTab);
-    }
-    action?.();
+    setCurrentTab(tab == "annotation" ? "annotations" : "data");
+    action();
   };
   const { role } = useAuthContext();
-  const shouldShowAction =
-    showAction !== undefined ? showAction : !datasetId;
 
   // Swap to dark variant if available
   const resolvedIcon =
@@ -44,22 +36,19 @@ const EmptyCard = ({
       description={description}
       sx={{ width: "100%" }}
       action={
-        shouldShowAction ? (
+        !datasetId ? (
           <LoadingButton
             size="small"
             variant="contained"
             color="primary"
             type="submit"
             onClick={handleAddEvaluation}
-            disabled={
-              requireEditPermission &&
-              !RolePermission.DATASETS[PERMISSIONS.UPDATE][role]
-            }
+            disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
             startIcon={
               <Iconify icon="solar:add-linear" width="14px" height="14px" />
             }
           >
-            {actionLabel || `Add ${tab}`}
+            Add {tab}
           </LoadingButton>
         ) : undefined
       }
@@ -70,12 +59,8 @@ const EmptyCard = ({
 EmptyCard.propTypes = {
   datasetId: PropTypes.any,
   tab: PropTypes.string,
-  setCurrentTab: PropTypes.func,
+  setCurrentTab: PropTypes.func.isRequired,
   action: PropTypes.func,
-  actionLabel: PropTypes.string,
-  targetTab: PropTypes.string,
-  showAction: PropTypes.bool,
-  requireEditPermission: PropTypes.bool,
   icon: PropTypes.string,
   title: PropTypes.string,
   description: PropTypes.string,

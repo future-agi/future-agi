@@ -1,17 +1,6 @@
-import React, { useContext, useMemo, useState } from "react";
-import { QueryClientContext } from "@tanstack/react-query";
+import React, { useMemo, useState } from "react";
 import { endpoints } from "src/utils/axios";
-import {
-  isDevelopEndpointOffered,
-  resolveDevelopDatasetAccess,
-} from "src/sections/develop-detail/DataTab/dataAccessGate";
-import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
-import {
-  PERMISSIONS,
-  RolePermission,
-  viewerCant,
-} from "src/utils/rolePermissionMapping";
-import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -90,48 +79,11 @@ Row.propTypes = {
 // launch build has no Splits filter until a lane ships them.
 const SplitFilterButton = (props) =>
   isSurfaceShown("dataset.splits") ? (
-    <SplitFilterButtonAccess {...props} />
+    <SplitFilterButtonInner {...props} />
   ) : null;
 
-const SplitFilterButtonWithAccess = ({ datasetId, disabled }) => {
-  const access = resolveDevelopDatasetAccess(
-    useDatasetAccess(datasetId),
-    Boolean(endpoints?.develop?.datasetAccess),
-  );
-  return (
-    <SplitFilterButtonInner
-      datasetId={datasetId}
-      disabled={disabled}
-      access={access}
-    />
-  );
-};
-
-SplitFilterButtonWithAccess.propTypes = {
-  datasetId: PropTypes.string.isRequired,
-  disabled: PropTypes.bool,
-};
-
-const SplitFilterButtonAccess = (props) => {
-  const hasQueryClient = Boolean(useContext(QueryClientContext));
-  return hasQueryClient ? (
-    <SplitFilterButtonWithAccess {...props} />
-  ) : (
-    <SplitFilterButtonInner {...props} access={null} />
-  );
-};
-
-const SplitFilterButtonInner = ({ datasetId, disabled, access }) => {
+const SplitFilterButtonInner = ({ datasetId, disabled }) => {
   const theme = useTheme();
-  const { role } = useSafeAuthContext();
-  const roleCanEdit =
-    !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const aclCanEdit = access?.can?.edit === true;
-  const canManageSplits = roleCanEdit && aclCanEdit;
-  const manageDenyReason = !roleCanEdit
-    ? viewerCant("manage splits")
-    : access?.reason?.("edit") ||
-      "Your access to this dataset doesn't include Edit.";
   const [anchor, setAnchor] = useState(null);
   const [query, setQuery] = useState("");
   const { data, isPending, isError, isFetching, refetch } =
@@ -141,13 +93,13 @@ const SplitFilterButtonInner = ({ datasetId, disabled, access }) => {
   const catalogUnavailable = isPending || isError;
   const { splitIds, setSplitIds } = useDataGridView(datasetId);
   const openManage = useManageSplitsStore((s) => s.setOpen);
-  const splits = data?.splits ?? [];
   const active = splitIds.length > 0;
 
   const shown = useMemo(() => {
+    const splits = data?.splits ?? [];
     const q = query.trim().toLowerCase();
     return q ? splits.filter((s) => s.name.toLowerCase().includes(q)) : splits;
-  }, [splits, query]);
+  }, [data?.splits, query]);
 
   const toggle = (id) =>
     setSplitIds(
@@ -281,23 +233,17 @@ const SplitFilterButtonInner = ({ datasetId, disabled, access }) => {
             pb: 0.25,
           }}
         >
-          <CustomTooltip show={!canManageSplits} title={manageDenyReason}>
-            <span>
-              <Button
-                size="small"
-                disabled={!canManageSplits}
-                startIcon={<Iconify icon="solar:settings-linear" width={14} />}
-                onClick={() => {
-                  if (!canManageSplits) return;
-                  setAnchor(null);
-                  openManage(true);
-                }}
-                sx={{ typography: "s2", color: "text.secondary" }}
-              >
-                Manage splits…
-              </Button>
-            </span>
-          </CustomTooltip>
+          <Button
+            size="small"
+            startIcon={<Iconify icon="solar:settings-linear" width={14} />}
+            onClick={() => {
+              setAnchor(null);
+              openManage(true);
+            }}
+            sx={{ typography: "s2", color: "text.secondary" }}
+          >
+            Manage splits…
+          </Button>
           {active && (
             <Button
               size="small"
@@ -316,7 +262,6 @@ const SplitFilterButtonInner = ({ datasetId, disabled, access }) => {
 SplitFilterButtonInner.propTypes = {
   datasetId: PropTypes.string.isRequired,
   disabled: PropTypes.bool,
-  access: PropTypes.object,
 };
 
 SplitFilterButton.propTypes = SplitFilterButtonInner.propTypes;

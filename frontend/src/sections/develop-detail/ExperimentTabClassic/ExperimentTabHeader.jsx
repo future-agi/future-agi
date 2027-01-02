@@ -3,7 +3,7 @@ import { visuallyHidden } from "@mui/utils";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useAuthContext } from "src/auth/hooks";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { ShowComponent } from "src/components/show";
@@ -39,22 +39,6 @@ const ExperimentTabHeader = ({
   const { role } = useAuthContext();
   const compareReasonId = useId();
 
-  useEffect(() => {
-    return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
-    };
-  }, []);
-
-  const scheduleRefresh = () => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-    }
-    timeoutRef.current = setTimeout(refreshGrid, 500);
-  };
-
   const handleButtonClick = (action) => {
     if (action === "Re-Run") {
       trackEvent(Events.expRowReRunClick);
@@ -85,11 +69,11 @@ const ExperimentTabHeader = ({
         variant: "success",
       });
       closeDialog();
-      scheduleRefresh();
+      timeoutRef.current = setTimeout(refreshGrid, 500);
     },
     onError: (error) => {
       handleExperimentRerunError(error);
-      scheduleRefresh();
+      timeoutRef.current = setTimeout(refreshGrid, 500);
       logger.error("Re-run error:", error);
     },
   });
@@ -162,7 +146,7 @@ const ExperimentTabHeader = ({
         justifyContent: "space-between",
         paddingY: 1,
         paddingX: 1,
-        paddingBottom: 0,
+        paddingBottom: -1,
         [t.breakpoints.down("sm")]: {
           flexDirection: "column",
           gap: 1,
@@ -208,7 +192,7 @@ const ExperimentTabHeader = ({
           >
             <Box
               sx={(t) => ({
-                color: "text.primary",
+                color: theme.palette.text,
                 marginRight: theme.spacing(1.5),
                 paddingRight: theme.spacing(3),
                 borderRight: "1px solid",
@@ -286,8 +270,7 @@ const ExperimentTabHeader = ({
                     display: "flex",
                     alignItems: "center",
                     borderRight:
-                      index < actions.length - 1 ? "1px solid" : "none",
-                    borderColor: "divider",
+                      index < actions.length - 1 ? "1px solid divider" : "none",
                   }}
                 >
                   <Button
@@ -325,7 +308,7 @@ const ExperimentTabHeader = ({
         // preTitleIcon="solar:trash-bin-trash-bold"
         color="error"
       >
-        <Typography color="text.secondary">
+        <Typography style={{ color: "text.secondary" }}>
           {`Are you sure you want to delete the selected ${dialogRows.length} experiment${dialogRows.length > 1 ? "s" : ""}?`}
         </Typography>
       </CustomDialog>
@@ -340,7 +323,7 @@ const ExperimentTabHeader = ({
         // preTitleIcon="token:rune"
         color="primary"
       >
-        <Typography color="text.secondary">
+        <Typography style={{ color: "text.secondary" }}>
           {`Are you sure you want to re-run the selected ${dialogRows.length} experiment${dialogRows.length > 1 ? "s" : ""}? Existing run data will be overwritten`}
         </Typography>
       </CustomDialog>

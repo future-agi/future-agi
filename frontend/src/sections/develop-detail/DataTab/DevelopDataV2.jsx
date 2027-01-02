@@ -149,7 +149,7 @@ import {
   sortFor,
 } from "./DataGrid/shownRows";
 import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
-import { ADD_COLUMN_COL_ID, addColumnDef } from "./DataGrid/AddColumnHeader";
+import { addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
   rowHeightFor,
   showSplitMembership,
@@ -202,26 +202,19 @@ const TraceDetailDrawerV2 = lazy(
 
 const getResultColumnConfig = (result) => result?.column_config ?? [];
 const getResultIsProcessingData = (result) =>
-  Boolean(result?.is_processing_data || result?.isProcessingData);
+  Boolean(result?.is_processing_data);
 // The server says how many rows there will be only while more are on their way.
 const hasRowsToCome = (result) => result?.metadata?.expected_rows != null;
 const getResultIsSyntheticDataset = (result) =>
-  Boolean(result?.synthetic_dataset ?? result?.syntheticDataset);
+  Boolean(result?.synthetic_dataset);
 const getResultSyntheticPercentage = (result) =>
-  result?.synthetic_dataset_percentage ??
-  result?.syntheticDatasetPercentage ??
-  100;
+  result?.synthetic_dataset_percentage ?? 100;
 const getResultIsSyntheticRegenerate = (result) =>
   Boolean(result?.synthetic_regenerate);
 const getResultSyntheticStatus = (result) =>
   result?.synthetic_dataset_status ??
   result?.dataset_config?.synthetic_generation_status ??
   null;
-const getResultIsSyntheticGenerating = (result) => {
-  if (!getResultIsSyntheticDataset(result)) return false;
-  if (getResultSyntheticStatus(result) === "failed") return false;
-  return getResultSyntheticPercentage(result) < 100;
-};
 const getResultSyntheticError = (result) =>
   result?.synthetic_dataset_error ??
   result?.dataset_config?.synthetic_generation_error ??
@@ -250,11 +243,10 @@ const readSelectionHeaderState = (api) => {
   const totalRowCount =
     context?.totalRowCount ?? context?.filteredRowCount ?? 0;
   const allSelected =
-    totalRowCount > 0 &&
-    ((selectAll && toggledNodes.length === 0) ||
-      (!selectAll && toggledNodes.length >= totalRowCount));
-  const someSelected = !allSelected && totalRowCount > 0 && toggledNodes.length > 0;
-  return { allSelected, someSelected, totalRowCount };
+    (selectAll && toggledNodes.length === 0) ||
+    (!selectAll && totalRowCount > 0 && toggledNodes.length >= totalRowCount);
+  const someSelected = !allSelected && toggledNodes.length > 0;
+  return { allSelected, someSelected };
 };
 
 export const SelectionHeader = (props) => {
@@ -291,10 +283,10 @@ export const SelectionHeader = (props) => {
   const onCheckboxChange = (e) => {
     logger.debug("onCheckboxClick", e);
     e.stopPropagation(); // Stop event from reaching the header
-    const { allSelected, totalRowCount } = readSelectionHeaderState(api);
+    const { allSelected } = readSelectionHeaderState(api);
     if (allSelected) {
       api.setServerSideSelectionState({ selectAll: false, toggledNodes: [] });
-    } else if (totalRowCount > 0) {
+    } else {
       api.setServerSideSelectionState({ selectAll: true, toggledNodes: [] });
     }
     sync();
@@ -313,7 +305,6 @@ export const SelectionHeader = (props) => {
     >
       <Checkbox
         size="small"
-        disabled={selection.totalRowCount === 0}
         checked={selection.allSelected}
         indeterminate={selection.someSelected}
         onChange={onCheckboxChange}
@@ -462,7 +453,6 @@ export const getDataSource = (
   setFailureReason = () => {},
   onTotalRows = () => {},
   isPollingRun = () => false,
-  onPageResultLoaded = () => {},
 ) => {
   let active = true;
   let destroyed = false;
@@ -713,7 +703,6 @@ export const getDataSource = (
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }
-        onPageResultLoaded();
 
         // If the backend recorded a failure reason, flip the UI into the
         // failed state and store the reason so DatasetLoader can display it.
@@ -1341,7 +1330,6 @@ const DevelopDataV2 = ({
   const rowOpenTimer = useRef(null);
   const lastCellClick = useRef({ key: null, at: 0 });
   const pointerDownAt = useRef(0);
-  const editingGuardRef = useRef({ active: false, stoppedAt: 0 });
   const openRowRef = useRef(openRowId);
   openRowRef.current = openRowId;
   const focusFollowTimer = useRef(null);
@@ -1371,29 +1359,14 @@ const DevelopDataV2 = ({
   const performedClicks = useRef(0);
   const clickTimeout = useRef(null);
   const isProcessingSyntheticData = useRef(false);
-  const [isSyntheticProcessing, setIsSyntheticProcessing] = useState(false);
-  const [hasLoadedPageResult, setHasLoadedPageResult] = useState(false);
-  const isStoreProcessingData = useProcessingStore((s) => s.isProcessingData);
   const { processingComplete, setProcessingComplete } = useDatasetOriginStore();
   const overlayTimeoutRef = useRef(null);
   const wasProcessingData = useRef(false);
-
-  const handlePageResultLoaded = useCallback(() => {
-    setHasLoadedPageResult(true);
-  }, []);
-
-  useEffect(() => {
-    isProcessingSyntheticData.current = false;
-    setIsSyntheticProcessing(false);
-    setHasLoadedPageResult(false);
-    useProcessingStore.getState().setIsProcessingData(false);
-  }, [dataset]);
 
   const updateProcessingSyntheticData = useCallback(
     (val) => {
       logger.debug({ isProcessingSyntheticData: val });
       isProcessingSyntheticData.current = val;
-      setIsSyntheticProcessing(Boolean(val));
 
       setProcessingComplete(!val);
     },
@@ -1559,7 +1532,6 @@ const DevelopDataV2 = ({
         setFailureReason,
         setDatasetTotalRows,
         isPollingRun,
-        handlePageResultLoaded,
       );
       activeDataSourceRef.current = dataSource;
       api.setGridOption("serverSideDatasource", dataSource);
@@ -1568,7 +1540,6 @@ const DevelopDataV2 = ({
     [
       dataset,
       destroyActiveDataSource,
-      handlePageResultLoaded,
       isPollingRun,
       queryClient,
       setFailedToGenerateData,
@@ -1621,7 +1592,9 @@ const DevelopDataV2 = ({
     select: (d) => ({
       columnConfig:
         d.data?.result?.column_config ?? d.data?.result?.columnConfig,
-      isProcessingData: getResultIsProcessingData(d.data?.result),
+      isProcessingData: Boolean(
+        d.data?.result?.is_processing_data ?? d.data?.result?.isProcessingData,
+      ),
     }),
     staleTime: Infinity,
   });
@@ -1736,26 +1709,6 @@ const DevelopDataV2 = ({
         mediaPending: true,
         classicWrites,
       });
-
-  const hasInitialStatus = Boolean(
-    hasLoadedPageResult || tableData?.data?.result,
-  );
-  const isSyntheticBlocked =
-    isSyntheticProcessing ||
-    (isSyntheticDataset && !processingComplete) ||
-    getResultIsSyntheticGenerating(tableData?.data?.result);
-  const canAddColumn =
-    hasInitialStatus &&
-    !isViewerRole &&
-    !asOf?.isAsOf &&
-    !asOfLink.isAsOf &&
-    !liveRowsHeld &&
-    !averageMetaData?.isProcessingData &&
-    !isStoreProcessingData &&
-    !getResultIsProcessingData(tableData?.data?.result) &&
-    !isSyntheticBlocked;
-  const canAddColumnRef = useRef(canAddColumn);
-  canAddColumnRef.current = canAddColumn;
 
   const columnDefs = useMemo(() => {
     if (
@@ -1908,13 +1861,10 @@ const DevelopDataV2 = ({
         wrap: rowHeightFor(gridView.density) == null,
         collab: collabColumnIds,
       }),
-      // Hide `+` on read-only views (viewer/ACL, historical `?version=N`, processing, or synthetic generation).
-      ...(canAddColumn
-        ? [addColumnDef(dataset, { canAdd: () => canAddColumnRef.current })]
-        : []),
+      // IT-R2 G5 P5: `+` at the end of the header → Add column from path.
+      ...(isViewerRole ? [] : [addColumnDef(dataset)]),
     ]);
   }, [
-    canAddColumn,
     asOf,
     columnConfig,
     averageMetaData?.columnConfig,
@@ -1970,10 +1920,7 @@ const DevelopDataV2 = ({
       .map(([page]) => parseInt(page));
 
     // Get the currently visible page
-    const firstDisplayedRow = Math.max(
-      0,
-      api.getFirstDisplayedRowIndex?.() ?? 0,
-    );
+    const firstDisplayedRow = api.getFirstDisplayedRowIndex();
     const pageSize = DATASET_ROWS_LIMIT;
     const currentPage = Math.floor(firstDisplayedRow / pageSize);
 
@@ -2074,18 +2021,13 @@ const DevelopDataV2 = ({
               setFailedToGenerateData(true);
               setSyntheticGenerationError(getResultSyntheticError(result));
               isProcessingSyntheticData.current = false;
-              setIsSyntheticProcessing(false);
               isRefreshingColumns.current = false;
               api.showLoadingOverlay();
               return;
             }
             const initialState = isProcessingSyntheticData.current;
             const percentage = getResultSyntheticPercentage(result);
-            const stillGenerating = percentage !== 100;
-            isProcessingSyntheticData.current = stillGenerating;
-            setIsSyntheticProcessing(stillGenerating);
-            setProcessingComplete(!stillGenerating);
-            setHasLoadedPageResult(true);
+            isProcessingSyntheticData.current = percentage !== 100;
             api.syntheticDatasetPercentage = percentage;
             // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
@@ -2144,14 +2086,9 @@ const DevelopDataV2 = ({
 
           if (rows?.length === 0) {
             api.refreshServerSide({ purge: true });
-            if (p === 0) {
-              const existingContext = api.getGridOption("context") ?? {};
-              api.setGridOption("context", {
-                ...existingContext,
-                totalRowCount: 0,
-                filteredRowCount: 0,
-              });
-            }
+            api.setGridOption("context", {
+              totalRowCount: 0,
+            });
           }
           const transaction = {
             update: rows,
@@ -2186,7 +2123,6 @@ const DevelopDataV2 = ({
     queryClient,
     refreshAverage,
     setFailedToGenerateData,
-    setProcessingComplete,
     setSyntheticGenerationError,
     versioned,
   ]);
@@ -2254,7 +2190,6 @@ const DevelopDataV2 = ({
       queryClient.setQueryData(
         getDatasetQueryKey(dataset, 0, [], [], ""),
         (oldData) => {
-          if (!oldData?.data?.result) return oldData;
           const existingColumnOrder = getResultColumnConfig(
             oldData?.data?.result,
           );
@@ -2481,22 +2416,6 @@ const DevelopDataV2 = ({
   const contextMenuItems = useCallback(
     (params) => {
       if (!versioned) return params.defaultItems;
-      const filterTypeFor = (colDef) => {
-        const dt = colDef?.dataType;
-        if (dt === "float" || dt === "integer") return "number";
-        if (dt === "datetime") return "datetime";
-        return "text";
-      };
-      const formatFilterValue = (value, colDef) => {
-        if (colDef?.dataType === "datetime") {
-          const d = value instanceof Date ? value : new Date(value);
-          if (!Number.isNaN(d.getTime())) {
-            const pad = (n) => String(n).padStart(2, "0");
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-          }
-        }
-        return typeof value === "string" ? value : JSON.stringify(value);
-      };
       return buildCellContextMenu(params, {
         splits: splitData?.splits ?? [],
         ops: useChangeSetStore.getState().getOps(dataset),
@@ -2504,19 +2423,23 @@ const DevelopDataV2 = ({
           filterTo: (colId, value, colDef) =>
             addColumnFilter(params.api, {
               columnId: colId,
-              filterType: filterTypeFor(colDef),
+              filterType:
+                colDef?.dataType === "float" || colDef?.dataType === "integer"
+                  ? "number"
+                  : "text",
               filterOp:
                 colDef?.dataType === "json" || colDef?.dataType === "array"
                   ? "contains"
                   : "equals",
-              filterValue: formatFilterValue(value, colDef),
+              filterValue:
+                typeof value === "string" ? value : JSON.stringify(value),
             }),
-          exclude: (colId, value, colDef) =>
+          exclude: (colId, value) =>
             addColumnFilter(params.api, {
               columnId: colId,
-              filterType: filterTypeFor(colDef),
+              filterType: "text",
               filterOp: "not_equals",
-              filterValue: formatFilterValue(value, colDef),
+              filterValue: String(value),
             }),
           showAllIn: (colId, value) =>
             addColumnFilter(params.api, {
@@ -2802,14 +2725,6 @@ const DevelopDataV2 = ({
                     postProcessPopup={postProcessDatasetPopup}
                     isApplyServerSideTransaction={() => true}
                     stopEditingWhenCellsLoseFocus
-                    onCellEditingStarted={() => {
-                      clearTimeout(rowOpenTimer.current);
-                      editingGuardRef.current.active = true;
-                    }}
-                    onCellEditingStopped={() => {
-                      editingGuardRef.current.active = false;
-                      editingGuardRef.current.stoppedAt = Date.now();
-                    }}
                     onCellDoubleClicked={(e) => {
                       clearTimeout(rowOpenTimer.current);
                       doubleClickCellEdit(e);
@@ -2819,16 +2734,6 @@ const DevelopDataV2 = ({
                     }}
                     onCellClicked={(params) => {
                       if (!_viewOptions.showDrawer) {
-                        return;
-                      }
-                      if (params?.column?.getColId() === ADD_COLUMN_COL_ID) {
-                        return;
-                      }
-                      if (
-                        editingGuardRef.current.active ||
-                        Date.now() - editingGuardRef.current.stoppedAt < 250 ||
-                        (params.api?.getEditingCells?.()?.length ?? 0) > 0
-                      ) {
                         return;
                       }
                       if (window.__audioClick) {
@@ -2853,10 +2758,7 @@ const DevelopDataV2 = ({
                       if (
                         target?.closest(".audio-control-btn") ||
                         target?.closest(".wrapper") ||
-                        target?.closest(".render-meta-copy") ||
-                        target?.closest(
-                          "input, textarea, select, [data-testid='text-cell-editor'], [data-raw-json-editor], .ag-popup-editor",
-                        )
+                        target?.closest(".render-meta-copy")
                       ) {
                         return;
                       }
@@ -2891,12 +2793,6 @@ const DevelopDataV2 = ({
                         }
                         lastCellClick.current = { key: cellKey, at: now };
                         rowOpenTimer.current = setTimeout(() => {
-                          if (
-                            editingGuardRef.current.active ||
-                            (params.api?.getEditingCells?.()?.length ?? 0) > 0
-                          ) {
-                            return;
-                          }
                           // Arrow-key focus may already have opened it.
                           if (id && id !== openRowRef.current)
                             openRowFromGrid(id);
