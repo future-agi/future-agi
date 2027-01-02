@@ -25,7 +25,7 @@ EARLIER_INPUTS_PATH = Path(__file__).parent / "catalog" / "inputs_v1_68_3.json"
 
 @cache
 def earlier_inputs() -> dict[str, dict[str, Any]]:
-    """Input schema and request parameters of each tool whose inputs changed."""
+    """Input schema, request parameters and, if needed, answer of each changed tool."""
     inputs: dict[str, dict[str, Any]] = json.loads(
         EARLIER_INPUTS_PATH.read_text(encoding="utf-8")
     )

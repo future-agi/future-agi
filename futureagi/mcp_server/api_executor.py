@@ -585,7 +585,9 @@ class DjangoAPIExecutor:
         except ValidationError as exc:
             # The in-app agent always has the present inputs. Only a caller from
             # outside can hold a call that is older than the server.
-            if context.api_key is not None or context.oauth_scopes is not None:
+            if context is not None and (
+                context.api_key is not None or context.oauth_scopes is not None
+            ):
                 earlier = with_earlier_inputs(tool, arguments)
             if earlier is None:
                 raise APIExecutionError(
