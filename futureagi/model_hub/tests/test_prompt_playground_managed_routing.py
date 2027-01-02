@@ -1860,22 +1860,32 @@ async def test_async_streaming_deferred_managed_route_failure_propagates_and_clo
 
     deferred_exc = ManagedCreditRefusal("credit_hold_failed")
     expected_error = managed_route_failure(deferred_exc)
-    stream_closed = False
 
-    async def _failing_async_stream():
-        nonlocal stream_closed
-        try:
-            delta = SimpleNamespace(content="partial ", tool_calls=None)
-            yield SimpleNamespace(
-                choices=[SimpleNamespace(delta=delta, finish_reason=None)],
-                usage=None,
-            )
+    class _FailingAsyncStream:
+        def __init__(self) -> None:
+            self.yielded = False
+            self.closed = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self.yielded:
+                self.yielded = True
+                delta = SimpleNamespace(content="partial ", tool_calls=None)
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(delta=delta, finish_reason=None)],
+                    usage=None,
+                )
             raise deferred_exc
-        finally:
-            stream_closed = True
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    stream = _FailingAsyncStream()
 
     async def _fake_managed_async(_binding, _request):
-        return _failing_async_stream()
+        return stream
 
     rp = RunPrompt(
         model=OPENAI_CHAT_MODEL,
@@ -1917,7 +1927,8 @@ async def test_async_streaming_deferred_managed_route_failure_propagates_and_clo
             )
 
     assert str(raised.value) == str(expected_error)
-    assert stream_closed is True
+    assert stream.yielded is True
+    assert stream.closed is True
     ws_manager.send_error_message.assert_awaited_once()
     assert ws_manager.send_error_message.call_args.kwargs["error"] == str(
         expected_error
@@ -1925,3 +1936,126 @@ async def test_async_streaming_deferred_managed_route_failure_propagates_and_clo
     mock_litellm.assert_not_called()
     mock_record_auth.assert_not_called()
     mock_handler_api_err.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_run_prompt_passes_workspace_id_to_model_manager_for_workspace_openrouter_catalog(
+    tenant_scope,
+):
+    from channels.db import sync_to_async
+
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        openrouter_chat_model_names,
+    )
+
+    or_chat_names = openrouter_chat_model_names(AVAILABLE_MODELS)
+    ws_discovered_model = next(
+        str(m["model_name"])
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and m.get("providers") == "mistral"
+        and m.get("mode") == "chat"
+        and "/" in str(m.get("model_name") or "")
+        and f"openrouter/{m['model_name']}" not in or_chat_names
+    )
+
+    await sync_to_async(_create_api_key)(
+        tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider="openrouter",
+        key="test-or-ws-catalog-0001",
+    )
+
+    seen_workspace_ids: list[object] = []
+
+    def _fake_discovered_snapshot(
+        organization_id, workspace_id=None, exclude_providers=None
+    ):
+        seen_workspace_ids.append(workspace_id)
+        if str(workspace_id) == str(tenant_scope.ws.id):
+            return (
+                [
+                    {
+                        "model_name": f"openrouter/{ws_discovered_model}",
+                        "providers": "openrouter",
+                        "mode": "chat",
+                    }
+                ],
+                set(),
+            )
+        return ([], set())
+
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {ws_discovered_model}}
+    )
+    rp = RunPrompt(
+        model=ws_discovered_model,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.gateway_provider_keys.get_discovered_models_snapshot",
+            side_effect=_fake_discovered_snapshot,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler.LLMHandler._try_gateway_completion",
+            return_value=None,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler.LLMHandler._try_gateway_completion_async",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "litellm.completion",
+            return_value=_fake_completion(
+                "sync ws or reply", model=f"openrouter/{ws_discovered_model}"
+            ),
+        ) as mock_sync_litellm,
+        patch(
+            "litellm.acompletion",
+            new=AsyncMock(
+                return_value=_fake_completion(
+                    "async ws or reply", model=f"openrouter/{ws_discovered_model}"
+                )
+            ),
+        ) as mock_async_litellm,
+        patch(
+            "model_hub.services.model_route.managed_chat_completion"
+        ) as mock_managed_sync,
+        patch(
+            "model_hub.services.model_route.managed_chat_completion_async"
+        ) as mock_managed_async,
+    ):
+        sync_content, _ = await sync_to_async(rp.litellm_response)(streaming=False)
+        async_content, _ = await rp.litellm_response_async(streaming=False)
+
+    assert sync_content == "sync ws or reply"
+    assert async_content == "async ws or reply"
+    assert str(tenant_scope.ws.id) in [str(ws) for ws in seen_workspace_ids]
+    assert len(seen_workspace_ids) >= 2
+    assert all(str(ws) == str(tenant_scope.ws.id) for ws in seen_workspace_ids)
+    assert mock_sync_litellm.call_args.kwargs["custom_llm_provider"] == "openrouter"
+    assert (
+        mock_sync_litellm.call_args.kwargs["model"]
+        == f"openrouter/{ws_discovered_model}"
+    )
+    assert mock_async_litellm.call_args.kwargs["custom_llm_provider"] == "openrouter"
+    assert (
+        mock_async_litellm.call_args.kwargs["model"]
+        == f"openrouter/{ws_discovered_model}"
+    )
+    mock_managed_sync.assert_not_called()
+    mock_managed_async.assert_not_called()

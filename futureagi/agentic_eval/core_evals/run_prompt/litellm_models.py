@@ -1,6 +1,6 @@
-from collections.abc import Iterable
 import os
 import re
+from collections.abc import Iterable
 from typing import Any
 
 import structlog
