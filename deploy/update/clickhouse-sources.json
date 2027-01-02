@@ -360,7 +360,7 @@
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/scan_test.go",
       "reason": "Inspected testing.T SELECT-only client assertions and hostile input fixtures.",
-      "sha256": "ad0b731bac30c5c2e34793b7d84c13ffb06043f13a63e5ffd59d267c6331b0d4"
+      "sha256": "e40ad9eb449ed9c2f11e2c2657cf848bbfdd37bbb939271e9e24b9af69974acf"
     },
     {
       "pattern": "fi-collector/exporter/clickhouse25exporter/e2e_ch_test.go",
