@@ -12,6 +12,8 @@ import { dashboardRoutes } from "./dashboard";
 import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
+import ServiceUnavailable from "src/auth/guard/service-unavailable";
+import TooManyRequests from "src/auth/guard/too-many-requests";
 import { SplashScreen } from "src/components/loading-screen";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
@@ -78,6 +80,10 @@ export default function Router() {
     authenticated,
     unauthenticated,
     loading: authLoading,
+    startupWait,
+    startupUnavailable,
+    retryStartup,
+    initialize,
   } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const location = useLocation();
@@ -131,19 +137,26 @@ export default function Router() {
     rootTarget = paths.auth.jwt.login;
   }
 
-  const holdRoot = omegaPending || Boolean(authLoading);
-
   // Stable between renders, so the GA binding below only rebinds when the
   // route tree actually changes.
   const routes = useMemo(
     () => [
       {
         path: "/",
-        element: holdRoot ? (
-          <SplashScreen />
-        ) : (
-          <Navigate to={rootTarget} replace />
-        ),
+        element:
+          authLoading && startupWait ? (
+            <TooManyRequests waitMs={startupWait} />
+          ) : authLoading && startupUnavailable ? (
+            <ServiceUnavailable
+              waitMs={startupUnavailable.waitMs}
+              retrying={startupUnavailable.retrying}
+              onRetry={retryStartup || initialize}
+            />
+          ) : omegaPending || Boolean(authLoading) ? (
+            <SplashScreen />
+          ) : (
+            <Navigate to={rootTarget} replace />
+          ),
       },
       {
         path: paths.ossSetup,
@@ -262,7 +275,17 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [holdRoot, rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
+    [
+      authLoading,
+      startupWait,
+      startupUnavailable,
+      retryStartup,
+      initialize,
+      omegaPending,
+      rootTarget,
+      dashboardRoutesArray,
+      omegaEnabled,
+    ],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);

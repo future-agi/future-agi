@@ -19,7 +19,8 @@ import {
 } from "./products";
 import { PRODUCT_STATUS } from "./rollout";
 
-export const OMEGA_LANDING_PATH = paths.dashboard.omegaLanding;
+export const OMEGA_LANDING_PATH =
+  paths?.dashboard?.omegaLanding ?? "/dashboard/home";
 export const CONSOLE_CHAT_PATH = `${CONSOLE_BASE_PATH}/chat`;
 export { GATEWAY_LANDING_PATH, defaultLandingPath, resolveSectionLandingPath };
 
@@ -28,7 +29,8 @@ export { GATEWAY_LANDING_PATH, defaultLandingPath, resolveSectionLandingPath };
  * their remembered section is Omega Console: both can read Observe, in
  * self-hosted and cloud deployments.
  */
-export const viewerLandingPath = () => paths.dashboard.observe;
+export const viewerLandingPath = () =>
+  paths?.dashboard?.observe ?? "/dashboard/observe";
 
 /**
  * Where the landing route goes, or null while Omega Console admission or role
@@ -40,7 +42,7 @@ export const viewerLandingPath = () => paths.dashboard.observe;
 export function landingTarget(consoleStatus, isOSS, options = {}) {
   const {
     consoleAccess = CONSOLE_ACCESS.UNKNOWN,
-    accessSettled = false,
+    accessSettled = true,
     lastProduct = null,
     omegaEnabled = true,
     noGateway = false,
@@ -61,15 +63,17 @@ export function landingTarget(consoleStatus, isOSS, options = {}) {
   if (consoleStatus !== PRODUCT_STATUS.ADMITTED) {
     return defaultLandingPath(isOSS);
   }
+  // Wait while OrganizationContext / WorkspaceContext are still hydrating so a
+  // stale cached role from sessionStorage never routes a user before fresh role
+  // levels are confirmed.
+  if (!accessSettled) return null;
   if (isConsoleClosed(consoleAccess)) {
     return viewerLandingPath();
   }
   if (consoleAccess === CONSOLE_ACCESS.ALLOWED) {
     return CONSOLE_CHAT_PATH;
   }
-  // Organization/workspace role levels are still loading (UNKNOWN): wait rather
-  // than sending a Viewer or Operator into Omega Console. Once both contexts
-  // have settled with no confirmed Console grant (e.g. Member with no workspace
-  // seat), fail closed to Future AGI instead of spinning indefinitely.
-  return accessSettled ? defaultLandingPath(isOSS) : null;
+  // Both org and workspace contexts settled with no confirmed Console grant
+  // (e.g. a Member with no workspace seat): fail closed instead of spinning.
+  return defaultLandingPath(isOSS);
 }

@@ -23,16 +23,8 @@ import {
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
 import {
-  OMEGA_SWITCH,
-  isOmegaConsoleEnabled,
-  omegaConsoleSwitch,
-} from "src/sections/omega/shell/flags";
-import {
-  GATEWAY_STATE,
-  gatewayProbeState,
-} from "src/sections/omega/shell/gatewayProbe";
-import {
   PRODUCT,
+  isOmegaLandingAvailable,
   readLastProduct,
   resolveSectionLandingPath,
 } from "src/sections/omega/shell/products";
@@ -274,15 +266,16 @@ function Container({ children }) {
           (rememberedProduct === PRODUCT.AI_GATEWAY ||
             rememberedProduct === PRODUCT.OMEGA_CONSOLE)
         ) {
-          const omegaPending =
-            omegaConsoleSwitch() === OMEGA_SWITCH.AUTO &&
-            gatewayProbeState() === GATEWAY_STATE.CHECKING;
           const sectionTarget = resolveSectionLandingPath({
             isOSS,
             userId: user?.id,
-            omegaEnabled: isOmegaConsoleEnabled() || omegaPending,
+            omegaEnabled: isOmegaLandingAvailable(),
           });
-          localStorage.setItem("initial-render", "done");
+          try {
+            localStorage.setItem("initial-render", "done");
+          } catch {
+            /* ignore storage errors */
+          }
           router.replace(sectionTarget);
           return;
         }

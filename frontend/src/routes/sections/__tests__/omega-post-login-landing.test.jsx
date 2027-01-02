@@ -12,11 +12,12 @@ import {
 } from "src/sections/omega/shell/products";
 
 const mockFlag = vi.hoisted(() => ({ enabled: true }));
-const mockOrg = vi.hoisted(() => ({ orgLevel: 1 }));
+const mockOrg = vi.hoisted(() => ({ orgLevel: 1, isReady: true }));
 const mockWorkspace = vi.hoisted(() => ({
   wsLevel: 1,
   currentWorkspaceId: "ws-1",
   currentWorkspaceRole: "Viewer",
+  isReady: true,
 }));
 const mockAuth = vi.hoisted(() => ({
   user: { id: "user-1" },
@@ -113,8 +114,10 @@ describe("Post-login and root landing with remembered product section", () => {
     mockAuth.authenticated = true;
     mockAuth.loading = false;
     mockOrg.orgLevel = 3;
+    mockOrg.isReady = true;
     mockWorkspace.wsLevel = 3;
     mockWorkspace.currentWorkspaceRole = "Member";
+    mockWorkspace.isReady = true;
     mockCapabilities.data = { features: { omega_console: { allowed: true } } };
     mockCapabilities.isLoading = false;
     mockCapabilities.isError = false;

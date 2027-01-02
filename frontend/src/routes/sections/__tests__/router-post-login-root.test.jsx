@@ -81,6 +81,9 @@ describe("Router root with a stored post-login path", () => {
     authState.authenticated = true;
     authState.unauthenticated = false;
     authState.loading = false;
+    delete authState.startupWait;
+    delete authState.startupUnavailable;
+    delete authState.retryStartup;
   });
 
   afterEach(() => {
@@ -119,20 +122,50 @@ describe("Router root with a stored post-login path", () => {
     ).toBeTruthy();
   });
 
-  it("holds / while auth startup is still loading (including 429/5xx recovery) so the remembered section is not bypassed", () => {
+  it("holds / on SplashScreen while auth startup is still loading so the remembered section is not bypassed", () => {
     authState.user = null;
     authState.authenticated = false;
     authState.unauthenticated = false;
     authState.loading = true;
-    authState.startupWait = 5000;
-    authState.startupUnavailable = { waitMs: 5000, retrying: false };
     writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
 
     renderRootAs("cloud");
 
     expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
-    delete authState.startupWait;
+  });
+
+  it("shows the 5xx recovery screen with Retry now right at / without redirecting away", () => {
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = false;
+    authState.loading = true;
+    authState.startupUnavailable = { waitMs: 5000, retrying: false };
+    authState.retryStartup = vi.fn();
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderRootAs("cloud");
+
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    expect(
+      screen.getByRole("button", { name: "Retry now" }),
+    ).toBeInTheDocument();
     delete authState.startupUnavailable;
+    delete authState.retryStartup;
+  });
+
+  it("shows the 429 recovery status right at / without redirecting away", () => {
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = false;
+    authState.loading = true;
+    authState.startupWait = 5000;
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderRootAs("cloud");
+
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    delete authState.startupWait;
   });
 
   it("sends a signed-out visitor on / directly to sign-in without a default returnTo", async () => {

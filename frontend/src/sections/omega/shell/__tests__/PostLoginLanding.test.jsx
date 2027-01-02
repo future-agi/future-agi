@@ -6,6 +6,8 @@ const mockUseDeploymentMode = vi.fn();
 const mockUseOmegaProductStatus = vi.fn();
 const mockUseConsoleAccess = vi.fn();
 const mockUseAuthContext = vi.fn();
+const mockUseOrganization = vi.fn();
+const mockUseWorkspace = vi.fn();
 
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mockNavigate,
@@ -14,6 +16,14 @@ vi.mock("react-router-dom", () => ({
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => mockUseAuthContext(),
+}));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => mockUseOrganization(),
+}));
+
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => mockUseWorkspace(),
 }));
 
 vi.mock("src/components/loading-screen", () => ({
@@ -69,6 +79,8 @@ describe("PostLoginLanding default and last-section routing", () => {
       refusedByExchange: false,
       workspaceId: "ws-1",
     });
+    mockUseOrganization.mockReturnValue({ isReady: true });
+    mockUseWorkspace.mockReturnValue({ isReady: true });
   });
 
   afterEach(() => {
@@ -182,18 +194,31 @@ describe("PostLoginLanding default and last-section routing", () => {
     });
   });
 
-  it("waits rather than navigating when remembered Omega Console role access is still UNKNOWN", async () => {
+  it("waits rather than navigating while workspace role context is not ready even if a cached role looks allowed", async () => {
     writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
-    mockUseConsoleAccess.mockReturnValue({
-      access: CONSOLE_ACCESS.UNKNOWN,
-      refusedByExchange: false,
-      workspaceId: "ws-1",
-    });
+    mockUseWorkspace.mockReturnValue({ isReady: false });
 
     render(<PostLoginLanding />);
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("fails closed to Future AGI once org and workspace contexts settle with UNKNOWN access", async () => {
+    writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
+    mockUseConsoleAccess.mockReturnValue({
+      access: CONSOLE_ACCESS.UNKNOWN,
+      refusedByExchange: false,
+      workspaceId: null,
+    });
+
+    render(<PostLoginLanding />);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith(defaultLandingPath(false), {
+        replace: true,
+      });
+    });
   });
 
   it("navigates straight to AI Gateway without waiting on Omega capabilities loading", async () => {

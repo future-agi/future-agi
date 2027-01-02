@@ -12,8 +12,8 @@ import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
-import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import {
+  isOmegaLandingAvailable,
   readSessionUserId,
   readStoredRedirectUrl,
   resolveSectionLandingPath,
@@ -134,7 +134,7 @@ export default function TwoFactorVerifyView() {
         resolveSectionLandingPath({
           isOSS,
           userId: signedInUserId,
-          omegaEnabled: isOmegaConsoleEnabled(),
+          omegaEnabled: isOmegaLandingAvailable(),
         })) ||
       defaultPostLoginPath;
 

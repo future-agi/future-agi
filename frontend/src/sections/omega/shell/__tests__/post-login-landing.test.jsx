@@ -21,11 +21,12 @@ import { OMEGA_PRODUCT, PRODUCT_STATUS } from "../rollout";
 import { rolloutQueryClient } from "./rollout-fixtures";
 import { ensureWebStorage } from "./test-providers";
 
-const mockOrg = vi.hoisted(() => ({ orgLevel: 15 }));
+const mockOrg = vi.hoisted(() => ({ orgLevel: 15, isReady: true }));
 const mockWorkspace = vi.hoisted(() => ({
   wsLevel: 8,
   currentWorkspaceId: "ws-1",
   currentWorkspaceRole: null,
+  isReady: true,
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -81,9 +82,11 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubEnv("VITE_OMEGA_CONSOLE", "1");
   mockOrg.orgLevel = 15;
+  mockOrg.isReady = true;
   mockWorkspace.wsLevel = 8;
   mockWorkspace.currentWorkspaceId = "ws-1";
   mockWorkspace.currentWorkspaceRole = null;
+  mockWorkspace.isReady = true;
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -115,17 +118,20 @@ describe("where the landing route goes", () => {
       }),
     ).toBe("/dashboard/gateway");
 
-    // Remembered Omega Console waits while consoleAccess is UNKNOWN and opens
-    // Console Chat only once allowed, enabled, reachable, and admitted.
+    // Remembered Omega Console waits while contexts have not settled (even if a
+    // cached role looks allowed) and fails closed if settled with UNKNOWN access.
     expect(
       landingTarget(PRODUCT_STATUS.ADMITTED, false, {
         lastProduct: PRODUCT.OMEGA_CONSOLE,
+        consoleAccess: CONSOLE_ACCESS.ALLOWED,
+        accessSettled: false,
       }),
     ).toBeNull();
     expect(
       landingTarget(PRODUCT_STATUS.ADMITTED, false, {
         lastProduct: PRODUCT.OMEGA_CONSOLE,
         consoleAccess: CONSOLE_ACCESS.UNKNOWN,
+        accessSettled: false,
       }),
     ).toBeNull();
     expect(
@@ -133,6 +139,11 @@ describe("where the landing route goes", () => {
         lastProduct: PRODUCT.OMEGA_CONSOLE,
         consoleAccess: CONSOLE_ACCESS.UNKNOWN,
         accessSettled: true,
+      }),
+    ).toBe("/dashboard/falcon-ai");
+    expect(
+      landingTarget(PRODUCT_STATUS.ADMITTED, false, {
+        lastProduct: PRODUCT.OMEGA_CONSOLE,
       }),
     ).toBe("/dashboard/falcon-ai");
     expect(
@@ -235,14 +246,26 @@ describe("the landing route", () => {
     expect(localStorage.getItem("initial-render")).toBe("done");
   });
 
-  it("waits on the loading screen when role levels are not yet loaded for a returning Omega Console user", async () => {
+  it("waits on the loading screen while workspace context is still hydrating for a returning Omega Console user", async () => {
     writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
-    mockOrg.orgLevel = null;
-    mockWorkspace.wsLevel = null;
+    mockWorkspace.isReady = false;
     land(withMode(rolloutQueryClient(), "ee"), { id: "user-1" });
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(screen.getByTestId("loading")).toBeInTheDocument();
     expect(screen.getByTestId("where")).toHaveTextContent("/dashboard/home");
+  });
+
+  it("fails closed to Future AGI when contexts settle with no workspace seat for a returning Omega Console Member", async () => {
+    writeLastProduct("user-1", PRODUCT.OMEGA_CONSOLE);
+    mockOrg.orgLevel = 3;
+    mockOrg.isReady = true;
+    mockWorkspace.wsLevel = null;
+    mockWorkspace.isReady = true;
+    land(withMode(rolloutQueryClient(), "ee"), { id: "user-1" });
+    expect(await screen.findByTestId("landed")).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/falcon-ai",
+    );
   });
 
   it("fails closed to Future AGI under AUTO mode when the gateway probe has not answered (IDLE)", async () => {

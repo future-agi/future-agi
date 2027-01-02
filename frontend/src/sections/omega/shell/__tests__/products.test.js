@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  resetGatewayProbe,
+  settleGatewayProbe,
+} from "../gatewayProbe";
+import {
   PRODUCT,
   hostReturnPath,
   isAgentInfrastructurePath,
   isConsolePath,
+  isOmegaLandingAvailable,
   isOmegaShellPath,
   isTransientLandingPath,
   lastProductStorageKey,
@@ -32,6 +37,7 @@ describe("product routing", () => {
 
   afterEach(() => {
     resetHostPathForTests();
+    resetGatewayProbe();
     delete window.__FUTURE_AGI_CONFIG__;
     vi.restoreAllMocks();
   });
@@ -284,5 +290,21 @@ describe("product routing", () => {
         omegaEnabled: false,
       }),
     ).toBe("/dashboard/get-started");
+  });
+
+  it("treats Omega landing as available when enabled or while AUTO probe is in flight", () => {
+    setSwitch("0");
+    expect(isOmegaLandingAvailable()).toBe(false);
+
+    setSwitch("1");
+    expect(isOmegaLandingAvailable()).toBe(true);
+
+    // AUTO + IDLE -> not available; AUTO + CHECKING -> available so /dashboard/home waits.
+    setSwitch("");
+    resetGatewayProbe();
+    expect(isOmegaLandingAvailable()).toBe(false);
+
+    settleGatewayProbe({ fetchImpl: () => new Promise(() => {}) });
+    expect(isOmegaLandingAvailable()).toBe(true);
   });
 });

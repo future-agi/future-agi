@@ -6,7 +6,8 @@
 
 import { paths } from "src/routes/paths";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
-import { isOmegaConsoleEnabled } from "./flags";
+import * as omegaFlags from "./flags";
+import { GATEWAY_STATE, gatewayProbeState } from "./gatewayProbe";
 
 export const PRODUCT = {
   FUTURE_AGI: "future-agi",
@@ -32,13 +33,14 @@ export const PRODUCTS = [
   },
 ];
 
-// A build without the Omega routes still loads this module: each Omega root
-// falls back to its fixed URL.
-const CONSOLE_ROOT = paths.dashboard.console?.root ?? "/dashboard/console";
-const GATEWAY_ROOT = paths.dashboard.gateway.root;
-const OMEGA_LANDING_ROOT = paths.dashboard.omegaLanding ?? "/dashboard/home";
+// A build (or partial test mock) without the full dashboard paths object still
+// loads this module safely: every route falls back to its fixed URL.
+const DASHBOARD_ROOT = paths?.dashboard?.root ?? "/dashboard";
+const CONSOLE_ROOT = paths?.dashboard?.console?.root ?? "/dashboard/console";
+const GATEWAY_ROOT = paths?.dashboard?.gateway?.root ?? "/dashboard/gateway";
+const OMEGA_LANDING_ROOT = paths?.dashboard?.omegaLanding ?? "/dashboard/home";
 
-const FALLBACK_HOST_PATH = paths.dashboard.develop;
+const FALLBACK_HOST_PATH = paths?.dashboard?.develop ?? "/dashboard/develop";
 const LAST_PRODUCT_STORAGE_PREFIX = "fi:last-product:";
 const VALID_PRODUCTS = new Set(Object.values(PRODUCT));
 
@@ -46,7 +48,22 @@ export const GATEWAY_LANDING_PATH = GATEWAY_ROOT;
 
 /** Future AGI's own landing page: Get started on a self-hosted build, Falcon AI elsewhere. */
 export const defaultLandingPath = (isOSS) =>
-  isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
+  isOSS
+    ? (paths?.dashboard?.getstarted ?? "/dashboard/get-started")
+    : (paths?.dashboard?.falconAI ?? "/dashboard/falcon-ai");
+
+/**
+ * True when Omega Console is enabled OR the auto-probe is still in flight
+ * (so /dashboard/home is registered and will hold until the probe settles).
+ */
+export function isOmegaLandingAvailable() {
+  if (omegaFlags.isOmegaConsoleEnabled?.()) return true;
+  const switchMode = omegaFlags.omegaConsoleSwitch?.();
+  const autoMode = omegaFlags.OMEGA_SWITCH?.AUTO ?? "auto";
+  return (
+    switchMode === autoMode && gatewayProbeState() === GATEWAY_STATE.CHECKING
+  );
+}
 
 function startsWithSegment(pathname, root) {
   return pathname === root || pathname.startsWith(`${root}/`);
@@ -123,7 +140,7 @@ export function isGatewayPath(pathname = "") {
 export function isTransientLandingPath(pathname = "") {
   const normalized = normalizePathname(pathname);
   if (!normalized || normalized === "/") return true;
-  if (normalized === paths.dashboard.root) return true;
+  if (normalized === DASHBOARD_ROOT) return true;
   if (startsWithSegment(normalized, OMEGA_LANDING_ROOT)) return true;
   if (startsWithSegment(normalized, "/dashboard/squad")) return true;
   if (startsWithSegment(normalized, "/auth")) return true;
@@ -149,9 +166,9 @@ export function recordableProductForPath(
 ) {
   const normalized = normalizePathname(pathname);
   if (!normalized || isTransientLandingPath(normalized)) return null;
-  if (!startsWithSegment(normalized, paths.dashboard.root)) return null;
+  if (!startsWithSegment(normalized, DASHBOARD_ROOT)) return null;
   if (isConsolePath(normalized)) {
-    return consoleOpen && isOmegaConsoleEnabled()
+    return consoleOpen && omegaFlags.isOmegaConsoleEnabled?.()
       ? PRODUCT.OMEGA_CONSOLE
       : null;
   }
@@ -195,11 +212,11 @@ export function resolveSectionLandingPath({
 // current behaviour. Settings -> Sandboxes is one of them: the Sandboxes tab
 // added it, and its owners reach it from the Sandboxes page on a phone too.
 const AGENT_INFRASTRUCTURE_ROOTS = [
-  paths.dashboard.studio ?? "/dashboard/studio",
-  paths.dashboard.deployments?.root ?? "/dashboard/deployments",
-  paths.dashboard.sandboxes?.root ?? "/dashboard/sandboxes",
+  paths?.dashboard?.studio ?? "/dashboard/studio",
+  paths?.dashboard?.deployments?.root ?? "/dashboard/deployments",
+  paths?.dashboard?.sandboxes?.root ?? "/dashboard/sandboxes",
   "/dashboard/settings/sandboxes",
-  paths.dashboard.hub?.root ?? "/dashboard/hub",
+  paths?.dashboard?.hub?.root ?? "/dashboard/hub",
 ];
 
 export function isAgentInfrastructurePath(pathname = "") {
@@ -216,7 +233,7 @@ export function productForPath(pathname = "") {
   // With the console off its paths show the not-enabled page inside the
   // Future AGI shell, so the header says Future AGI, not a product that is
   // not running here.
-  if (isConsolePath(pathname) && isOmegaConsoleEnabled())
+  if (isConsolePath(pathname) && omegaFlags.isOmegaConsoleEnabled?.())
     return PRODUCT.OMEGA_CONSOLE;
   if (isGatewayPath(pathname)) return PRODUCT.AI_GATEWAY;
   return PRODUCT.FUTURE_AGI;

@@ -12,8 +12,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
-import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import {
+  isOmegaLandingAvailable,
   readStoredRedirectUrl,
   resolveSectionLandingPath,
 } from "src/sections/omega/shell/products";
@@ -69,6 +69,6 @@ export function usePostLoginPath() {
   return resolveSectionLandingPath({
     isOSS,
     userId: user?.id,
-    omegaEnabled: isOmegaConsoleEnabled(),
+    omegaEnabled: isOmegaLandingAvailable(),
   });
 }
