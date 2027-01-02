@@ -413,7 +413,7 @@ describe("model page", () => {
     open("/dashboard/gateway/models/openai/gpt-4o", {
       [endpoints.gateway.managedModels]: {
         status: true,
-        result: { ...MANAGED_ON, enabled: false },
+        result: { ...MANAGED_ON, enabled: true },
       },
     });
     expect(
@@ -604,7 +604,7 @@ describe("model page: API tab", () => {
     open(`${HAIKU}?tab=api`, {
       [endpoints.gateway.managedModels]: {
         status: true,
-        result: { ...MANAGED_ON, enabled: false },
+        result: { ...MANAGED_ON, enabled: true },
       },
     });
     expect(await screen.findByText("Call this model")).toBeInTheDocument();

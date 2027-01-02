@@ -109,13 +109,15 @@ describe("ManagedModelsCard", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
   });
 
-  it("stays always active even when a legacy status payload reports enabled: false", () => {
+  it("respects enabled: false on self-hosted managed deployments without false Enabled or account-team copy", () => {
     const { container } = renderCard({ status: { ...STATUS, enabled: false } });
-    expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
-    expect(screen.getByText("Enabled")).toBeInTheDocument();
-    expect(screen.getByText("Usage balance (USD)")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Model usage balance is off for this organization.",
+    );
+    expect(screen.queryByText("Enabled")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: SWITCH })).toBeNull();
-    expect(container).not.toHaveTextContent(/account team|balance is off/i);
+    expect(container).not.toHaveTextContent(/account team/i);
     expect(post).not.toHaveBeenCalled();
   });
 

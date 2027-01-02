@@ -20,7 +20,7 @@ describe("403 future_agi_credits_off remedy", () => {
       within(alert).getByText("Future AGI credits are off"),
     ).toBeInTheDocument();
     expect(alert).toHaveTextContent(
-      /ask an Owner or Admin to contact your Future AGI account team/,
+      /ask your gateway administrator to enable model usage balance/,
     );
     expect(alert).toHaveTextContent(/use your own provider key/i);
     expect(alert).not.toHaveTextContent(/Gateway > Models/);

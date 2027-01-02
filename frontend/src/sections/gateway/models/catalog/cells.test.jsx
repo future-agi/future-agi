@@ -30,7 +30,7 @@ describe("catalog cells", () => {
   it("S032 renders Future AGI credits as active without a · off suffix", async () => {
     const row = buildCatalogRows(DEMO_CATALOG.models, {
       providers: [],
-      managedStatus: { available: true, enabled: false, markup_percent: 5 },
+      managedStatus: { available: true, enabled: true, markup_percent: 5 },
     }).find((item) => item.id === "openai/gpt-4o");
     renderCell(<AccessCell data={row} />);
     fireEvent.mouseOver(screen.getByText("Future AGI credits"));

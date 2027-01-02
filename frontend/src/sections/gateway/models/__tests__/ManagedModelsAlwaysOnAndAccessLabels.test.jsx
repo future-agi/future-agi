@@ -1,6 +1,9 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
+import { creditKeys } from "src/sections/settings/BillingV2/gateway-credits/api";
+import { GatewayContext } from "../../context/GatewayContext";
+import { classify } from "../../utils/managedRefusals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { paths } from "src/routes/paths";
@@ -51,7 +54,7 @@ const renderCard = (props = {}) =>
   );
 
 describe("PR B: Model usage balance always-on & Add funds UX", () => {
-  it.each([true, false, undefined])(
+  it.each([true, undefined])(
     "renders always-active balance card with zero enable/disable switch and zero account-team copy (enabled=%s)",
     (enabled) => {
       const { container } = renderCard({
@@ -157,7 +160,7 @@ describe("PR B: Gateway Models access labels (Requires API key / Retired / Not s
       ],
       {
         now,
-        managedStatus: { available: true, enabled: false },
+        managedStatus: { available: true, enabled: true },
         providers: [
           {
             id: "anthropic",
@@ -216,7 +219,7 @@ describe("PR B: Gateway Models access labels (Requires API key / Retired / Not s
       ],
       {
         providers: [],
-        managedStatus: { available: true, enabled: false },
+        managedStatus: { available: true, enabled: true },
       },
     );
     expect(row.managedOn).toBe(true);
@@ -228,5 +231,164 @@ describe("PR B: Gateway Models access labels (Requires API key / Retired / Not s
     const { container } = render(<AccessCell data={row} />);
     expect(within(container).getByText("Future AGI credits")).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/·\s*off/i);
+  });
+});
+
+
+describe("Follow-up P1-2 / P2-2 / P2-4 regressions (RED -> GREEN)", () => {
+  it("P1-2: respects enabled=false on self-hosted operator-managed deployments without false Enabled or Add funds", () => {
+    const { container } = render(
+      <ManagedModelsCard
+        status={{ available: true, enabled: false, balance_usd: 10 }}
+        gatewayId="gw-1"
+        canWrite
+      />,
+    );
+    expect(screen.queryByText("Enabled")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Add funds/i })).toBeNull();
+    expect(container.textContent).not.toMatch(/account team/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /off for this organization/i,
+    );
+  });
+
+  it("P1-2: hides cloud Add funds CTA when billing_available is false or confirmed self-hosted", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(creditKeys.summary, {
+      data: { result: { available_usd: 0, billing_available: false } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <ManagedModelsCard
+          status={{ available: true, enabled: true, balance_usd: 0 }}
+          gatewayId="gw-1"
+          canWrite
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Add funds/i })).toBeNull();
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Select Add funds/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/administrator/i);
+    expect(container.textContent).not.toMatch(/account team/i);
+
+    const { unmount } = render(
+      <GatewayContext.Provider
+        value={{ hosted: false, deploymentModeConfirmed: true }}
+      >
+        <ManagedModelsCard
+          status={{ available: true, enabled: true, balance_usd: 0 }}
+          gatewayId="gw-1"
+          canWrite
+        />
+      </GatewayContext.Provider>,
+    );
+    expect(screen.queryByRole("link", { name: /Add funds/i })).toBeNull();
+    unmount();
+  });
+
+  it("P1-2: buildCatalogRows respects managedStatus.enabled=false on self-hosted managed deployments", () => {
+    const [noKey, withByok] = buildCatalogRows(
+      [
+        {
+          id: "anthropic/claude-sonnet-4-5",
+          name: "Claude Sonnet 4.5",
+          vendor: "anthropic",
+          output_modalities: ["text"],
+          input_per_mtok: 3,
+          output_per_mtok: 15,
+        },
+        {
+          id: "openai/gpt-4o",
+          name: "GPT-4o",
+          vendor: "openai",
+          output_modalities: ["text"],
+          input_per_mtok: 2.5,
+          output_per_mtok: 10,
+        },
+      ],
+      {
+        managedStatus: { available: true, enabled: false },
+        providers: [
+          { id: "openai", name: "OpenAI", pushed: true, models: ["gpt-4o"] },
+        ],
+      },
+    );
+    expect(noKey.managedOn).toBe(false);
+    expect(noKey.access).toBe(ACCESS.NONE);
+    expect(noKey.accessLabel).toBe("Requires API key");
+    expect(withByok.managedOn).toBe(false);
+    expect(withByok.access).toBe(ACCESS.OWN_KEY);
+    expect(withByok.accessLabel).toBe("Own key");
+  });
+
+  it("P2-2: 403 future_agi_credits_off refusal removes account-team dead-end copy", () => {
+    const refusal = classify(403, "future_agi_credits_off");
+    expect(refusal.body).not.toMatch(/account team/i);
+    expect(refusal.action?.label || "").not.toMatch(/account team/i);
+  });
+
+  it("P2-4: retired check runs before non-chat/unpriced and keeps retired tooltip over unpushed BYOK; video models are Not supported", () => {
+    const rows = buildCatalogRows(
+      [
+        {
+          id: "openai/dall-e-2",
+          name: "DALL-E 2",
+          vendor: "openai",
+          endpoint_type: "images",
+          output_modalities: ["image"],
+          expiration_date: "2024-01-01",
+        },
+        {
+          id: "openai/unpriced-retired",
+          name: "Unpriced Retired",
+          vendor: "openai",
+          output_modalities: ["text"],
+          unpriced: true,
+          expiration_date: "2024-01-01",
+        },
+        {
+          id: "mistral/retired-unpushed",
+          name: "Retired Unpushed",
+          vendor: "mistral",
+          output_modalities: ["text"],
+          input_per_mtok: 1,
+          output_per_mtok: 2,
+          expiration_date: "2024-01-01",
+        },
+        {
+          id: "alibaba/happyhorse-1.0",
+          name: "HappyHorse Video",
+          vendor: "alibaba",
+          endpoint_type: "video",
+          output_modalities: ["video"],
+        },
+      ],
+      {
+        managedStatus: { available: true, enabled: true },
+        providers: [
+          {
+            id: "mistral",
+            name: "Mistral",
+            pushed: false,
+            status_reason: "Bad key",
+            models: ["retired-unpushed"],
+          },
+        ],
+      },
+    );
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(byId["openai/dall-e-2"].accessLabel).toBe("Retired");
+    expect(byId["openai/dall-e-2"].accessReason).toMatch(/retired/i);
+    expect(byId["openai/unpriced-retired"].accessLabel).toBe("Retired");
+    expect(byId["mistral/retired-unpushed"].accessLabel).toBe("Retired");
+    expect(byId["mistral/retired-unpushed"].accessReason).toMatch(/retired/i);
+    expect(byId["mistral/retired-unpushed"].accessReason).not.toMatch(
+      /not synced/i,
+    );
+    expect(byId["alibaba/happyhorse-1.0"].access).toBe(ACCESS.NONE);
+    expect(byId["alibaba/happyhorse-1.0"].accessLabel).toBe("Not supported");
   });
 });

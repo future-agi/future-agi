@@ -16,7 +16,7 @@ const status = {
 };
 
 describe("F2 hosted managed card is always active without a toggle", () => {
-  it.each([false, undefined, true])(
+  it.each([undefined, true])(
     "renders the active balance card without an enable/disable checkbox when enabled is %s",
     (enabled) => {
       render(
@@ -40,4 +40,19 @@ describe("F2 hosted managed card is always active without a toggle", () => {
       ).toBeNull();
     },
   );
+
+  it("shows a calm off-state notice without a checkbox or Add funds when enabled is explicitly false", () => {
+    render(
+      <ManagedModelsCard
+        status={{ ...status, enabled: false }}
+        canWrite
+        gatewayId="default"
+      />,
+    );
+    expect(
+      screen.getByText("Model usage balance is off for this organization."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+  });
 });

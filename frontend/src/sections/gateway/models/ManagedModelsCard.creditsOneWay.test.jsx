@@ -65,9 +65,9 @@ describe("Model usage balance is always enabled without a disable toggle", () =>
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("keeps the card active and shows Add funds for an Owner or Admin even on legacy enabled:false", () => {
+  it("keeps the hosted card active and shows Add funds for an Owner or Admin at $0", () => {
     const { container } = renderCard({
-      status: { ...STATUS, enabled: false, balance_usd: 0 },
+      status: { ...STATUS, enabled: true, balance_usd: 0 },
       canWrite: true,
     });
     expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
@@ -80,7 +80,7 @@ describe("Model usage balance is always enabled without a disable toggle", () =>
 
   it("guides a member to an Owner or Admin when balance is empty, with zero account-team copy", () => {
     const { container } = renderCard({
-      status: { ...STATUS, enabled: false, balance_usd: 0 },
+      status: { ...STATUS, enabled: true, balance_usd: 0 },
       canWrite: false,
     });
     expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
@@ -88,5 +88,17 @@ describe("Model usage balance is always enabled without a disable toggle", () =>
       /Ask an organization Owner or Admin to add funds under Settings > Billing/,
     );
     expect(container.textContent).not.toMatch(/account team|balance is off/i);
+  });
+
+  it("renders a calm off-state notice with zero account-team copy when a self-hosted managed org is disabled", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, enabled: false, balance_usd: 0 },
+      canWrite: true,
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Model usage balance is off for this organization/,
+    );
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+    expect(container.textContent).not.toMatch(/account team/i);
   });
 });

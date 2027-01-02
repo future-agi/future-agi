@@ -46,16 +46,17 @@ UNPUSHED_FIRST_CONFIG_DESCRIPTION = "Initial organization config"
 def hosted_managed_models_deployment() -> bool:
     """Whether this deployment runs hosted/cloud managed models (always-on).
 
-    Returns False on self-hosted / OSS installs so they stay 100% inert with
-    zero outbound gateway calls.
+    Explicit ``AGENTCC_DEPLOYMENT_PROFILE=self-hosted`` takes precedence over
+    all other flags so self-hosted / OSS installs stay 100% inert with zero
+    outbound gateway calls.
     """
-    if os.environ.get(SETTING, "").strip().lower() in _TRUE:
-        return True
-    if hosted_profile_from_env():
-        return True
     profile = os.environ.get("AGENTCC_DEPLOYMENT_PROFILE", "").strip().lower()
     if profile == "self-hosted":
         return False
+    if hosted_profile_from_env():
+        return True
+    if os.environ.get(SETTING, "").strip().lower() in _TRUE:
+        return True
     return is_cloud_env(getattr(django_settings, "CLOUD_DEPLOYMENT", None))
 
 
@@ -106,7 +107,7 @@ def initial_managed_models(org) -> dict:
     return {"enabled": True}
 
 
-def ensure_first_org_config(org, user=None):
+def ensure_first_org_config(org, user=None, *, offered: bool | None = None):
     """Ensure a hosted organization has an active org config pushed to the
     gateway with Future AGI models enabled.
 
@@ -138,15 +139,16 @@ def ensure_first_org_config(org, user=None):
                     existing[0].change_description = FIRST_CONFIG_DESCRIPTION
                 return existing[0]
             return None
-        if not offered_by_gateway(org):
+        if offered is False or (offered is None and not offered_by_gateway(org)):
             return None
         from agentcc.services.org_config_writer import write_config_version
 
         # The writer's first version takes initial_managed_models (asked of
         # the gateway there, under the org lock); the patch names nothing.
+        first_patch = {"managed_models": {"enabled": True}} if offered is True else {}
         config, _ = write_config_version(
             org,
-            {},
+            first_patch,
             user=user,
             description=FIRST_CONFIG_DESCRIPTION,
         )

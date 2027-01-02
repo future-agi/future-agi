@@ -586,14 +586,19 @@ def list_console_models(organization, workspace=None, *, user=None):
     }
     catalog_models = []
     try:
+        from agentcc.services.managed_models_default import (
+            hosted_managed_models_deployment,
+        )
+
         credits = client.get_org_credits(org_id)
+        effective_enabled = hosted_managed_models_deployment() or credits_on
         managed.update(
             available=True,
-            enabled=True,
+            enabled=effective_enabled,
             balance_usd=_number(credits.get("balance_usd")),
             markup_percent=_number(credits.get("markup_percent")),
         )
-        credits_on = True
+        credits_on = effective_enabled
         catalog = _catalog(client)
         if catalog.get("available") is False:
             managed["available"] = False

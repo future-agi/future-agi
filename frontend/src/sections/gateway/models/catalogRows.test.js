@@ -303,11 +303,17 @@ describe("catalog rows", () => {
     expect(rowOf(list, "openai/gpt-4o").access).toBe(ACCESS.OWN_KEY);
   });
 
-  it("keeps managed rows active whenever the deployment offers managed models", () => {
-    const list = rows({ available: true, enabled: false });
-    const haiku = rowOf(list, "anthropic/claude-haiku-5.5");
-    expect(haiku.access).toBe(ACCESS.MANAGED);
-    expect(haiku.managedOn).toBe(true);
+  it("keeps managed rows active when enabled and respects enabled: false on self-hosted managed deployments", () => {
+    const onList = rows({ available: true, enabled: true });
+    const haikuOn = rowOf(onList, "anthropic/claude-haiku-5.5");
+    expect(haikuOn.access).toBe(ACCESS.MANAGED);
+    expect(haikuOn.managedOn).toBe(true);
+
+    const offList = rows({ available: true, enabled: false });
+    const haikuOff = rowOf(offList, "anthropic/claude-haiku-5.5");
+    expect(haikuOff.access).toBe(ACCESS.NONE);
+    expect(haikuOff.managedOn).toBe(false);
+    expect(haikuOff.accessLabel).toBe("Requires API key");
   });
 
   it("flag retiring models with their date", () => {

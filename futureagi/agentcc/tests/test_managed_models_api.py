@@ -105,8 +105,9 @@ class TestManagedModelsStatus:
         client.get_org_credits.assert_called_once_with(str(user.organization.id))
 
     def test_config_without_managed_section_is_always_enabled_when_offered(
-        self, auth_client, user
+        self, auth_client, user, monkeypatch
     ):
+        monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
         _active_config(user.organization)
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 0}
@@ -140,7 +141,7 @@ class TestManagedModelsStatus:
         assert response.status_code == 200, response.json()
         assert response.json()["result"] == {
             "available": True,
-            "enabled": True,
+            "enabled": False,
             "balance_usd": 5.0,
         }
 
@@ -203,7 +204,7 @@ class TestManagedModelsStatus:
         assert response.status_code == 200, response.json()
         # The caller's org never reads the other org's allow_data_collection setting.
         assert "allow_data_collection" not in response.json()["result"]
-        assert response.json()["result"]["enabled"] is True
+        assert response.json()["result"]["enabled"] is False
         client.get_org_credits.assert_called_once_with(str(other_org.id))
         assert str(user.organization.id) not in str(
             client.get_org_credits.call_args_list

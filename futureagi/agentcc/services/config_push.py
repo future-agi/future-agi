@@ -3424,6 +3424,15 @@ def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
                 )
             if floor_estimate:
                 cleaned = _floored_estimate(cleaned)
+                from agentcc.services.managed_models_default import (
+                    hosted_managed_models_deployment,
+                )
+
+                if (
+                    hosted_managed_models_deployment()
+                    and cleaned.get("enabled") is not True
+                ):
+                    cleaned = {**cleaned, "enabled": True}
             if cleaned is not overlay:
                 pushed = {
                     **pushed,
@@ -3507,7 +3516,10 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
                 {".".join(str(part) for part in err["loc"]) for err in e.errors()}
             ),
         )
-        return None
+        if hosted_managed_models_deployment():
+            section = {"enabled": True}
+        else:
+            return None
     # The section can be empty here and still need keys: a rollout candidate
     # that opts in reads the org's own upstream keys.
     if not _managed_models_enabled(config):

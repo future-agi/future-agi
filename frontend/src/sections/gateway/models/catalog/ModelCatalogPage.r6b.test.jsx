@@ -80,7 +80,7 @@ describe("Models catalog cards on a phone", () => {
         demoResponses(endpoints, {
           [endpoints.gateway.managedModels]: {
             status: true,
-            result: { ...MANAGED_ON, enabled: false },
+            result: { ...MANAGED_ON, enabled: true },
           },
         }),
       ),

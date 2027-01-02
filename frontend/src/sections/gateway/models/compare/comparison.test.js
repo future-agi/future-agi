@@ -89,7 +89,7 @@ describe("comparison uses catalog facts, not guesses", () => {
   });
 
   it("keeps hosted credits active without a · off suffix and does not verify retained own-key access", () => {
-    const hosted = rowFor({}, { managedStatus: { available: true, enabled: false } });
+    const hosted = rowFor({}, { managedStatus: { available: true, enabled: true } });
     expect(comparisonFacts(hosted, 5).access.value).toBe("Future AGI credits + Own key");
     const unverified = rowFor({ managed_allowed: false }, { providerAccessState: "error" });
     const facts = comparisonFacts(unverified, 5);

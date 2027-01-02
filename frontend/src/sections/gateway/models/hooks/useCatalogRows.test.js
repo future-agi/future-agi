@@ -154,7 +154,7 @@ describe("catalog cache after managed enablement mutations", () => {
       });
       await ready(next);
       expect(next.result.current.status.data.enabled).toBe(false);
-      expect(next.result.current.rows.some((row) => row.managedOn)).toBe(true);
+      expect(next.result.current.rows.every((row) => !row.managedOn)).toBe(true);
       expect(next.result.current.status.error).toBeNull();
     },
   );
