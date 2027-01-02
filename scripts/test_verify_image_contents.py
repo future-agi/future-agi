@@ -19,6 +19,9 @@ def _write_fake_runtime(root: Path, *, mode: str) -> None:
     (root / "django" / "__init__.py").write_text(
         "def setup():\n    return None\n", encoding="utf-8"
     )
+    for package in ("optuna", "gepa"):
+        (root / package).mkdir(parents=True, exist_ok=True)
+        (root / package / "__init__.py").write_text("", encoding="utf-8")
     (root / "nltk").mkdir(parents=True, exist_ok=True)
     (root / "nltk" / "__init__.py").write_text(
         textwrap.dedent(
@@ -181,6 +184,7 @@ def test_slim_verifier_passes_when_runtime_returns_typed_git_unavailable(
 ):
     res = _run_verifier(tmp_path, mode="refuse")
     assert res.returncode == 0, res.stdout + res.stderr
+    assert "PASS: Has prompt optimization packages" in res.stdout
     assert (
         "PASS: Slim runtime refuses git-dependent patching with typed 501 git_unavailable"
         in res.stdout
