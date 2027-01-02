@@ -5,19 +5,24 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_TIER_DEFAULTS,
   FLOW_CONTROL_DEFAULTS,
+  MAX_BUDGET_BYTES_DEFAULT,
   SCANNING_DEFAULTS,
   buildFirewallPatch,
+  buildGuardrailsMergePatch,
   buildGuardrailsPayload,
+  extractOrgGuardrailChecks,
   formatBytesLabel,
   hasFirewallV2Changed,
   hasGuardrailsChanged,
   parseFirewallV2Form,
   parseGuardrailsForm,
   validateBudgetBytes,
+  validateJsonPointer,
   validateJsonPointers,
+  validateOrgCheckName,
   validatePolicyComboDraft,
   validatePolicyRuleDraft,
-  validateWebhookUrl,
+  validatePolicyWhenExpr,
 } from "./firewallSchema";
 
 const ADMIN_SCHEMA_PATH = path.resolve(
@@ -36,11 +41,14 @@ describe("firewallSchema", () => {
     const parsed = parseFirewallV2Form({});
     expect(parsed.scanning.descriptions).toBe(SCANNING_DEFAULTS.descriptions);
     expect(parsed.scanning.shadow).toBe(SCANNING_DEFAULTS.shadow);
-    expect(parsed.scanning.scanArguments).toBe(false);
-    expect(parsed.scanning.scanResults).toBe(false);
-    expect(parsed.scanning.pii.enabled).toBe(false);
-    expect(parsed.scanning.secrets.enabled).toBe(false);
-    expect(parsed.scanning.webhooks).toEqual([]);
+    expect(parsed.scanning.arguments.promptInjection.enabled).toBe(false);
+    expect(parsed.scanning.results.promptInjection.enabled).toBe(false);
+    expect(parsed.scanning.arguments.pii.enabled).toBe(false);
+    expect(parsed.scanning.results.pii.enabled).toBe(false);
+    expect(parsed.scanning.arguments.secrets.enabled).toBe(false);
+    expect(parsed.scanning.results.secrets.enabled).toBe(false);
+    expect(parsed.scanning.arguments.attachedChecks).toEqual([]);
+    expect(parsed.scanning.results.attachedChecks).toEqual([]);
     expect(parsed.policy.defaultTier).toEqual(DEFAULT_TIER_DEFAULTS);
     expect(parsed.policy.rules).toEqual([]);
     expect(parsed.policy.combos).toEqual([]);
@@ -57,156 +65,146 @@ describe("firewallSchema", () => {
     expect(buildFirewallPatch(parsed, {})).toEqual({});
   });
 
-  it("round-trips scanning, policy, flow_control, and shaping while preserving unknown tokens and match fields", () => {
+  it("preserves per-stage scanner actions and unknown tokens untouched when toggling unrelated settings (P1-3, P1-4)", () => {
     const storedMcp = {
       scanning: {
         descriptions: "block",
         arguments: [
+          "mcpsec",
           "prompt-injection",
-          "pii-detection:mask",
-          "secret-detection:redact",
-          "webhook:override:https://fw.acme.com/hook",
-          "custom-org-check",
+          "pii:block",
+          "secrets:block",
+          "acme-pre-webhook",
+          "pii:custom-experimental",
         ],
         results: [
           "prompt-injection",
-          "pii-detection:mask",
-          "webhook:override:https://fw.acme.com/hook",
-          "webhook:block:https://fw.acme.com/post-only",
-          "futureagi:no-pricing-leak",
+          "pii:mask",
+          "secrets:redact",
+          "acme-post-webhook",
         ],
-        shadow: false,
-      },
-      policy: {
-        default_tier: {
-          read_only: "allow",
-          undeclared: "deny",
-          destructive: "approve",
-          destructive_prod: "deny",
-        },
-        rules: [
-          {
-            id: "external-email-approval",
-            match: {
-              tools: ["gmail__send_*"],
-              servers: ["gmail"],
-              agents: ["sales-bot"],
-              steps: ["act"],
-              env: ["prod"],
-            },
-            when: '!args.to.endsWith("@acme.com")',
-            action: "approve",
-            reason: "External recipient requires review",
-            shadow: true,
-          },
-        ],
-        combos: [
-          {
-            id: "no-mail-to-slack",
-            sequence: ["gmail__read_*", "slack__post_*"],
-            within: "run",
-            action: "deny",
-          },
-        ],
-      },
-      flow_control: {
-        mode: "enforce",
-        on_egress_after_taint: "deny",
-      },
-      shaping: {
-        per_tool: {
-          "*": { budget_bytes: 32768, project: ["/items"] },
-          "github/*": { budget_bytes: 8192 },
-        },
+        shadow: true,
       },
     };
 
     const parsed = parseFirewallV2Form(storedMcp);
-    expect(parsed.scanning.descriptions).toBe("block");
-    expect(parsed.scanning.shadow).toBe(false);
-    expect(parsed.scanning.promptInjectionMode).toBe("block");
-    expect(parsed.scanning.scanArguments).toBe(true);
-    expect(parsed.scanning.scanResults).toBe(true);
-    expect(parsed.scanning.pii).toEqual({
-      enabled: true,
-      action: "mask",
-      arguments: true,
-      results: true,
-    });
-    expect(parsed.scanning.secrets).toEqual({
-      enabled: true,
-      action: "redact",
-      arguments: true,
-      results: false,
-    });
-    expect(parsed.scanning.webhooks).toEqual([
-      {
-        id: "override::https://fw.acme.com/hook",
-        url: "https://fw.acme.com/hook",
-        mode: "override",
-        stage: "both",
-      },
-      {
-        id: "block::https://fw.acme.com/post-only",
-        url: "https://fw.acme.com/post-only",
-        mode: "block",
-        stage: "post",
-      },
+    expect(parsed.scanning.arguments.pii.action).toBe("block");
+    expect(parsed.scanning.results.pii.action).toBe("mask");
+    expect(parsed.scanning.arguments.secrets.action).toBe("block");
+    expect(parsed.scanning.results.secrets.action).toBe("redact");
+    expect(parsed.scanning.arguments.attachedChecks).toEqual([
+      "acme-pre-webhook",
+      "pii:custom-experimental",
     ]);
-    expect(parsed.scanning.extraArguments).toEqual(["custom-org-check"]);
-    expect(parsed.scanning.extraResults).toEqual(["futureagi:no-pricing-leak"]);
-    expect(parsed.policy.rules[0].extraMatch).toEqual({
-      agents: ["sales-bot"],
-      steps: ["act"],
-    });
-    expect(parsed.shaping).toEqual({
-      defaultBudgetBytes: "32768",
-      defaultProject: ["/items"],
-      overrides: [{ tool: "github/*", budgetBytes: "8192", project: [] }],
-    });
+    expect(parsed.scanning.results.attachedChecks).toEqual(["acme-post-webhook"]);
 
-    // Unedited round-trip produces an empty diff.
-    expect(buildFirewallPatch(parsed, storedMcp)).toEqual({});
+    // Toggle ONLY Shadow mode -> arguments and results MUST remain verbatim!
+    const toggledShadow = {
+      ...parsed,
+      scanning: { ...parsed.scanning, shadow: false },
+    };
+    const patch = buildFirewallPatch(toggledShadow, storedMcp);
+    expect(patch).toEqual({
+      scanning: {
+        descriptions: "block",
+        arguments: [
+          "mcpsec",
+          "prompt-injection",
+          "pii:block",
+          "secrets:block",
+          "acme-pre-webhook",
+          "pii:custom-experimental",
+        ],
+        results: [
+          "prompt-injection",
+          "pii:mask",
+          "secrets:redact",
+          "acme-post-webhook",
+        ],
+        shadow: false,
+      },
+    });
+  });
 
-    // Editing every section produces strictly schema-valid keys.
+  it("emits canonical PR #18902 scanner tokens when modified (never pii-detection:* or secret-detection:*)", () => {
+    const parsed = parseFirewallV2Form({
+      scanning: {
+        arguments: ["pii-detection", "secret-detection"],
+        results: ["injection"],
+        shadow: true,
+      },
+    });
     const edited = {
       ...parsed,
       scanning: {
         ...parsed.scanning,
-        pii: { ...parsed.scanning.pii, action: "hash" },
+        arguments: {
+          ...parsed.scanning.arguments,
+          promptInjection: { enabled: true, rawToken: null, modified: true },
+          mcpsec: { enabled: true, rawToken: null, modified: true },
+          pii: { enabled: true, action: "hash", rawToken: null, modified: true },
+          secrets: {
+            enabled: true,
+            action: "redact",
+            rawToken: null,
+            modified: true,
+          },
+          attachedChecks: ["acme-webhook"],
+        },
+        results: {
+          ...parsed.scanning.results,
+          promptInjection: { enabled: true, rawToken: null, modified: true },
+          pii: { enabled: true, action: "redact", rawToken: null, modified: true },
+          secrets: {
+            enabled: true,
+            action: "block",
+            rawToken: null,
+            modified: true,
+          },
+        },
       },
+    };
+    const patch = buildFirewallPatch(edited, {});
+    expect(patch.scanning).toEqual({
+      descriptions: "warn",
+      arguments: [
+        "mcpsec",
+        "prompt-injection",
+        "pii:hash",
+        "secrets:redact",
+        "acme-webhook",
+      ],
+      results: ["prompt-injection", "pii:redact", "secrets:block"],
+      shadow: true,
+    });
+  });
+
+  it("omits policy.default_tier when unchanged from defaults (P2-6) and matches admin schema strictly", () => {
+    const parsed = parseFirewallV2Form({});
+    const withOneRule = {
+      ...parsed,
       policy: {
         ...parsed.policy,
-        defaultTier: { ...parsed.policy.defaultTier, undeclared: "approve" },
-      },
-      flowControl: {
-        mode: "shadow",
-        onEgressAfterTaint: "approve",
-      },
-      shaping: {
-        defaultBudgetBytes: "65536",
-        defaultProject: ["/items", "/summary"],
-        overrides: [],
+        rules: [
+          {
+            id: "r1",
+            tools: ["gmail__send_*"],
+            servers: ["gmail"],
+            env: ["prod"],
+            when: '!args.to.endsWith("@acme.com")',
+            action: "approve",
+            reason: "External recipient",
+            shadow: false,
+          },
+        ],
       },
     };
 
-    const patch = buildFirewallPatch(edited, storedMcp);
-    expect(Object.keys(patch).sort()).toEqual([
-      "flow_control",
-      "policy",
-      "scanning",
-      "shaping",
-    ]);
-
-    // Check strict alignment with agentcc-admin.schema.json additionalProperties:false
-    for (const k of Object.keys(patch.scanning)) {
-      expect(allowedKeys("MCPScanningConfig")).toContain(k);
-    }
+    const patch = buildFirewallPatch(withOneRule, {});
+    expect(patch.policy.default_tier).toBeUndefined();
+    expect(Object.keys(patch.policy)).toEqual(["rules", "combos"]);
     for (const k of Object.keys(patch.policy)) {
       expect(allowedKeys("MCPPolicyConfig")).toContain(k);
-    }
-    for (const k of Object.keys(patch.policy.default_tier)) {
-      expect(allowedKeys("MCPPolicyDefaultTier")).toContain(k);
     }
     for (const k of Object.keys(patch.policy.rules[0])) {
       expect(allowedKeys("MCPPolicyRule")).toContain(k);
@@ -214,111 +212,226 @@ describe("firewallSchema", () => {
     for (const k of Object.keys(patch.policy.rules[0].match)) {
       expect(allowedKeys("MCPPolicyMatch")).toContain(k);
     }
-    for (const k of Object.keys(patch.policy.combos[0])) {
-      expect(allowedKeys("MCPPolicyCombo")).toContain(k);
-    }
-    for (const k of Object.keys(patch.flow_control)) {
-      expect(allowedKeys("MCPFlowControlConfig")).toContain(k);
-    }
-    for (const k of Object.keys(patch.shaping)) {
-      expect(allowedKeys("MCPShapingConfig")).toContain(k);
-    }
-    for (const k of Object.keys(patch.shaping.per_tool["*"])) {
-      expect(allowedKeys("MCPShapingToolConfig")).toContain(k);
-    }
 
-    // Extra tokens and preserved match fields remain intact.
-    expect(patch.scanning.arguments).toContain("pii-detection:hash");
-    expect(patch.scanning.arguments).toContain("custom-org-check");
-    expect(patch.scanning.results).toContain("futureagi:no-pricing-leak");
-    expect(patch.policy.rules[0].match.agents).toEqual(["sales-bot"]);
-    expect(patch.policy.rules[0].match.steps).toEqual(["act"]);
-    // Removed per-tool override emits RFC 7386 null tombstone.
-    expect(patch.shaping.per_tool["github/*"]).toBeNull();
-    expect(patch.shaping.per_tool["*"]).toEqual({
-      budget_bytes: 65536,
-      project: ["/items", "/summary"],
+    // Changing one tier emits ONLY that tier key.
+    const withDestructiveDeny = {
+      ...withOneRule,
+      policy: {
+        ...withOneRule.policy,
+        defaultTier: {
+          ...withOneRule.policy.defaultTier,
+          destructive: "deny",
+        },
+      },
+    };
+    const patch2 = buildFirewallPatch(withDestructiveDeny, {});
+    expect(patch2.policy.default_tier).toEqual({ destructive: "deny" });
+
+    // Reverting a stored tier key back to default emits null to unpin it.
+    const storedWithTier = { policy: { default_tier: { destructive: "deny" } } };
+    const parsedStored = parseFirewallV2Form(storedWithTier);
+    const reverted = {
+      ...parsedStored,
+      policy: {
+        ...parsedStored.policy,
+        defaultTier: {
+          ...parsedStored.policy.defaultTier,
+          destructive: "approve",
+        },
+      },
+    };
+    expect(buildFirewallPatch(reverted, storedWithTier)).toEqual({
+      policy: { default_tier: null, rules: [], combos: [] },
     });
   });
 
-  it("emits shaping: null when all stored shaping rules are removed", () => {
+  it("preserves empty-string root JSON pointer and validates RFC 6901 escapes (P2-4)", () => {
     const stored = {
-      shaping: { per_tool: { "*": { budget_bytes: 4096 } } },
+      shaping: {
+        per_tool: {
+          "*": { budget_bytes: 4096, project: ["", "/items", "/a~1b/c~0d"] },
+        },
+      },
     };
     const parsed = parseFirewallV2Form(stored);
-    const cleared = {
+    expect(parsed.shaping.defaultProject).toEqual(["", "/items", "/a~1b/c~0d"]);
+    expect(buildFirewallPatch(parsed, stored)).toEqual({});
+
+    expect(validateJsonPointer("")).toBe("");
+    expect(validateJsonPointer("/items")).toBe("");
+    expect(validateJsonPointer("/a~0b/c~1d")).toBe("");
+    expect(validateJsonPointer("items")).toMatch(/start with "\/"/);
+    expect(validateJsonPointer("/bad~2escape")).toMatch(/invalid "~" escape/i);
+    expect(validateJsonPointer("/trailing~")).toMatch(/invalid "~" escape/i);
+    expect(validateJsonPointers(["", "/valid~0"])).toBe("");
+  });
+
+  it("emits RFC 7386 tombstones for shaping deletions and legacy guardrails merge patch (P1-1)", () => {
+    const stored = {
+      shaping: {
+        per_tool: {
+          "*": { budget_bytes: 4096 },
+          "github__get_*": { budget_bytes: 2048 },
+        },
+      },
+    };
+    const parsed = parseFirewallV2Form(stored);
+    const removedOverride = {
+      ...parsed,
+      shaping: { ...parsed.shaping, overrides: [] },
+    };
+    expect(buildFirewallPatch(removedOverride, stored)).toEqual({
+      shaping: {
+        per_tool: {
+          "*": { budget_bytes: 4096 },
+          "github__get_*": null,
+        },
+      },
+    });
+
+    const clearedAll = {
       ...parsed,
       shaping: { defaultBudgetBytes: "", defaultProject: [], overrides: [] },
     };
-    expect(buildFirewallPatch(cleared, stored)).toEqual({ shaping: null });
-  });
+    expect(buildFirewallPatch(clearedAll, stored)).toEqual({ shaping: null });
 
-  it("keeps legacy guardrails payload strictly to MCPGuardrailOrgConfig keys", () => {
-    const stored = {
-      guardrails: {
-        enabled: true,
-        blocked_tools: ["shell"],
-        custom_patterns: ["legacy"],
-      },
+    // Guardrails merge patch deletes removed tool_rate_limits and legacy unknown keys.
+    const storedGuardrails = {
+      enabled: true,
+      blocked_tools: ["shell"],
+      tool_rate_limits: { github__search: 10, slack__post: 5 },
+      custom_patterns: ["(?i)password"],
     };
-    const form = parseGuardrailsForm(stored);
-    expect(hasGuardrailsChanged(form, stored)).toBe(false);
-    const payload = buildGuardrailsPayload({ ...form, validateOutputs: true });
-    for (const key of Object.keys(payload)) {
-      expect(allowedKeys("MCPGuardrailOrgConfig")).toContain(key);
-    }
-    expect(payload).toEqual({
+    const form = parseGuardrailsForm({ guardrails: storedGuardrails });
+    expect(hasGuardrailsChanged(form, { guardrails: storedGuardrails })).toBe(
+      false,
+    );
+    const mergePatch = buildGuardrailsMergePatch(
+      { ...form, validateOutputs: true, toolRateLimits: { github__search: 10 } },
+      storedGuardrails,
+    );
+    expect(mergePatch).toEqual({
+      custom_patterns: null,
       enabled: true,
       blocked_tools: ["shell"],
       allowed_servers: [],
       validate_inputs: false,
       validate_outputs: true,
-      tool_rate_limits: {},
+      tool_rate_limits: {
+        github__search: 10,
+        slack__post: null,
+      },
     });
+    const standalone = buildGuardrailsPayload({ ...form, validateOutputs: true });
+    for (const k of Object.keys(standalone)) {
+      expect(allowedKeys("MCPGuardrailOrgConfig")).toContain(k);
+    }
   });
 
-  it("validates budgets, JSON pointers, webhook URLs, policy rules, and combos", () => {
+  it("validates policy when expressions matching PR #18902 expr.go grammar (P2-3)", () => {
+    expect(validatePolicyWhenExpr("")).toBe("");
+    expect(validatePolicyWhenExpr('!args.to.endsWith("@acme.com")')).toBe("");
+    expect(
+      validatePolicyWhenExpr(
+        'env == "prod" && len(args.recipients) > 5 || server in ["gmail", "slack"]',
+      ),
+    ).toBe("");
+    expect(
+      validatePolicyWhenExpr(
+        'not (args.path matches "/etc/*") and args.domain.lower().trim() == "acme.com"',
+      ),
+    ).toBe("");
+    expect(validatePolicyWhenExpr("args.items[0].name contains 'prod'")).toBe(
+      "",
+    );
+
+    expect(validatePolicyWhenExpr('args.to = "x"')).toMatch(/==/);
+    expect(validatePolicyWhenExpr("args.a & args.b")).toMatch(/&&/);
+    expect(validatePolicyWhenExpr('args.to == "unterminated')).toMatch(
+      /Unterminated string/i,
+    );
+    expect(validatePolicyWhenExpr('(args.to == "a"')).toMatch(/\)/);
+    expect(validatePolicyWhenExpr("eval(args.x)")).toMatch(
+      /Unsupported function/i,
+    );
+    expect(validatePolicyWhenExpr("len()")).toMatch(/1 argument/i);
+    expect(validatePolicyWhenExpr('args.to.regex(".*")')).toMatch(
+      /Unsupported method/i,
+    );
+    expect(validatePolicyWhenExpr('args.to.endsWith("a", "b")')).toMatch(
+      /1 argument/i,
+    );
+    expect(validatePolicyWhenExpr("a".repeat(4097))).toMatch(/maximum length/i);
+  });
+
+  it("validates budgets with upper bound (P2-5), org check names (P1-5), rules, and combos", () => {
     expect(validateBudgetBytes("")).toBe("");
     expect(validateBudgetBytes("4096")).toBe("");
+    expect(validateBudgetBytes(String(MAX_BUDGET_BYTES_DEFAULT))).toBe("");
+    expect(validateBudgetBytes(String(MAX_BUDGET_BYTES_DEFAULT + 1))).toMatch(
+      /must not exceed/i,
+    );
+    expect(validateBudgetBytes("5000", 4096)).toMatch(/must not exceed/i);
     expect(validateBudgetBytes("0")).not.toBe("");
     expect(validateBudgetBytes("-5")).not.toBe("");
     expect(validateBudgetBytes("12.5")).not.toBe("");
 
-    expect(validateJsonPointers(["/items", "/a/b"])).toBe("");
-    expect(validateJsonPointers(["items"])).toMatch(/start with "\/"/);
-
-    expect(validateWebhookUrl("https://guard.acme.com/hook")).toBe("");
-    expect(validateWebhookUrl("http://guard.internal/hook")).toBe("");
-    expect(validateWebhookUrl("ftp://guard.acme.com/hook")).not.toBe("");
-    expect(validateWebhookUrl("not-a-url")).not.toBe("");
-    expect(validateWebhookUrl("https://guard.acme.com/bad url")).not.toBe("");
-    expect(validateWebhookUrl("https://guard.acme.com/\u0000")).not.toBe("");
+    expect(validateOrgCheckName("acme-mcp-webhook")).toBe("");
+    expect(validateOrgCheckName("finance.policy_v2")).toBe("");
+    expect(validateOrgCheckName("https://evil.example.com/hook")).toMatch(
+      /not a URL/i,
+    );
+    expect(validateOrgCheckName("user@acme.com")).toMatch(/not a URL/i);
+    expect(validateOrgCheckName("hook?token=secret")).toMatch(/not a URL/i);
+    expect(validateOrgCheckName("pii:block")).toMatch(/built-in scanner/i);
+    expect(validateOrgCheckName("webhook:override:https://x")).toMatch(
+      /not a URL|built-in/i,
+    );
 
     expect(
       validatePolicyRuleDraft(
-        { id: "r1", tools: ["github/*"], action: "deny" },
+        { id: "r1", tools: ["github__delete_*"], action: "deny" },
         ["r1"],
       ),
     ).toMatch(/already exists/);
     expect(
-      validatePolicyRuleDraft({ id: "r2", tools: [], action: "deny" }, []),
-    ).toMatch(/tool glob/);
+      validatePolicyRuleDraft(
+        {
+          id: "r2",
+          tools: ["gmail__send_*"],
+          action: "deny",
+          when: 'args.to = "x"',
+        },
+        [],
+      ),
+    ).toMatch(/Invalid condition/i);
 
     expect(
       validatePolicyComboDraft(
-        { id: "c1", first: "a/*", second: "b/*", action: "deny" },
+        { id: "c1", first: "a__read_*", second: "b__post_*", action: "deny" },
         ["c1"],
       ),
     ).toMatch(/already exists/);
-    expect(
-      validatePolicyComboDraft(
-        { id: "c2", first: "a/*", second: "", action: "deny" },
-        [],
-      ),
-    ).toMatch(/first and second/);
+
+    const checks = extractOrgGuardrailChecks({
+      checks: {
+        "acme-webhook": {
+          enabled: true,
+          config: { type: "webhook", url: "https://fw.acme.com/hook" },
+        },
+        "no-pricing-leak": {
+          enabled: false,
+          config: { provider: "futureagi", condition: "No external pricing" },
+        },
+      },
+    });
+    expect(checks).toEqual([
+      { name: "acme-webhook", enabled: true, kind: "webhook", action: "" },
+      { name: "no-pricing-leak", enabled: false, kind: "futureagi", action: "" },
+    ]);
 
     expect(formatBytesLabel("512")).toBe("512 B");
     expect(formatBytesLabel("65536")).toBe("64 KB");
-    expect(formatBytesLabel("2097152")).toBe("2.0 MB");
+    expect(formatBytesLabel("10485760")).toBe("10.0 MB");
   });
 });

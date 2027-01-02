@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Checkbox from "@mui/material/Checkbox";
 import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
@@ -15,7 +14,7 @@ import { AdminSwitch } from "../../components/GatewayWriteControls";
 import { GatewayStatusChip } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
 
-const MODE_OPTIONS = [
+const DESCRIPTION_MODE_OPTIONS = [
   { value: "off", label: "Off" },
   { value: "warn", label: "Warn" },
   { value: "block", label: "Block" },
@@ -36,77 +35,24 @@ const SECRET_ACTION_OPTIONS = [
 export default function ScanningSection({ scanning, disabled, onChange }) {
   const update = (patch) => onChange({ ...scanning, ...patch });
 
-  const handleInjectionModeChange = (nextMode) => {
-    if (nextMode === "off") {
-      update({
-        promptInjectionMode: "off",
-        descriptions: "off",
-        scanArguments: false,
-        scanResults: false,
-      });
-      return;
-    }
-    const enableSurfaces = !scanning.scanArguments && !scanning.scanResults;
+  const updateStageBuiltin = (stageKey, builtinKey, patch) => {
+    const prevStage = scanning[stageKey];
     update({
-      promptInjectionMode: nextMode,
-      descriptions: nextMode,
-      scanArguments: enableSurfaces ? true : scanning.scanArguments,
-      scanResults: enableSurfaces ? true : scanning.scanResults,
-    });
-  };
-
-  const handlePiiToggle = (checked) => {
-    update({
-      pii: {
-        ...scanning.pii,
-        enabled: checked,
-        arguments:
-          checked && !scanning.pii.arguments && !scanning.pii.results
-            ? true
-            : scanning.pii.arguments,
-        results:
-          checked && !scanning.pii.arguments && !scanning.pii.results
-            ? true
-            : scanning.pii.results,
+      [stageKey]: {
+        ...prevStage,
+        [builtinKey]: {
+          ...prevStage[builtinKey],
+          ...patch,
+          modified: true,
+        },
       },
     });
   };
 
-  const handlePiiScope = (field, checked) => {
-    const next = { ...scanning.pii, [field]: checked };
-    if (!next.arguments && !next.results) {
-      next.enabled = false;
-    }
-    update({ pii: next });
-  };
-
-  const handleSecretToggle = (checked) => {
-    update({
-      secrets: {
-        ...scanning.secrets,
-        enabled: checked,
-        arguments:
-          checked && !scanning.secrets.arguments && !scanning.secrets.results
-            ? true
-            : scanning.secrets.arguments,
-        results:
-          checked && !scanning.secrets.arguments && !scanning.secrets.results
-            ? true
-            : scanning.secrets.results,
-      },
-    });
-  };
-
-  const handleSecretScope = (field, checked) => {
-    const next = { ...scanning.secrets, [field]: checked };
-    if (!next.arguments && !next.results) {
-      next.enabled = false;
-    }
-    update({ secrets: next });
-  };
-
-  const disableOptions = (opts) =>
-    opts.map((opt) => ({ ...opt, disabled: Boolean(disabled) }));
+  const descriptionOptions = DESCRIPTION_MODE_OPTIONS.map((opt) => ({
+    ...opt,
+    disabled: Boolean(disabled),
+  }));
 
   return (
     <Stack spacing={3}>
@@ -145,29 +91,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
       </Section>
 
       <Section variant="panel">
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          alignItems={{ xs: "flex-start", sm: "center" }}
-          justifyContent="space-between"
-          spacing={1.5}
-          sx={{ mb: 1.5 }}
-        >
-          <Box>
-            <SectionTitle title="Prompt injection shield" />
-            <Typography typography="s2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Detect direct prompt injection in arguments, indirect injection in
-              tool outputs, and poisoned tool descriptions on discovery.
-            </Typography>
-          </Box>
-          <SegmentedFilter
-            aria-label="Prompt injection shield mode"
-            value={scanning.promptInjectionMode}
-            onChange={handleInjectionModeChange}
-            options={disableOptions(MODE_OPTIONS)}
-          />
-        </Stack>
-
-        <Divider sx={{ my: 2 }} />
+        <Box sx={{ mb: 1 }}>
+          <SectionTitle title="Prompt injection shield" />
+        </Box>
+        <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
+          Detect direct prompt injection in arguments, indirect injection in
+          tool outputs, and poisoned tool descriptions on discovery. Enforcement
+          follows Shadow mode above.
+        </Typography>
 
         <Stack spacing={2}>
           <Stack
@@ -188,47 +119,22 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
             <SegmentedFilter
               aria-label="Tool description scanning mode"
               value={scanning.descriptions}
-              onChange={(descriptions) => {
-                const allOff =
-                  descriptions === "off" &&
-                  !scanning.scanArguments &&
-                  !scanning.scanResults;
-                update({
-                  descriptions,
-                  promptInjectionMode: allOff
-                    ? "off"
-                    : descriptions !== "off" &&
-                        scanning.promptInjectionMode === "off"
-                      ? descriptions
-                      : scanning.promptInjectionMode,
-                });
-              }}
-              options={disableOptions(MODE_OPTIONS)}
+              onChange={(descriptions) => update({ descriptions })}
+              options={descriptionOptions}
             />
           </Stack>
+
+          <Divider />
 
           <FormControlLabel
             control={
               <AdminSwitch
-                checked={
-                  scanning.promptInjectionMode !== "off" &&
-                  scanning.scanArguments
+                checked={scanning.arguments.promptInjection.enabled}
+                onChange={(e) =>
+                  updateStageBuiltin("arguments", "promptInjection", {
+                    enabled: e.target.checked,
+                  })
                 }
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  const allOff =
-                    !checked &&
-                    !scanning.scanResults &&
-                    scanning.descriptions === "off";
-                  update({
-                    scanArguments: checked,
-                    promptInjectionMode: allOff
-                      ? "off"
-                      : checked && scanning.promptInjectionMode === "off"
-                        ? "block"
-                        : scanning.promptInjectionMode,
-                  });
-                }}
                 disabled={disabled}
               />
             }
@@ -238,29 +144,57 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           <FormControlLabel
             control={
               <AdminSwitch
-                checked={
-                  scanning.promptInjectionMode !== "off" && scanning.scanResults
+                checked={scanning.results.promptInjection.enabled}
+                onChange={(e) =>
+                  updateStageBuiltin("results", "promptInjection", {
+                    enabled: e.target.checked,
+                  })
                 }
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  const allOff =
-                    !checked &&
-                    !scanning.scanArguments &&
-                    scanning.descriptions === "off";
-                  update({
-                    scanResults: checked,
-                    promptInjectionMode: allOff
-                      ? "off"
-                      : checked && scanning.promptInjectionMode === "off"
-                        ? "block"
-                        : scanning.promptInjectionMode,
-                  });
-                }}
                 disabled={disabled}
               />
             }
             label="Scan tool results for indirect prompt injection (post-call)"
           />
+
+          <Divider />
+
+          <Typography
+            typography="s1"
+            color="text.primary"
+            fontWeight="fontWeightMedium"
+          >
+            Built-in MCPSec regex guard
+          </Typography>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+            <FormControlLabel
+              control={
+                <AdminSwitch
+                  checked={scanning.arguments.mcpsec.enabled}
+                  onChange={(e) =>
+                    updateStageBuiltin("arguments", "mcpsec", {
+                      enabled: e.target.checked,
+                    })
+                  }
+                  disabled={disabled}
+                />
+              }
+              label="MCPSec regex guard on arguments"
+            />
+            <FormControlLabel
+              control={
+                <AdminSwitch
+                  checked={scanning.results.mcpsec.enabled}
+                  onChange={(e) =>
+                    updateStageBuiltin("results", "mcpsec", {
+                      enabled: e.target.checked,
+                    })
+                  }
+                  disabled={disabled}
+                />
+              }
+              label="MCPSec regex guard on results"
+            />
+          </Stack>
         </Stack>
       </Section>
 
@@ -269,8 +203,8 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           <SectionTitle title="PII and secret protection" />
         </Box>
         <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-          Block or remediate sensitive data inline across tool arguments and
-          results without hosting an external service.
+          Configure blocking or inline remediation independently for inbound
+          tool arguments and outbound tool results.
         </Typography>
 
         <Stack spacing={2.5}>
@@ -282,74 +216,96 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
               borderColor: "divider",
             }}
           >
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              spacing={2}
-              alignItems={{ xs: "stretch", md: "center" }}
-              justifyContent="space-between"
+            <Typography
+              typography="s1"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+              sx={{ mb: 1.5 }}
             >
-              <FormControlLabel
-                control={
-                  <AdminSwitch
-                    checked={scanning.pii.enabled}
-                    onChange={(e) => handlePiiToggle(e.target.checked)}
-                    disabled={disabled}
-                  />
-                }
-                label="Enable PII detection"
-              />
-              <TextField
-                select
-                size="small"
-                label="PII action"
-                value={scanning.pii.action}
-                onChange={(e) =>
-                  update({
-                    pii: { ...scanning.pii, action: e.target.value },
-                  })
-                }
-                disabled={disabled || !scanning.pii.enabled}
-                sx={{ minWidth: 260 }}
+              PII detection
+            </Typography>
+            <Stack spacing={1.5}>
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                spacing={2}
+                alignItems={{ xs: "stretch", md: "center" }}
+                justifyContent="space-between"
               >
-                {PII_ACTION_OPTIONS.map((opt) => (
-                  <MenuItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Stack>
+                <FormControlLabel
+                  control={
+                    <AdminSwitch
+                      checked={scanning.arguments.pii.enabled}
+                      onChange={(e) =>
+                        updateStageBuiltin("arguments", "pii", {
+                          enabled: e.target.checked,
+                        })
+                      }
+                      disabled={disabled}
+                    />
+                  }
+                  label="Enable PII detection (arguments)"
+                />
+                <TextField
+                  select
+                  size="small"
+                  label="PII action (arguments)"
+                  value={scanning.arguments.pii.action}
+                  onChange={(e) =>
+                    updateStageBuiltin("arguments", "pii", {
+                      action: e.target.value,
+                    })
+                  }
+                  disabled={disabled || !scanning.arguments.pii.enabled}
+                  sx={{ minWidth: 260 }}
+                >
+                  {PII_ACTION_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Stack>
 
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={2}
-              sx={{ mt: 1, pl: { sm: 1 } }}
-            >
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={scanning.pii.arguments}
-                    onChange={(e) =>
-                      handlePiiScope("arguments", e.target.checked)
-                    }
-                    disabled={disabled || !scanning.pii.enabled}
-                  />
-                }
-                label="Apply PII check to tool arguments"
-              />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={scanning.pii.results}
-                    onChange={(e) =>
-                      handlePiiScope("results", e.target.checked)
-                    }
-                    disabled={disabled || !scanning.pii.enabled}
-                  />
-                }
-                label="Apply PII check to tool results"
-              />
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                spacing={2}
+                alignItems={{ xs: "stretch", md: "center" }}
+                justifyContent="space-between"
+              >
+                <FormControlLabel
+                  control={
+                    <AdminSwitch
+                      checked={scanning.results.pii.enabled}
+                      onChange={(e) =>
+                        updateStageBuiltin("results", "pii", {
+                          enabled: e.target.checked,
+                        })
+                      }
+                      disabled={disabled}
+                    />
+                  }
+                  label="Enable PII detection (results)"
+                />
+                <TextField
+                  select
+                  size="small"
+                  label="PII action (results)"
+                  value={scanning.results.pii.action}
+                  onChange={(e) =>
+                    updateStageBuiltin("results", "pii", {
+                      action: e.target.value,
+                    })
+                  }
+                  disabled={disabled || !scanning.results.pii.enabled}
+                  sx={{ minWidth: 260 }}
+                >
+                  {PII_ACTION_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Stack>
             </Stack>
           </Box>
 
@@ -361,74 +317,96 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
               borderColor: "divider",
             }}
           >
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              spacing={2}
-              alignItems={{ xs: "stretch", md: "center" }}
-              justifyContent="space-between"
+            <Typography
+              typography="s1"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+              sx={{ mb: 1.5 }}
             >
-              <FormControlLabel
-                control={
-                  <AdminSwitch
-                    checked={scanning.secrets.enabled}
-                    onChange={(e) => handleSecretToggle(e.target.checked)}
-                    disabled={disabled}
-                  />
-                }
-                label="Enable secret redaction"
-              />
-              <TextField
-                select
-                size="small"
-                label="Secret action"
-                value={scanning.secrets.action}
-                onChange={(e) =>
-                  update({
-                    secrets: { ...scanning.secrets, action: e.target.value },
-                  })
-                }
-                disabled={disabled || !scanning.secrets.enabled}
-                sx={{ minWidth: 260 }}
+              Secret protection
+            </Typography>
+            <Stack spacing={1.5}>
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                spacing={2}
+                alignItems={{ xs: "stretch", md: "center" }}
+                justifyContent="space-between"
               >
-                {SECRET_ACTION_OPTIONS.map((opt) => (
-                  <MenuItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Stack>
+                <FormControlLabel
+                  control={
+                    <AdminSwitch
+                      checked={scanning.arguments.secrets.enabled}
+                      onChange={(e) =>
+                        updateStageBuiltin("arguments", "secrets", {
+                          enabled: e.target.checked,
+                        })
+                      }
+                      disabled={disabled}
+                    />
+                  }
+                  label="Enable secret redaction (arguments)"
+                />
+                <TextField
+                  select
+                  size="small"
+                  label="Secret action (arguments)"
+                  value={scanning.arguments.secrets.action}
+                  onChange={(e) =>
+                    updateStageBuiltin("arguments", "secrets", {
+                      action: e.target.value,
+                    })
+                  }
+                  disabled={disabled || !scanning.arguments.secrets.enabled}
+                  sx={{ minWidth: 260 }}
+                >
+                  {SECRET_ACTION_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Stack>
 
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={2}
-              sx={{ mt: 1, pl: { sm: 1 } }}
-            >
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={scanning.secrets.arguments}
-                    onChange={(e) =>
-                      handleSecretScope("arguments", e.target.checked)
-                    }
-                    disabled={disabled || !scanning.secrets.enabled}
-                  />
-                }
-                label="Apply secret check to tool arguments"
-              />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={scanning.secrets.results}
-                    onChange={(e) =>
-                      handleSecretScope("results", e.target.checked)
-                    }
-                    disabled={disabled || !scanning.secrets.enabled}
-                  />
-                }
-                label="Apply secret check to tool results"
-              />
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                spacing={2}
+                alignItems={{ xs: "stretch", md: "center" }}
+                justifyContent="space-between"
+              >
+                <FormControlLabel
+                  control={
+                    <AdminSwitch
+                      checked={scanning.results.secrets.enabled}
+                      onChange={(e) =>
+                        updateStageBuiltin("results", "secrets", {
+                          enabled: e.target.checked,
+                        })
+                      }
+                      disabled={disabled}
+                    />
+                  }
+                  label="Enable secret redaction (results)"
+                />
+                <TextField
+                  select
+                  size="small"
+                  label="Secret action (results)"
+                  value={scanning.results.secrets.action}
+                  onChange={(e) =>
+                    updateStageBuiltin("results", "secrets", {
+                      action: e.target.value,
+                    })
+                  }
+                  disabled={disabled || !scanning.results.secrets.enabled}
+                  sx={{ minWidth: 260 }}
+                >
+                  {SECRET_ACTION_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Stack>
             </Stack>
           </Box>
         </Stack>
@@ -437,25 +415,27 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
   );
 }
 
+const stageShape = PropTypes.shape({
+  promptInjection: PropTypes.shape({ enabled: PropTypes.bool.isRequired })
+    .isRequired,
+  mcpsec: PropTypes.shape({ enabled: PropTypes.bool.isRequired }).isRequired,
+  pii: PropTypes.shape({
+    enabled: PropTypes.bool.isRequired,
+    action: PropTypes.oneOf(["block", "redact", "mask", "hash"]).isRequired,
+  }).isRequired,
+  secrets: PropTypes.shape({
+    enabled: PropTypes.bool.isRequired,
+    action: PropTypes.oneOf(["redact", "block"]).isRequired,
+  }).isRequired,
+  attachedChecks: PropTypes.arrayOf(PropTypes.string).isRequired,
+});
+
 ScanningSection.propTypes = {
   scanning: PropTypes.shape({
     descriptions: PropTypes.oneOf(["off", "warn", "block"]).isRequired,
     shadow: PropTypes.bool.isRequired,
-    promptInjectionMode: PropTypes.oneOf(["off", "warn", "block"]).isRequired,
-    scanArguments: PropTypes.bool.isRequired,
-    scanResults: PropTypes.bool.isRequired,
-    pii: PropTypes.shape({
-      enabled: PropTypes.bool.isRequired,
-      action: PropTypes.oneOf(["block", "redact", "mask", "hash"]).isRequired,
-      arguments: PropTypes.bool.isRequired,
-      results: PropTypes.bool.isRequired,
-    }).isRequired,
-    secrets: PropTypes.shape({
-      enabled: PropTypes.bool.isRequired,
-      action: PropTypes.oneOf(["redact", "block"]).isRequired,
-      arguments: PropTypes.bool.isRequired,
-      results: PropTypes.bool.isRequired,
-    }).isRequired,
+    arguments: stageShape.isRequired,
+    results: stageShape.isRequired,
   }).isRequired,
   disabled: PropTypes.bool,
   onChange: PropTypes.func.isRequired,

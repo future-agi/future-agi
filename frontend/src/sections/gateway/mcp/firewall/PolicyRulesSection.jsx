@@ -23,6 +23,7 @@ import {
   POLICY_ENVS,
   validatePolicyComboDraft,
   validatePolicyRuleDraft,
+  validatePolicyWhenExpr,
 } from "./firewallSchema";
 
 const RISK_TIERS = [
@@ -69,6 +70,7 @@ const EMPTY_RULE_DRAFT = {
   action: "approve",
   reason: "",
   shadow: false,
+  extraMatch: undefined,
 };
 
 const EMPTY_COMBO_DRAFT = {
@@ -85,6 +87,12 @@ function parseToolGlobs(text) {
     .filter(Boolean);
 }
 
+function mergePendingChip(list, pendingText) {
+  const trimmed = String(pendingText || "").trim();
+  if (!trimmed) return list;
+  return list.includes(trimmed) ? list : [...list, trimmed];
+}
+
 export default function PolicyRulesSection({
   policy,
   configuredServers,
@@ -93,17 +101,24 @@ export default function PolicyRulesSection({
   onPendingChange,
 }) {
   const [ruleDraft, setRuleDraft] = useState(EMPTY_RULE_DRAFT);
+  const [editingIndex, setEditingIndex] = useState(-1);
+  const [serverInputValue, setServerInputValue] = useState("");
   const [ruleError, setRuleError] = useState("");
   const [comboDraft, setComboDraft] = useState(EMPTY_COMBO_DRAFT);
   const [comboError, setComboError] = useState("");
 
+  const isEditing = editingIndex >= 0;
+  const liveWhenError = validatePolicyWhenExpr(ruleDraft.when);
+
   const hasPendingRule = Boolean(
     !disabled &&
-      (ruleDraft.id.trim() ||
+      (isEditing ||
+        ruleDraft.id.trim() ||
         ruleDraft.toolsText.trim() ||
         ruleDraft.when.trim() ||
         ruleDraft.reason.trim() ||
         ruleDraft.servers.length > 0 ||
+        serverInputValue.trim() ||
         ruleDraft.env.length > 0),
   );
   const hasPendingCombo = Boolean(
@@ -127,39 +142,98 @@ export default function PolicyRulesSection({
     });
   };
 
-  const handleAddRule = () => {
+  const resetRuleEditor = () => {
+    setRuleDraft(EMPTY_RULE_DRAFT);
+    setEditingIndex(-1);
+    setServerInputValue("");
+    setRuleError("");
+  };
+
+  // P2-1: commit any unsubmitted text in Servers input on blur or submit.
+  const commitServerInput = () => {
+    const trimmed = serverInputValue.trim();
+    if (!trimmed) return;
+    setRuleDraft((prev) => ({
+      ...prev,
+      servers: mergePendingChip(prev.servers, trimmed),
+    }));
+    setServerInputValue("");
+  };
+
+  const handleSubmitRule = () => {
     const tools = parseToolGlobs(ruleDraft.toolsText);
+    const mergedServers = mergePendingChip(ruleDraft.servers, serverInputValue);
     const nextRule = {
       id: ruleDraft.id.trim(),
       tools,
-      servers: ruleDraft.servers,
+      servers: mergedServers,
       env: ruleDraft.env,
       when: ruleDraft.when.trim(),
       action: ruleDraft.action,
       reason: ruleDraft.reason.trim(),
       shadow: Boolean(ruleDraft.shadow),
+      ...(ruleDraft.extraMatch ? { extraMatch: ruleDraft.extraMatch } : {}),
     };
-    const error = validatePolicyRuleDraft(
-      nextRule,
-      policy.rules.map((r) => r.id),
-    );
+    const otherIds = policy.rules
+      .filter((_, idx) => idx !== editingIndex)
+      .map((r) => r.id);
+    const error = validatePolicyRuleDraft(nextRule, otherIds);
     if (error) {
       setRuleError(error);
       return;
     }
+
+    const nextRules = isEditing
+      ? policy.rules.map((r, idx) => (idx === editingIndex ? nextRule : r))
+      : [...policy.rules, nextRule];
     onChange({
       ...policy,
-      rules: [...policy.rules, nextRule],
+      rules: nextRules,
     });
-    setRuleDraft(EMPTY_RULE_DRAFT);
+    resetRuleEditor();
+  };
+
+  const handleEditRule = (index) => {
+    const rule = policy.rules[index];
+    if (!rule) return;
+    setRuleDraft({
+      id: rule.id,
+      toolsText: rule.tools.join(", "),
+      servers: rule.servers || [],
+      env: rule.env || [],
+      when: rule.when || "",
+      action: rule.action,
+      reason: rule.reason || "",
+      shadow: Boolean(rule.shadow),
+      extraMatch: rule.extraMatch,
+    });
+    setEditingIndex(index);
+    setServerInputValue("");
     setRuleError("");
   };
 
-  const handleRemoveRule = (id) => {
+  // P2-2: reorder rules (first match wins).
+  const handleMoveRule = (index, delta) => {
+    const target = index + delta;
+    if (target < 0 || target >= policy.rules.length) return;
+    const next = [...policy.rules];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    onChange({ ...policy, rules: next });
+    if (editingIndex === index) setEditingIndex(target);
+    else if (editingIndex === target) setEditingIndex(index);
+  };
+
+  const handleRemoveRule = (id, index) => {
     onChange({
       ...policy,
       rules: policy.rules.filter((rule) => rule.id !== id),
     });
+    if (editingIndex === index) {
+      resetRuleEditor();
+    } else if (editingIndex > index) {
+      setEditingIndex((prev) => prev - 1);
+    }
   };
 
   const handleToggleRuleShadow = (id, checked) => {
@@ -217,9 +291,9 @@ export default function PolicyRulesSection({
         <SectionTitle title="Policy rules and risk tiers" />
       </Box>
       <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-        Set fallback actions by tool risk tier, author declarative tool-glob
-        rules with argument predicates, and block dangerous two-tool sequences
-        within a run.
+        Set fallback actions by tool risk tier, author ordered tool-glob rules
+        with argument predicates, and block dangerous two-tool sequences within
+        a run.
       </Typography>
 
       <Typography
@@ -285,8 +359,8 @@ export default function PolicyRulesSection({
         Policy rules
       </Typography>
       <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-        First matching rule wins before falling back to risk tiers. Add an
-        optional argument condition in{" "}
+        Evaluated top to bottom — first matching rule wins before falling back
+        to risk tiers. Add an optional argument condition in{" "}
         <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
           when
         </Box>
@@ -295,7 +369,7 @@ export default function PolicyRulesSection({
 
       {policy.rules.length > 0 && (
         <Stack spacing={1} sx={{ mb: 2 }}>
-          {policy.rules.map((rule) => (
+          {policy.rules.map((rule, index) => (
             <Stack
               key={rule.id}
               direction={{ xs: "column", md: "row" }}
@@ -373,7 +447,7 @@ export default function PolicyRulesSection({
                   </Typography>
                 )}
               </Box>
-              <Stack direction="row" spacing={1} alignItems="center">
+              <Stack direction="row" spacing={0.5} alignItems="center">
                 <FormControlLabel
                   control={
                     <AdminSwitch
@@ -386,12 +460,36 @@ export default function PolicyRulesSection({
                     />
                   }
                   label="Shadow"
-                  sx={{ mr: 0 }}
+                  sx={{ mr: 0.5 }}
                 />
                 <IconButton
                   size="small"
+                  aria-label={`Move policy rule ${rule.id} up`}
+                  onClick={() => handleMoveRule(index, -1)}
+                  disabled={disabled || index === 0}
+                >
+                  <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+                </IconButton>
+                <IconButton
+                  size="small"
+                  aria-label={`Move policy rule ${rule.id} down`}
+                  onClick={() => handleMoveRule(index, 1)}
+                  disabled={disabled || index === policy.rules.length - 1}
+                >
+                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                </IconButton>
+                <IconButton
+                  size="small"
+                  aria-label={`Edit policy rule ${rule.id}`}
+                  onClick={() => handleEditRule(index)}
+                  disabled={disabled}
+                >
+                  <Iconify icon="solar:pen-linear" width={14} />
+                </IconButton>
+                <IconButton
+                  size="small"
                   aria-label={`Remove policy rule ${rule.id}`}
-                  onClick={() => handleRemoveRule(rule.id)}
+                  onClick={() => handleRemoveRule(rule.id, index)}
                   disabled={disabled}
                 >
                   <Iconify icon="solar:close-linear" width={14} />
@@ -428,7 +526,7 @@ export default function PolicyRulesSection({
             <TextField
               size="small"
               label="Tool globs"
-              placeholder="gmail__send_*, slack__post_*"
+              placeholder="gmail__send_*, github__delete_*"
               value={ruleDraft.toolsText}
               onChange={(e) => {
                 setRuleDraft((prev) => ({
@@ -463,10 +561,16 @@ export default function PolicyRulesSection({
               label="When condition (optional)"
               placeholder='!args.to.endsWith("@acme.com")'
               value={ruleDraft.when}
-              onChange={(e) =>
-                setRuleDraft((prev) => ({ ...prev, when: e.target.value }))
-              }
+              onChange={(e) => {
+                setRuleDraft((prev) => ({ ...prev, when: e.target.value }));
+                setRuleError("");
+              }}
               disabled={disabled}
+              error={Boolean(liveWhenError)}
+              helperText={
+                liveWhenError ||
+                "Variables: args.<field>, tool, server, agent, step, env"
+              }
               inputProps={{ style: { fontFamily: GATEWAY_MONO } }}
               sx={{ flex: 1 }}
             />
@@ -494,9 +598,12 @@ export default function PolicyRulesSection({
               size="small"
               options={configuredServers}
               value={ruleDraft.servers}
-              onChange={(_, servers) =>
-                setRuleDraft((prev) => ({ ...prev, servers }))
-              }
+              inputValue={serverInputValue}
+              onInputChange={(_, value) => setServerInputValue(value)}
+              onChange={(_, servers) => {
+                setRuleDraft((prev) => ({ ...prev, servers }));
+                setServerInputValue("");
+              }}
               disabled={disabled}
               sx={{ flex: 1 }}
               renderInput={(params) => (
@@ -505,6 +612,7 @@ export default function PolicyRulesSection({
                   size="small"
                   label="Servers (optional)"
                   placeholder="All servers"
+                  onBlur={commitServerInput}
                 />
               )}
             />
@@ -556,26 +664,24 @@ export default function PolicyRulesSection({
                 <Button
                   size="small"
                   variant="text"
-                  onClick={() => {
-                    setRuleDraft(EMPTY_RULE_DRAFT);
-                    setRuleError("");
-                  }}
+                  onClick={resetRuleEditor}
                   disabled={disabled}
                 >
-                  Clear
+                  {isEditing ? "Cancel edit" : "Clear"}
                 </Button>
               )}
               <Button
                 variant="outlined"
                 size="small"
-                onClick={handleAddRule}
+                onClick={handleSubmitRule}
                 disabled={
                   disabled ||
                   !ruleDraft.id.trim() ||
-                  !ruleDraft.toolsText.trim()
+                  !ruleDraft.toolsText.trim() ||
+                  Boolean(liveWhenError)
                 }
               >
-                Add rule
+                {isEditing ? "Update rule" : "Add rule"}
               </Button>
             </Stack>
           </Stack>
@@ -587,7 +693,9 @@ export default function PolicyRulesSection({
           )}
           {hasPendingRule && !ruleError && (
             <Typography typography="s2" color="text.secondary">
-              Click Add rule, or clear the draft, before saving.
+              {isEditing
+                ? "Click Update rule, or Cancel edit, before saving."
+                : "Click Add rule, or clear the draft, before saving."}
             </Typography>
           )}
         </Stack>
@@ -676,7 +784,7 @@ export default function PolicyRulesSection({
           <TextField
             size="small"
             label="Sequence ID"
-            placeholder="no-mail-to-webhook"
+            placeholder="no-mail-to-slack"
             value={comboDraft.id}
             onChange={(e) => {
               setComboDraft((prev) => ({ ...prev, id: e.target.value }));
@@ -723,6 +831,19 @@ export default function PolicyRulesSection({
             <MenuItem value="deny">Deny</MenuItem>
             <MenuItem value="approve">Require approval</MenuItem>
           </TextField>
+          {hasPendingCombo && (
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => {
+                setComboDraft(EMPTY_COMBO_DRAFT);
+                setComboError("");
+              }}
+              disabled={disabled}
+            >
+              Clear
+            </Button>
+          )}
           <Button
             variant="outlined"
             size="small"

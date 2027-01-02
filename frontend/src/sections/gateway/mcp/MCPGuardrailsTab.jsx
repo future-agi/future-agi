@@ -19,7 +19,10 @@ import {
   isMCPGuardrailsChanged,
   useUpdateMCPGuardrails,
 } from "./hooks/useMCPConfig";
-import { useMCPFirewallPatch } from "./hooks/useMCPFirewallPatch";
+import {
+  isMCPFirewallConflict,
+  useMCPFirewallPatch,
+} from "./hooks/useMCPFirewallPatch";
 import { getMCPServerId } from "./utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
@@ -28,10 +31,13 @@ import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import SectionTitle from "./components/SectionTitle";
 import {
   buildFirewallPatch,
+  buildGuardrailsMergePatch,
   buildGuardrailsPayload,
+  extractOrgGuardrailChecks,
   hasGuardrailsChanged,
   parseFirewallV2Form,
   parseGuardrailsForm,
+  resolveMaxBudgetBytes,
 } from "./firewall/firewallSchema";
 import FirewallSummaryStrip from "./firewall/FirewallSummaryStrip";
 import ScanningSection from "./firewall/ScanningSection";
@@ -51,15 +57,17 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
   const [firewallForm, setFirewallForm] = useState(() =>
     parseFirewallV2Form(mcpConfig),
   );
-  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [savedGuardrailsSnap, setSavedGuardrailsSnap] = useState(null);
+  const [savedFirewallSnap, setSavedFirewallSnap] = useState(null);
+  const [syncNotice, setSyncNotice] = useState("");
   const [newRateTool, setNewRateTool] = useState("");
   const [newRateLimit, setNewRateLimit] = useState("");
   const [pendingPolicyDraft, setPendingPolicyDraft] = useState(false);
   const [pendingShapingDraft, setPendingShapingDraft] = useState(false);
   const [invalidShaping, setInvalidShaping] = useState(false);
 
-  // Compare full serialized contents so same-length updates from the server
-  // refresh the form cleanly while the tab stays mounted.
+  // Separate snapshots so refreshing one slice from the server never wipes
+  // unsaved edits in the other slice (P1-1).
   const savedGuardrailsKey = JSON.stringify({
     enabled: guardrailsConfig.enabled ?? false,
     blocked_tools: guardrailsConfig.blocked_tools ?? [],
@@ -77,19 +85,34 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
 
   useEffect(() => {
     setForm(parseGuardrailsForm(mcpConfig));
-    setFirewallForm(parseFirewallV2Form(mcpConfig));
-    setHasUnsavedEdits(false);
+    setSavedGuardrailsSnap(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedGuardrailsKey, savedFirewallV2Key]);
+  }, [savedGuardrailsKey]);
+
+  useEffect(() => {
+    setFirewallForm(parseFirewallV2Form(mcpConfig));
+    setSavedFirewallSnap(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedFirewallV2Key]);
 
   const configuredServers = useMemo(() => {
     const statusServers = mcpStatus?.servers || [];
     return statusServers.map((s) => getMCPServerId(s)).filter(Boolean);
   }, [mcpStatus]);
 
+  const orgChecks = useMemo(
+    () => extractOrgGuardrailChecks(config?.guardrails),
+    [config?.guardrails],
+  );
+  const maxBudgetBytes = useMemo(
+    () => resolveMaxBudgetBytes(config, mcpStatus),
+    [config, mcpStatus],
+  );
+
   const handleToggle = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.checked }));
-    setHasUnsavedEdits(true);
+    setSavedGuardrailsSnap(null);
+    setSyncNotice("");
   };
 
   const handleAddRateLimit = () => {
@@ -107,7 +130,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     }));
     setNewRateTool("");
     setNewRateLimit("");
-    setHasUnsavedEdits(true);
+    setSavedGuardrailsSnap(null);
+    setSyncNotice("");
   };
 
   const handleRemoveRateLimit = (tool) => {
@@ -116,24 +140,30 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
       delete updated[tool];
       return { ...prev, toolRateLimits: updated };
     });
-    setHasUnsavedEdits(true);
+    setSavedGuardrailsSnap(null);
+    setSyncNotice("");
   };
 
   const updateFirewallSection = (section, value) => {
     setFirewallForm((prev) => ({ ...prev, [section]: value }));
-    setHasUnsavedEdits(true);
+    setSavedFirewallSnap(null);
+    setSyncNotice("");
   };
 
-  const guardrailsChanged = useMemo(
-    () => hasGuardrailsChanged(form, mcpConfig),
-    [form, mcpConfig],
-  );
+  const currentGuardrailsSnap = JSON.stringify(buildGuardrailsPayload(form));
   const firewallPatch = useMemo(
     () => buildFirewallPatch(firewallForm, mcpConfig),
     [firewallForm, mcpConfig],
   );
-  const firewallChanged = Object.keys(firewallPatch).length > 0;
-  const isDirty = hasUnsavedEdits && (guardrailsChanged || firewallChanged);
+  const currentFirewallSnap = JSON.stringify(firewallPatch);
+
+  const guardrailsChanged =
+    hasGuardrailsChanged(form, mcpConfig) &&
+    currentGuardrailsSnap !== savedGuardrailsSnap;
+  const firewallChanged =
+    Object.keys(firewallPatch).length > 0 &&
+    currentFirewallSnap !== savedFirewallSnap;
+  const isDirty = guardrailsChanged || firewallChanged;
 
   const locked = !canEdit || !form.enabled;
   // A limit typed but not added is not in the form yet: saving would drop it.
@@ -147,42 +177,79 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
   const handleSave = () => {
     if (!guardrailsChanged && !firewallChanged) return;
 
-    const onAllSaved = () => {
-      enqueueSnackbar("MCP guardrails updated", { variant: "success" });
-      setHasUnsavedEdits(false);
-    };
+    // P1-6: clear any stale error/sync notice from a previous attempt.
+    updateMutation.reset?.();
+    firewallPatchMutation.reset?.();
+    setSyncNotice("");
 
-    const saveFirewallV2 = () => {
-      firewallPatchMutation.mutate(
-        { gatewayId, patch: firewallPatch },
-        { onSuccess: onAllSaved },
+    // Preserve legacy update-mcp-guardrails path when only legacy guardrails changed.
+    if (guardrailsChanged && !firewallChanged) {
+      const guardrailConfig = buildGuardrailsPayload(form);
+      const snap = currentGuardrailsSnap;
+      updateMutation.mutate(
+        { gatewayId, config: guardrailConfig, base: mcpConfig.guardrails },
+        {
+          onSuccess: () => {
+            enqueueSnackbar("MCP guardrails updated", { variant: "success" });
+            setSavedGuardrailsSnap(snap);
+          },
+          onError: (error) => {
+            if (isMCPGuardrailsChanged(error)) onReload?.();
+          },
+        },
       );
-    };
-
-    if (!guardrailsChanged) {
-      saveFirewallV2();
       return;
     }
 
-    const guardrailConfig = buildGuardrailsPayload(form);
-    // The form follows the stored settings (the effect above), so what is stored
-    // now is what this edit was made on: the server refuses it if that changed.
-    updateMutation.mutate(
-      { gatewayId, config: guardrailConfig, base: mcpConfig.guardrails },
+    // P1-1 + P1-2: single atomic update-config patch combining firewall v2
+    // sections (and legacy guardrails with RFC 7386 tombstones if also edited)
+    // guarded by expected_version optimistic concurrency.
+    const atomicPatch = {
+      ...firewallPatch,
+      ...(guardrailsChanged
+        ? {
+            guardrails: buildGuardrailsMergePatch(form, mcpConfig.guardrails),
+          }
+        : {}),
+    };
+    const nextGuardrailsSnap = guardrailsChanged ? currentGuardrailsSnap : null;
+    const nextFirewallSnap = currentFirewallSnap;
+
+    firewallPatchMutation.mutate(
       {
-        onSuccess: () => {
-          if (firewallChanged) {
-            saveFirewallV2();
+        gatewayId,
+        patch: atomicPatch,
+        expectedVersion: config?.version,
+      },
+      {
+        onSuccess: (result) => {
+          if (nextGuardrailsSnap !== null) {
+            setSavedGuardrailsSnap(nextGuardrailsSnap);
+          }
+          setSavedFirewallSnap(nextFirewallSnap);
+          if (result?.gateway_synced === false) {
+            const detail =
+              result?.gateway_warning ||
+              "the gateway did not confirm the update yet.";
+            setSyncNotice(
+              `Saved to organization config; gateway sync is pending: ${detail}`,
+            );
+            enqueueSnackbar("Saved to config; gateway sync pending", {
+              variant: "warning",
+            });
             return;
           }
-          onAllSaved();
-        },
-        // The alert above the form gives the reason.
-        onError: (error) => {
-          if (isMCPGuardrailsChanged(error)) onReload?.();
+          enqueueSnackbar("MCP guardrails updated", { variant: "success" });
         },
       },
     );
+  };
+
+  const handleReloadLatest = () => {
+    updateMutation.reset?.();
+    firewallPatchMutation.reset?.();
+    setSyncNotice("");
+    onReload?.();
   };
 
   const saveError = updateMutation.isError
@@ -190,6 +257,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     : firewallPatchMutation.isError
       ? firewallPatchMutation.error
       : null;
+  const legacyConflict = Boolean(saveError) && isMCPGuardrailsChanged(saveError);
+  const firewallConflict = Boolean(saveError) && !legacyConflict && isMCPFirewallConflict(saveError);
 
   return (
     <Box>
@@ -199,11 +268,33 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
         </Alert>
       )}
 
+      {syncNotice && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {syncNotice}
+        </Alert>
+      )}
+
       {saveError && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {isMCPGuardrailsChanged(saveError)
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            firewallConflict && onReload ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={handleReloadLatest}
+              >
+                Reload latest settings
+              </Button>
+            ) : undefined
+          }
+        >
+          {legacyConflict
             ? "Someone changed these settings after you opened them, so nothing was saved. The saved version is shown now: make your change again."
-            : saveError?.message || "Failed to update guardrails"}
+            : firewallConflict
+              ? "Someone changed these settings after you opened them, so nothing was saved. Reload the latest version and make your change again."
+              : saveError?.message || "Failed to update guardrails"}
         </Alert>
       )}
 
@@ -242,13 +333,23 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
 
         <ShapingWebhooksSection
           shaping={firewallForm.shaping}
-          webhooks={firewallForm.scanning.webhooks}
+          argAttachedChecks={firewallForm.scanning.arguments.attachedChecks}
+          resultAttachedChecks={firewallForm.scanning.results.attachedChecks}
+          orgChecks={orgChecks}
+          maxBudgetBytes={maxBudgetBytes}
           disabled={!canEdit}
           onShapingChange={(next) => updateFirewallSection("shaping", next)}
-          onWebhooksChange={(webhooks) =>
+          onAttachedChecksChange={(nextArgs, nextResults) =>
             updateFirewallSection("scanning", {
               ...firewallForm.scanning,
-              webhooks,
+              arguments: {
+                ...firewallForm.scanning.arguments,
+                attachedChecks: nextArgs,
+              },
+              results: {
+                ...firewallForm.scanning.results,
+                attachedChecks: nextResults,
+              },
             })
           }
           onValidationChange={setInvalidShaping}
@@ -307,7 +408,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.blockedTools}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, blockedTools: newValue }));
-              setHasUnsavedEdits(true);
+              setSavedGuardrailsSnap(null);
+              setSyncNotice("");
             }}
             disabled={locked}
             renderTags={(value, getTagProps) =>
@@ -348,7 +450,8 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
-              setHasUnsavedEdits(true);
+              setSavedGuardrailsSnap(null);
+              setSyncNotice("");
             }}
             disabled={locked}
             renderTags={(value, getTagProps) =>

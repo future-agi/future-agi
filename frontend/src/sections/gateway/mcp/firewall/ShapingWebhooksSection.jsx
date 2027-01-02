@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -16,10 +16,12 @@ import Iconify from "src/components/iconify";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import SectionTitle from "../components/SectionTitle";
 import {
+  MAX_BUDGET_BYTES_DEFAULT,
   formatBytesLabel,
+  mergeAttachedChecks,
   validateBudgetBytes,
   validateJsonPointers,
-  validateWebhookUrl,
+  validateOrgCheckName,
 } from "./firewallSchema";
 
 const STAGE_LABELS = {
@@ -28,10 +30,10 @@ const STAGE_LABELS = {
   both: "Pre & post",
 };
 
-const WEBHOOK_MODE_LABELS = {
-  override: "Continue / Block / Override",
-  block: "Continue / Block",
-  continue: "Continue (audit)",
+const CHECK_KIND_LABELS = {
+  webhook: "Webhook (Continue / Block / Override)",
+  futureagi: "Custom condition",
+  guardrail: "Org guardrail",
 };
 
 const EMPTY_OVERRIDE_DRAFT = {
@@ -40,34 +42,45 @@ const EMPTY_OVERRIDE_DRAFT = {
   projectText: "",
 };
 
-const EMPTY_WEBHOOK_DRAFT = {
-  url: "",
+const EMPTY_CHECK_DRAFT = {
+  name: "",
   stage: "both",
-  mode: "override",
 };
 
 function parsePointers(text) {
   return String(text || "")
     .split(/[,\n]/)
     .map((item) => item.trim())
-    .filter(Boolean);
+    .filter((item) => item !== "")
+    .map((item) => (item === '""' || item === "''" ? "" : item));
+}
+
+function pointerLabel(ptr) {
+  return ptr === "" ? '"" (root)' : ptr;
 }
 
 export default function ShapingWebhooksSection({
   shaping,
-  webhooks,
+  argAttachedChecks,
+  resultAttachedChecks,
+  orgChecks,
+  maxBudgetBytes = MAX_BUDGET_BYTES_DEFAULT,
   disabled,
   onShapingChange,
-  onWebhooksChange,
+  onAttachedChecksChange,
   onValidationChange,
   onPendingChange,
 }) {
+  const [defaultPointerInput, setDefaultPointerInput] = useState("");
   const [overrideDraft, setOverrideDraft] = useState(EMPTY_OVERRIDE_DRAFT);
   const [overrideError, setOverrideError] = useState("");
-  const [webhookDraft, setWebhookDraft] = useState(EMPTY_WEBHOOK_DRAFT);
-  const [webhookError, setWebhookError] = useState("");
+  const [checkDraft, setCheckDraft] = useState(EMPTY_CHECK_DRAFT);
+  const [checkError, setCheckError] = useState("");
 
-  const defaultBudgetError = validateBudgetBytes(shaping.defaultBudgetBytes);
+  const defaultBudgetError = validateBudgetBytes(
+    shaping.defaultBudgetBytes,
+    maxBudgetBytes,
+  );
   const defaultProjectError = validateJsonPointers(shaping.defaultProject);
   const hasInvalidShaping = Boolean(defaultBudgetError || defaultProjectError);
 
@@ -77,20 +90,46 @@ export default function ShapingWebhooksSection({
         overrideDraft.budgetBytes.trim() ||
         overrideDraft.projectText.trim()),
   );
-  const hasPendingWebhook = Boolean(!disabled && webhookDraft.url.trim());
+  const hasPendingCheck = Boolean(!disabled && checkDraft.name.trim());
 
   useEffect(() => {
     onValidationChange?.(hasInvalidShaping);
   }, [hasInvalidShaping, onValidationChange]);
 
   useEffect(() => {
-    onPendingChange?.(hasPendingOverride || hasPendingWebhook);
-  }, [hasPendingOverride, hasPendingWebhook, onPendingChange]);
+    onPendingChange?.(hasPendingOverride || hasPendingCheck);
+  }, [hasPendingOverride, hasPendingCheck, onPendingChange]);
+
+  const orgCheckByName = useMemo(
+    () => new Map((orgChecks || []).map((c) => [c.name, c])),
+    [orgChecks],
+  );
+  const attachedRows = useMemo(
+    () => mergeAttachedChecks(argAttachedChecks, resultAttachedChecks),
+    [argAttachedChecks, resultAttachedChecks],
+  );
+  const orgCheckOptions = useMemo(
+    () => (orgChecks || []).map((c) => c.name),
+    [orgChecks],
+  );
+
+  const commitDefaultPointerInput = () => {
+    const raw = defaultPointerInput.trim();
+    if (!raw) return;
+    const normalized = raw === '""' || raw === "''" ? "" : raw;
+    if (!shaping.defaultProject.includes(normalized)) {
+      onShapingChange({
+        ...shaping,
+        defaultProject: [...shaping.defaultProject, normalized],
+      });
+    }
+    setDefaultPointerInput("");
+  };
 
   const handleAddOverride = () => {
     const tool = overrideDraft.tool.trim();
     if (!tool) {
-      setOverrideError("Enter a tool glob (for example, github/*).");
+      setOverrideError("Enter a tool glob (for example, github__get_*).");
       return;
     }
     if (tool === "*") {
@@ -101,7 +140,10 @@ export default function ShapingWebhooksSection({
       setOverrideError(`A shaping rule for "${tool}" already exists.`);
       return;
     }
-    const budgetErr = validateBudgetBytes(overrideDraft.budgetBytes);
+    const budgetErr = validateBudgetBytes(
+      overrideDraft.budgetBytes,
+      maxBudgetBytes,
+    );
     if (budgetErr) {
       setOverrideError(budgetErr);
       return;
@@ -138,41 +180,43 @@ export default function ShapingWebhooksSection({
     });
   };
 
-  const handleAddWebhook = () => {
-    const err = validateWebhookUrl(webhookDraft.url);
+  const handleAttachCheck = () => {
+    const err = validateOrgCheckName(checkDraft.name);
     if (err) {
-      setWebhookError(err);
+      setCheckError(err);
       return;
     }
-    const url = webhookDraft.url.trim();
-    const id = `${webhookDraft.mode}::${url}`;
-    const existing = webhooks.find((hook) => hook.id === id);
-    if (
-      existing &&
-      (existing.stage === webhookDraft.stage || existing.stage === "both")
-    ) {
-      setWebhookError("This webhook URL is already configured for that stage.");
+    const name = checkDraft.name.trim();
+    const wantsPre = checkDraft.stage === "pre" || checkDraft.stage === "both";
+    const wantsPost =
+      checkDraft.stage === "post" || checkDraft.stage === "both";
+
+    const hasPre = argAttachedChecks.includes(name);
+    const hasPost = resultAttachedChecks.includes(name);
+    if ((!wantsPre || hasPre) && (!wantsPost || hasPost)) {
+      setCheckError(
+        `Check "${name}" is already attached for that stage.`,
+      );
       return;
     }
-    const nextStage =
-      existing && existing.stage !== webhookDraft.stage
-        ? "both"
-        : webhookDraft.stage;
-    onWebhooksChange([
-      ...webhooks.filter((hook) => hook.id !== id),
-      {
-        id,
-        url,
-        stage: nextStage,
-        mode: webhookDraft.mode,
-      },
-    ]);
-    setWebhookDraft(EMPTY_WEBHOOK_DRAFT);
-    setWebhookError("");
+
+    const nextArgs =
+      wantsPre && !hasPre ? [...argAttachedChecks, name] : argAttachedChecks;
+    const nextResults =
+      wantsPost && !hasPost
+        ? [...resultAttachedChecks, name]
+        : resultAttachedChecks;
+
+    onAttachedChecksChange(nextArgs, nextResults);
+    setCheckDraft(EMPTY_CHECK_DRAFT);
+    setCheckError("");
   };
 
-  const handleRemoveWebhook = (id) => {
-    onWebhooksChange(webhooks.filter((hook) => hook.id !== id));
+  const handleRemoveCheck = (name) => {
+    onAttachedChecksChange(
+      argAttachedChecks.filter((item) => item !== name),
+      resultAttachedChecks.filter((item) => item !== name),
+    );
   };
 
   const formattedBudget = formatBytesLabel(shaping.defaultBudgetBytes);
@@ -180,11 +224,12 @@ export default function ShapingWebhooksSection({
   return (
     <Section variant="panel">
       <Box sx={{ mb: 1 }}>
-        <SectionTitle title="Result shaping and custom webhooks" />
+        <SectionTitle title="Result shaping and organization guardrail checks" />
       </Box>
       <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-        Cap oversized tool outputs before they enter model context, and call
-        external HTTP webhooks with Continue, Block, or Override verdicts.
+        Cap oversized tool outputs before they enter model context, and attach
+        named organization guardrail checks (webhooks supporting Continue,
+        Block, or Override, and Future AGI custom conditions) to MCP calls.
       </Typography>
 
       <Typography
@@ -214,8 +259,8 @@ export default function ShapingWebhooksSection({
           helperText={
             defaultBudgetError ||
             (formattedBudget
-              ? `Applies to "*" (${formattedBudget}). Must not exceed gateway max_result_bytes.`
-              : "Leave empty to use the gateway default result ceiling.")
+              ? `Applies to "*" (${formattedBudget}). Maximum: ${formatBytesLabel(maxBudgetBytes)}.`
+              : `Leave empty for gateway default. Maximum: ${formatBytesLabel(maxBudgetBytes)}.`)
           }
           sx={{ flex: 1 }}
         />
@@ -225,20 +270,26 @@ export default function ShapingWebhooksSection({
           size="small"
           options={[]}
           value={shaping.defaultProject}
-          onChange={(_, pointers) =>
-            onShapingChange({ ...shaping, defaultProject: pointers })
-          }
+          inputValue={defaultPointerInput}
+          onInputChange={(_, val) => setDefaultPointerInput(val)}
+          onChange={(_, pointers) => {
+            const normalized = pointers.map((p) =>
+              p === '""' || p === "''" ? "" : p,
+            );
+            onShapingChange({ ...shaping, defaultProject: normalized });
+            setDefaultPointerInput("");
+          }}
           disabled={disabled}
           sx={{ flex: 1 }}
           renderTags={(value, getTagProps) =>
             value.map((option, index) => (
               <Chip
-                label={option}
+                label={pointerLabel(option)}
                 size="small"
                 variant="outlined"
                 sx={{ fontFamily: GATEWAY_MONO }}
                 {...getTagProps({ index })}
-                key={option}
+                key={option === "" ? "__root__" : option}
               />
             ))
           }
@@ -248,10 +299,11 @@ export default function ShapingWebhooksSection({
               size="small"
               label="Default JSON pointers (optional)"
               placeholder="/items"
+              onBlur={commitDefaultPointerInput}
               error={Boolean(defaultProjectError)}
               helperText={
                 defaultProjectError ||
-                "JSON pointers to keep in shaped responses (each starts with /)."
+                'RFC 6901 pointers to keep (for example, /items or "" for root).'
               }
             />
           )}
@@ -289,8 +341,8 @@ export default function ShapingWebhooksSection({
               )}
               {entry.project.map((ptr) => (
                 <Chip
-                  key={ptr}
-                  label={ptr}
+                  key={ptr === "" ? "__root__" : ptr}
+                  label={pointerLabel(ptr)}
                   size="small"
                   variant="outlined"
                   sx={{ fontFamily: GATEWAY_MONO }}
@@ -314,7 +366,7 @@ export default function ShapingWebhooksSection({
           <TextField
             size="small"
             label="Shaping tool glob"
-            placeholder="github/*"
+            placeholder="github__get_*"
             value={overrideDraft.tool}
             onChange={(e) => {
               setOverrideDraft((prev) => ({ ...prev, tool: e.target.value }));
@@ -353,6 +405,19 @@ export default function ShapingWebhooksSection({
             disabled={disabled}
             sx={{ flex: 1.5 }}
           />
+          {hasPendingOverride && (
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => {
+                setOverrideDraft(EMPTY_OVERRIDE_DRAFT);
+                setOverrideError("");
+              }}
+              disabled={disabled}
+            >
+              Clear
+            </Button>
+          )}
           <Button
             variant="outlined"
             size="small"
@@ -387,127 +452,185 @@ export default function ShapingWebhooksSection({
         fontWeight="fontWeightMedium"
         sx={{ mb: 0.5 }}
       >
-        Custom pre and post webhooks
+        Webhooks and custom guardrail checks
       </Typography>
       <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-        Call external HTTP policy hooks over the SSRF-guarded egress dialer.
-        Hooks can return Continue, Block, or Override to mutate arguments before
-        execution or redact results afterward.
+        Attach named checks from your organization Guardrails Checks to MCP
+        arguments or results. Webhook URLs (HTTPS-only, SSRF-guarded,
+        secret-masked) with Continue, Block, or Override verdicts and Future AGI
+        custom conditions are configured in Organization Guardrails and
+        referenced here by name.
       </Typography>
 
-      {webhooks.length > 0 && (
+      {attachedRows.length > 0 && (
         <Stack spacing={1} sx={{ mb: 2 }}>
-          {webhooks.map((hook) => (
-            <Stack
-              key={hook.id}
-              direction={{ xs: "column", sm: "row" }}
-              alignItems={{ xs: "flex-start", sm: "center" }}
-              justifyContent="space-between"
-              spacing={1}
-              sx={{
-                px: 1.5,
-                py: 0.75,
-                borderRadius: 1,
-                bgcolor: "action.hover",
-              }}
-              data-testid="firewall-webhook-row"
-            >
-              <Typography
-                typography="s1"
+          {attachedRows.map((item) => {
+            const meta = orgCheckByName.get(item.name);
+            return (
+              <Stack
+                key={item.name}
+                direction={{ xs: "column", sm: "row" }}
+                alignItems={{ xs: "flex-start", sm: "center" }}
+                justifyContent="space-between"
+                spacing={1}
                 sx={{
-                  fontFamily: GATEWAY_MONO,
-                  flex: 1,
-                  wordBreak: "break-all",
+                  px: 1.5,
+                  py: 0.75,
+                  borderRadius: 1,
+                  bgcolor: "action.hover",
                 }}
+                data-testid={`firewall-check-row-${item.name}`}
               >
-                {hook.url}
-              </Typography>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Chip
-                  label={STAGE_LABELS[hook.stage] || hook.stage}
-                  size="small"
-                  variant="outlined"
-                />
-                <Chip
-                  label={WEBHOOK_MODE_LABELS[hook.mode] || hook.mode}
-                  size="small"
-                  variant="outlined"
-                />
-                <IconButton
-                  size="small"
-                  aria-label={`Remove webhook ${hook.url}`}
-                  onClick={() => handleRemoveWebhook(hook.id)}
-                  disabled={disabled}
+                <Typography
+                  typography="s1"
+                  sx={{ fontFamily: GATEWAY_MONO, flex: 1 }}
                 >
-                  <Iconify icon="solar:close-linear" width={14} />
-                </IconButton>
+                  {item.name}
+                </Typography>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  alignItems="center"
+                  flexWrap="wrap"
+                  useFlexGap
+                >
+                  <Chip
+                    label={STAGE_LABELS[item.stage] || item.stage}
+                    size="small"
+                    variant="outlined"
+                  />
+                  {meta ? (
+                    <Chip
+                      label={CHECK_KIND_LABELS[meta.kind] || "Org guardrail"}
+                      size="small"
+                      variant="outlined"
+                    />
+                  ) : (
+                    <Chip
+                      label="Not in org checks"
+                      size="small"
+                      variant="outlined"
+                    />
+                  )}
+                  {meta && !meta.enabled && (
+                    <Chip
+                      label="Disabled in org guardrails"
+                      size="small"
+                      variant="outlined"
+                    />
+                  )}
+                  <IconButton
+                    size="small"
+                    aria-label={`Remove attached check ${item.name}`}
+                    onClick={() => handleRemoveCheck(item.name)}
+                    disabled={disabled}
+                  >
+                    <Iconify icon="solar:close-linear" width={14} />
+                  </IconButton>
+                </Stack>
               </Stack>
-            </Stack>
-          ))}
+            );
+          })}
         </Stack>
       )}
 
       <Stack spacing={1}>
         <Stack direction={{ xs: "column", md: "row" }} spacing={1}>
-          <TextField
+          <Autocomplete
+            freeSolo
             size="small"
-            label="Webhook URL"
-            placeholder="https://firewall.example.com/mcp-hook"
-            value={webhookDraft.url}
-            onChange={(e) => {
-              setWebhookDraft((prev) => ({ ...prev, url: e.target.value }));
-              setWebhookError("");
+            options={orgCheckOptions}
+            value={checkDraft.name}
+            inputValue={checkDraft.name}
+            onInputChange={(_, value) => {
+              setCheckDraft((prev) => ({ ...prev, name: value }));
+              setCheckError("");
+            }}
+            onChange={(_, value) => {
+              setCheckDraft((prev) => ({ ...prev, name: value || "" }));
+              setCheckError("");
             }}
             disabled={disabled}
             sx={{ flex: 2 }}
+            renderOption={(props, option) => {
+              const meta = orgCheckByName.get(option);
+              return (
+                <li {...props} key={option}>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    sx={{ width: "100%" }}
+                  >
+                    <Typography
+                      typography="s1"
+                      sx={{ fontFamily: GATEWAY_MONO, flex: 1 }}
+                    >
+                      {option}
+                    </Typography>
+                    {meta && (
+                      <Typography typography="s2" color="text.secondary">
+                        {CHECK_KIND_LABELS[meta.kind] || "Org guardrail"}
+                      </Typography>
+                    )}
+                  </Stack>
+                </li>
+              );
+            }}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                size="small"
+                label="Guardrail check name"
+                placeholder="acme-mcp-webhook"
+              />
+            )}
           />
           <TextField
             select
             size="small"
-            label="Hook stage"
-            value={webhookDraft.stage}
+            label="Check stage"
+            value={checkDraft.stage}
             onChange={(e) =>
-              setWebhookDraft((prev) => ({ ...prev, stage: e.target.value }))
+              setCheckDraft((prev) => ({ ...prev, stage: e.target.value }))
             }
             disabled={disabled}
-            sx={{ minWidth: 180 }}
+            sx={{ minWidth: 190 }}
           >
             <MenuItem value="pre">Pre-call (arguments)</MenuItem>
             <MenuItem value="post">Post-call (results)</MenuItem>
             <MenuItem value="both">Pre & post</MenuItem>
           </TextField>
-          <TextField
-            select
-            size="small"
-            label="Webhook verdict mode"
-            value={webhookDraft.mode}
-            onChange={(e) =>
-              setWebhookDraft((prev) => ({ ...prev, mode: e.target.value }))
-            }
-            disabled={disabled}
-            sx={{ minWidth: 210 }}
-          >
-            <MenuItem value="override">Continue / Block / Override</MenuItem>
-            <MenuItem value="block">Continue / Block</MenuItem>
-            <MenuItem value="continue">Continue (audit only)</MenuItem>
-          </TextField>
+          {hasPendingCheck && (
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => {
+                setCheckDraft(EMPTY_CHECK_DRAFT);
+                setCheckError("");
+              }}
+              disabled={disabled}
+            >
+              Clear
+            </Button>
+          )}
           <Button
             variant="outlined"
             size="small"
-            onClick={handleAddWebhook}
-            disabled={disabled || !webhookDraft.url.trim()}
+            onClick={handleAttachCheck}
+            disabled={disabled || !checkDraft.name.trim()}
           >
-            Add webhook
+            Attach check
           </Button>
         </Stack>
-        {webhookError && (
+        {checkError && (
           <Typography typography="s2" color="error.main" role="alert">
-            {webhookError}
+            {checkError}
           </Typography>
         )}
-        {hasPendingWebhook && !webhookError && (
+        {hasPendingCheck && !checkError && (
           <Typography typography="s2" color="text.secondary">
-            Click Add webhook, or clear the URL, before saving.
+            Click Attach check, or clear the check name, before saving.
           </Typography>
         )}
       </Stack>
@@ -527,17 +650,19 @@ ShapingWebhooksSection.propTypes = {
       }),
     ).isRequired,
   }).isRequired,
-  webhooks: PropTypes.arrayOf(
+  argAttachedChecks: PropTypes.arrayOf(PropTypes.string).isRequired,
+  resultAttachedChecks: PropTypes.arrayOf(PropTypes.string).isRequired,
+  orgChecks: PropTypes.arrayOf(
     PropTypes.shape({
-      id: PropTypes.string.isRequired,
-      url: PropTypes.string.isRequired,
-      stage: PropTypes.oneOf(["pre", "post", "both"]).isRequired,
-      mode: PropTypes.oneOf(["override", "block", "continue"]).isRequired,
+      name: PropTypes.string.isRequired,
+      enabled: PropTypes.bool.isRequired,
+      kind: PropTypes.string.isRequired,
     }),
   ).isRequired,
+  maxBudgetBytes: PropTypes.number,
   disabled: PropTypes.bool,
   onShapingChange: PropTypes.func.isRequired,
-  onWebhooksChange: PropTypes.func.isRequired,
+  onAttachedChecksChange: PropTypes.func.isRequired,
   onValidationChange: PropTypes.func,
   onPendingChange: PropTypes.func,
 };

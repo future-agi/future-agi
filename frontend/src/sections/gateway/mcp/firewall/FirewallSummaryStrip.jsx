@@ -6,24 +6,46 @@ import Typography from "@mui/material/Typography";
 
 import { GatewayStatusChip } from "../../components/frame";
 import StatTile from "../components/StatTile";
-import { formatBytesLabel } from "./firewallSchema";
+import { formatBytesLabel, mergeAttachedChecks } from "./firewallSchema";
 
+function isStageActive(stage) {
+  return Boolean(
+    stage?.promptInjection?.enabled ||
+      stage?.mcpsec?.enabled ||
+      stage?.pii?.enabled ||
+      stage?.secrets?.enabled ||
+      (stage?.attachedChecks?.length || 0) > 0,
+  );
+}
+
+// Separates scanning posture and flow-control posture (P2-8): never shows
+// "Enforcing live" when either scanning or flow control is in shadow mode.
 function getPostureBadge(scanning, flowControl) {
-  const hasAnyScan =
+  const scanningActive =
     scanning.descriptions !== "off" ||
-    scanning.scanArguments ||
-    scanning.scanResults ||
-    scanning.pii.enabled ||
-    scanning.secrets.enabled ||
-    scanning.webhooks.length > 0;
+    isStageActive(scanning.arguments) ||
+    isStageActive(scanning.results);
+  const flowActive = flowControl.mode !== "off";
 
-  if (!hasAnyScan && flowControl.mode === "off") {
+  if (!scanningActive && !flowActive) {
     return { tone: "neutral", label: "Monitoring off" };
   }
-  if (scanning.shadow && flowControl.mode !== "enforce") {
-    return { tone: "warning", label: "Shadow mode" };
+
+  const scanningEnforcing = scanningActive && !scanning.shadow;
+  const scanningShadow = scanningActive && scanning.shadow;
+  const flowEnforcing = flowControl.mode === "enforce";
+  const flowShadow = flowControl.mode === "shadow";
+
+  const anyEnforcing = scanningEnforcing || flowEnforcing;
+  const anyShadow = scanningShadow || flowShadow;
+
+  if (anyEnforcing && anyShadow) {
+    return { tone: "warning", label: "Mixed (Shadow + Enforcing)" };
   }
-  return { tone: "healthy", label: "Enforcing live" };
+  if (anyEnforcing) {
+    return { tone: "healthy", label: "Enforcing live" };
+  }
+  return { tone: "warning", label: "Shadow mode" };
 }
 
 export default function FirewallSummaryStrip({ firewall }) {
@@ -32,26 +54,32 @@ export default function FirewallSummaryStrip({ firewall }) {
 
   const activeShields = [];
   if (
-    scanning.promptInjectionMode !== "off" &&
-    (scanning.descriptions !== "off" ||
-      scanning.scanArguments ||
-      scanning.scanResults)
+    scanning.descriptions !== "off" ||
+    scanning.arguments.promptInjection.enabled ||
+    scanning.results.promptInjection.enabled
   ) {
     activeShields.push("Injection");
   }
-  if (scanning.pii.enabled) {
-    activeShields.push(`PII (${scanning.pii.action})`);
+  if (scanning.arguments.mcpsec.enabled || scanning.results.mcpsec.enabled) {
+    activeShields.push("MCPSec");
   }
-  if (scanning.secrets.enabled) {
-    activeShields.push(`Secrets (${scanning.secrets.action})`);
+  if (scanning.arguments.pii.enabled || scanning.results.pii.enabled) {
+    activeShields.push("PII");
+  }
+  if (scanning.arguments.secrets.enabled || scanning.results.secrets.enabled) {
+    activeShields.push("Secrets");
   }
 
+  const attachedChecks = mergeAttachedChecks(
+    scanning.arguments.attachedChecks,
+    scanning.results.attachedChecks,
+  );
   const ruleCount = (policy.rules || []).length;
   const comboCount = (policy.combos || []).length;
-  const webhookCount = (scanning.webhooks || []).length;
   const overrideCount = (shaping.overrides || []).length;
   const budgetText = formatBytesLabel(shaping.defaultBudgetBytes);
 
+  const scanningPostureText = scanning.shadow ? "Shadow" : "Enforcing";
   const flowLabelMap = {
     off: "Off",
     shadow: "Shadow",
@@ -88,7 +116,11 @@ export default function FirewallSummaryStrip({ firewall }) {
       >
         <StatTile
           label="Active shields"
-          value={activeShields.length > 0 ? activeShields.length : "None"}
+          value={
+            activeShields.length > 0
+              ? `${activeShields.length} · ${scanningPostureText}`
+              : "None"
+          }
           note={
             activeShields.length > 0
               ? activeShields.join(" · ")
@@ -106,11 +138,11 @@ export default function FirewallSummaryStrip({ firewall }) {
           note="Outbound egress after untrusted read"
         />
         <StatTile
-          label="Shaping & webhooks"
+          label="Shaping & org checks"
           value={
             budgetText
-              ? `${budgetText} · ${webhookCount} hooks`
-              : `${webhookCount} hooks`
+              ? `${budgetText} · ${attachedChecks.length} checks`
+              : `${attachedChecks.length} checks`
           }
           note={
             overrideCount > 0

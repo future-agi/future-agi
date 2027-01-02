@@ -5,8 +5,10 @@ import userEvent from "@testing-library/user-event";
 import MCPGuardrailsTab from "./MCPGuardrailsTab";
 
 const mockMutate = vi.fn();
+const mockReset = vi.fn();
 let mockMutationState = {};
 const mockFirewallPatchMutate = vi.fn();
+const mockFirewallPatchReset = vi.fn();
 let mockFirewallPatchState = {};
 
 let mockOrgLevel = 8;
@@ -17,13 +19,19 @@ vi.mock("./hooks/useMCPConfig", () => ({
   isMCPGuardrailsChanged: (error) => error?.code === "mcp_guardrails_changed",
   useUpdateMCPGuardrails: () => ({
     mutate: mockMutate,
+    reset: mockReset,
     isPending: false,
     ...mockMutationState,
   }),
 }));
 vi.mock("./hooks/useMCPFirewallPatch", () => ({
+  isMCPFirewallConflict: (error) =>
+    (error?.response?.status ?? error?.statusCode ?? error?.status) === 409 ||
+    error?.code === "mcp_firewall_conflict" ||
+    error?.response?.data?.code === "active_version_conflict",
   useMCPFirewallPatch: () => ({
     mutate: mockFirewallPatchMutate,
+    reset: mockFirewallPatchReset,
     isPending: false,
     ...mockFirewallPatchState,
   }),
@@ -31,6 +39,7 @@ vi.mock("./hooks/useMCPFirewallPatch", () => ({
 
 // A stored config that still holds the key an older build of this tab wrote.
 const storedConfig = {
+  version: 7,
   mcp: {
     guardrails: {
       enabled: true,
@@ -42,8 +51,10 @@ const storedConfig = {
 
 describe("MCPGuardrailsTab", () => {
   beforeEach(() => {
-    mockMutate.mockClear();
-    mockFirewallPatchMutate.mockClear();
+    mockMutate.mockReset();
+    mockReset.mockReset();
+    mockFirewallPatchMutate.mockReset();
+    mockFirewallPatchReset.mockReset();
     mockOrgLevel = 8;
     mockMutationState = {};
     mockFirewallPatchState = {};
@@ -162,11 +173,11 @@ describe("MCPGuardrailsTab", () => {
         "Blocked tools",
         "Tool name",
         "Shadow mode",
-        "Enable PII detection",
-        "Enable secret redaction",
+        "Enable PII detection (arguments)",
+        "Enable secret redaction (results)",
         "Rule ID",
         "Default max result budget (bytes)",
-        "Webhook URL",
+        "Guardrail check name",
       ]) {
         expect(screen.getByLabelText(label)).toBeDisabled();
       }
@@ -190,33 +201,26 @@ describe("MCPGuardrailsTab", () => {
     expect(save).toBeEnabled();
   });
 
-  it("loads persisted MCP Firewall v2 scanning, policy, flow control, shaping, and webhooks", () => {
-    const fullConfig = {
+  it("loads persisted MCP Firewall config and distinguishes Mixed vs Enforcing posture badges (P2-8)", () => {
+    const mixedConfig = {
+      version: 12,
+      guardrails: {
+        checks: {
+          "acme-mcp-webhook": {
+            enabled: true,
+            config: { type: "webhook", url: "https://fw.acme.com/mcp" },
+          },
+        },
+      },
       mcp: {
         guardrails: { enabled: true },
         scanning: {
           descriptions: "block",
-          arguments: [
-            "prompt-injection",
-            "pii-detection:redact",
-            "secret-detection:redact",
-            "webhook:override:https://fw.acme.com/mcp",
-          ],
-          results: [
-            "prompt-injection",
-            "pii-detection:redact",
-            "secret-detection:redact",
-            "webhook:override:https://fw.acme.com/mcp",
-          ],
-          shadow: false,
+          arguments: ["prompt-injection", "pii:block", "acme-mcp-webhook"],
+          results: ["prompt-injection", "pii:mask", "secrets:redact", "acme-mcp-webhook"],
+          shadow: true,
         },
         policy: {
-          default_tier: {
-            read_only: "allow",
-            undeclared: "approve",
-            destructive: "deny",
-            destructive_prod: "deny",
-          },
           rules: [
             {
               id: "guard-external-mail",
@@ -242,252 +246,213 @@ describe("MCPGuardrailsTab", () => {
         },
         shaping: {
           per_tool: {
-            "*": { budget_bytes: 32768, project: ["/items"] },
-            "github/*": { budget_bytes: 8192 },
+            "*": { budget_bytes: 32768, project: ["", "/items"] },
+            "github__get_*": { budget_bytes: 8192 },
           },
         },
       },
     };
 
-    renderTab({ config: fullConfig });
+    const { rerender } = renderTab({ config: mixedConfig });
 
+    // Scanning is shadow=true while flow_control is enforce -> Mixed badge, NEVER "Enforcing live".
     expect(screen.getByTestId("mcp-firewall-summary")).toHaveTextContent(
+      "Mixed (Shadow + Enforcing)",
+    );
+    expect(screen.getByTestId("mcp-firewall-summary")).not.toHaveTextContent(
       "Enforcing live",
     );
-    expect(screen.getByLabelText("Shadow mode")).not.toBeChecked();
     expect(
-      screen.getByLabelText("Scan tool arguments for prompt injection (pre-call)"),
-    ).toBeChecked();
-    expect(
-      screen.getByLabelText(
-        "Scan tool results for indirect prompt injection (post-call)",
-      ),
-    ).toBeChecked();
-    expect(screen.getByLabelText("Enable PII detection")).toBeChecked();
-    expect(screen.getByLabelText("Enable secret redaction")).toBeChecked();
+      screen.getByTestId("firewall-check-row-acme-mcp-webhook"),
+    ).toHaveTextContent("Webhook (Continue / Block / Override)");
     expect(
       screen.getByTestId("policy-rule-row-guard-external-mail"),
     ).toHaveTextContent('when: !args.to.endsWith("@acme.com")');
     expect(
-      screen.getByTestId("policy-combo-row-exfil-combo"),
-    ).toHaveTextContent("gmail__read_*");
-    expect(
-      screen.getByLabelText("Default max result budget (bytes)"),
-    ).toHaveValue("32768");
-    expect(screen.getByTestId("shaping-override-row-github/*")).toHaveTextContent(
-      "8192 B",
+      screen.getByTestId("shaping-override-row-github__get_*"),
+    ).toHaveTextContent("8192 B");
+
+    // Once scanning.shadow is false too, both subsystems enforce -> "Enforcing live".
+    rerender(
+      <MCPGuardrailsTab
+        config={{
+          ...mixedConfig,
+          mcp: {
+            ...mixedConfig.mcp,
+            scanning: { ...mixedConfig.mcp.scanning, shadow: false },
+          },
+        }}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+      />,
     );
-    expect(screen.getByTestId("firewall-webhook-row")).toHaveTextContent(
-      "https://fw.acme.com/mcp",
+    expect(screen.getByTestId("mcp-firewall-summary")).toHaveTextContent(
+      "Enforcing live",
     );
   });
 
-  it("toggles prompt injection shield, PII action, secret redaction, and shadow mode and saves exact config_mcp.go scanning shape", async () => {
+  it("saves canonical PR #18902 per-stage scanner tokens and preserves untouched stage actions (P1-3, P1-4)", async () => {
     const user = userEvent.setup();
-    renderTab({ config: { mcp: {} } });
-
-    // Switch off shadow mode -> live enforcing.
-    await user.click(screen.getByLabelText("Shadow mode"));
-
-    // Set Prompt injection shield mode to Block (enables descriptions=block + args + results).
-    const shieldGroup = screen.getByRole("group", {
-      name: "Prompt injection shield mode",
+    renderTab({
+      config: {
+        version: 4,
+        mcp: {
+          scanning: {
+            descriptions: "warn",
+            arguments: ["pii:block"],
+            results: ["pii:mask"],
+            shadow: true,
+          },
+        },
+      },
     });
-    await user.click(within(shieldGroup).getByRole("button", { name: "Block" }));
 
-    // Enable PII detection and switch action to hash.
-    await user.click(screen.getByLabelText("Enable PII detection"));
-    await user.click(screen.getByLabelText("PII action"));
-    await user.click(
-      screen.getByRole("option", { name: /Hash — deterministic/i }),
-    );
-
-    // Enable Secret redaction.
-    await user.click(screen.getByLabelText("Enable secret redaction"));
-
+    // Toggle ONLY shadow mode -> must NOT weaken arguments pii:block to pii:mask!
+    await user.click(screen.getByLabelText("Shadow mode"));
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
 
-    expect(mockMutate).not.toHaveBeenCalled();
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(1);
     expect(mockFirewallPatchMutate.mock.calls[0][0]).toEqual({
       gatewayId: "default",
+      expectedVersion: 4,
       patch: {
         scanning: {
-          descriptions: "block",
-          arguments: [
-            "prompt-injection",
-            "pii-detection:hash",
-            "secret-detection:redact",
-          ],
-          results: [
-            "prompt-injection",
-            "pii-detection:hash",
-            "secret-detection:redact",
-          ],
+          descriptions: "warn",
+          arguments: ["pii:block"],
+          results: ["pii:mask"],
           shadow: false,
         },
       },
     });
   });
 
-  it("adds and removes policy rules, updates default risk tiers, adds combos, and saves exact mcp.policy shape", async () => {
+  it("commits unsubmitted Server input on Add rule, validates when expr, supports edit & reorder, and omits default_tier (P2-1, P2-2, P2-3, P2-6)", async () => {
     const user = userEvent.setup();
     renderTab({
-      config: { mcp: {} },
+      config: { version: 3, mcp: {} },
       mcpStatus: { servers: [{ id: "gmail" }, { id: "slack" }] },
     });
 
-    // Change destructive default tier to Deny.
-    await user.click(screen.getByLabelText("Destructive tools"));
-    await user.click(screen.getByRole("option", { name: "Deny" }));
-
-    // Add a policy rule with when condition and shadow flag.
-    await user.type(screen.getByLabelText("Rule ID"), "block-external-mail");
+    // Invalid when expression blocks adding the rule and displays syntax error.
+    await user.type(screen.getByLabelText("Rule ID"), "rule-a");
     await user.type(screen.getByLabelText("Tool globs"), "gmail__send_*");
-    await user.click(screen.getByLabelText("Rule action"));
-    await user.click(screen.getByRole("option", { name: "Deny" }));
     await user.type(
       screen.getByLabelText("When condition (optional)"),
-      '!args.to.endsWith("@acme.com")',
+      'args.to = "bad"',
     );
-    await user.type(
-      screen.getByLabelText("Rule reason"),
-      "Block external email",
-    );
-    await user.click(screen.getByLabelText("Shadow rule"));
+    expect(screen.getByText(/Expected "=="/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+
+    // Fix when expression, type server WITHOUT pressing Enter (P2-1), click Add rule.
+    const whenInput = screen.getByLabelText("When condition (optional)");
+    await user.clear(whenInput);
+    await user.type(whenInput, '!args.to.endsWith("@acme.com")');
+    await user.type(screen.getByLabelText("Servers (optional)"), "gmail");
     await user.click(screen.getByRole("button", { name: "Add rule" }));
 
-    expect(
-      screen.getByTestId("policy-rule-row-block-external-mail"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("policy-rule-row-rule-a")).toHaveTextContent(
+      "server:gmail",
+    );
 
-    // Add a second rule and remove it.
-    await user.type(screen.getByLabelText("Rule ID"), "temp-rule");
-    await user.type(screen.getByLabelText("Tool globs"), "slack__*");
+    // Add a second rule, edit rule-a in place, then move rule-b above rule-a (P2-2).
+    await user.type(screen.getByLabelText("Rule ID"), "rule-b");
+    await user.type(screen.getByLabelText("Tool globs"), "github__delete_*");
     await user.click(screen.getByRole("button", { name: "Add rule" }));
+
+    await user.click(screen.getByRole("button", { name: "Edit policy rule rule-a" }));
+    await user.type(screen.getByLabelText("Rule reason"), "External email");
+    await user.click(screen.getByRole("button", { name: "Update rule" }));
+
     await user.click(
-      screen.getByRole("button", { name: "Remove policy rule temp-rule" }),
+      screen.getByRole("button", { name: "Move policy rule rule-b up" }),
     );
-    expect(screen.queryByTestId("policy-rule-row-temp-rule")).toBeNull();
-
-    // Add a dangerous 2-tool combo.
-    await user.type(screen.getByLabelText("Sequence ID"), "mail-to-slack");
-    await user.type(screen.getByLabelText("First tool glob"), "gmail__read_*");
-    await user.type(screen.getByLabelText("Second tool glob"), "slack__post_*");
-    await user.click(screen.getByRole("button", { name: "Add sequence" }));
-
-    expect(
-      screen.getByTestId("policy-combo-row-mail-to-slack"),
-    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(1);
-    expect(mockFirewallPatchMutate.mock.calls[0][0]).toEqual({
-      gatewayId: "default",
-      patch: {
-        policy: {
-          default_tier: {
-            read_only: "allow",
-            undeclared: "approve",
-            destructive: "deny",
-            destructive_prod: "deny",
-          },
-          rules: [
-            {
-              id: "block-external-mail",
-              match: { tools: ["gmail__send_*"] },
-              when: '!args.to.endsWith("@acme.com")',
-              action: "deny",
-              reason: "Block external email",
-              shadow: true,
-            },
-          ],
-          combos: [
-            {
-              id: "mail-to-slack",
-              sequence: ["gmail__read_*", "slack__post_*"],
-              within: "run",
-              action: "deny",
-            },
-          ],
-        },
-      },
+    const call = mockFirewallPatchMutate.mock.calls[0][0];
+    expect(call.expectedVersion).toBe(3);
+    // P2-6: default_tier is omitted because risk tiers were not modified.
+    expect(call.patch.policy.default_tier).toBeUndefined();
+    expect(call.patch.policy.rules.map((r) => r.id)).toEqual(["rule-b", "rule-a"]);
+    expect(call.patch.policy.rules[1]).toEqual({
+      id: "rule-a",
+      match: { tools: ["gmail__send_*"], servers: ["gmail"] },
+      when: '!args.to.endsWith("@acme.com")',
+      action: "approve",
+      reason: "External email",
     });
   });
 
-  it("configures flow control taint tracking, result shaping budget, and custom webhooks with validation", async () => {
+  it("attaches named org guardrail checks (rejecting raw URLs) and enforces budget upper bound (P1-5, P2-5)", async () => {
     const user = userEvent.setup();
-    renderTab({ config: { mcp: {} } });
-
-    // Enable Flow Control Enforce + Deny.
-    const flowMode = screen.getByRole("group", { name: "Flow control mode" });
-    await user.click(within(flowMode).getByRole("button", { name: "Enforce" }));
-    const egressAction = screen.getByRole("group", {
-      name: "On egress after taint",
+    renderTab({
+      config: {
+        version: 5,
+        guardrails: {
+          checks: {
+            "acme-mcp-webhook": {
+              enabled: true,
+              config: { type: "webhook", url: "https://fw.acme.com/hook" },
+            },
+          },
+        },
+        mcp: {},
+      },
     });
-    await user.click(within(egressAction).getByRole("button", { name: "Deny" }));
 
-    // Invalid budget disables save.
+    // Reject budget above 10 MiB.
     const budgetInput = screen.getByLabelText(
       "Default max result budget (bytes)",
     );
-    await user.type(budgetInput, "0");
+    await user.type(budgetInput, "20000000");
+    expect(screen.getByText(/must not exceed/i)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Save guardrails" }),
     ).toBeDisabled();
     await user.clear(budgetInput);
     await user.type(budgetInput, "65536");
 
-    // Add per-tool shaping override.
-    await user.type(screen.getByLabelText("Shaping tool glob"), "github/*");
-    await user.type(screen.getByLabelText("Override budget (bytes)"), "16384");
-    await user.type(screen.getByLabelText("JSON pointers (optional)"), "/items");
-    await user.click(screen.getByRole("button", { name: "Add shaping rule" }));
+    // Reject raw URL in Guardrail check name (P1-5).
+    const checkInput = screen.getByLabelText("Guardrail check name");
+    await user.type(checkInput, "https://raw.example.com/hook");
+    await user.click(screen.getByRole("button", { name: "Attach check" }));
+    expect(screen.getByText(/not a URL/i)).toBeInTheDocument();
 
-    // Reject invalid webhook URL first.
-    await user.type(screen.getByLabelText("Webhook URL"), "not-a-valid-url");
-    await user.click(screen.getByRole("button", { name: "Add webhook" }));
-    expect(screen.getByText(/valid URL/i)).toBeInTheDocument();
-
-    // Add valid pre/post Override webhook.
-    await user.clear(screen.getByLabelText("Webhook URL"));
-    await user.type(
-      screen.getByLabelText("Webhook URL"),
-      "https://fw.acme.com/hook",
-    );
-    await user.click(screen.getByRole("button", { name: "Add webhook" }));
+    // Attach named org check cleanly.
+    await user.clear(checkInput);
+    await user.type(checkInput, "acme-mcp-webhook");
+    await user.click(screen.getByRole("button", { name: "Attach check" }));
 
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(1);
     expect(mockFirewallPatchMutate.mock.calls[0][0]).toEqual({
       gatewayId: "default",
+      expectedVersion: 5,
       patch: {
         scanning: {
           descriptions: "warn",
-          arguments: ["webhook:override:https://fw.acme.com/hook"],
-          results: ["webhook:override:https://fw.acme.com/hook"],
+          arguments: ["acme-mcp-webhook"],
+          results: ["acme-mcp-webhook"],
           shadow: true,
-        },
-        flow_control: {
-          mode: "enforce",
-          on_egress_after_taint: "deny",
         },
         shaping: {
           per_tool: {
             "*": { budget_bytes: 65536 },
-            "github/*": { budget_bytes: 16384, project: ["/items"] },
           },
         },
       },
     });
   });
 
-  it("saves legacy guardrails before firewall v2 when both are edited together", async () => {
-    mockMutate.mockImplementation((_vars, { onSuccess }) => onSuccess());
+  it("sends ONE atomic update-config patch on combined edit, preserves unsaved edits on failure, and handles 409 + gateway_synced:false (P1-1, P1-2, P1-6)", async () => {
     const user = userEvent.setup();
-    renderTab();
+    const onReload = vi.fn();
+
+    // Simulate failed combined save first -> unsaved edits must stay intact!
+    mockFirewallPatchMutate.mockImplementationOnce(() => {});
+    renderTab({ onReload });
 
     await user.click(screen.getByLabelText("Validate tool outputs"));
     const flowMode = screen.getByRole("group", { name: "Flow control mode" });
@@ -495,16 +460,98 @@ describe("MCPGuardrailsTab", () => {
 
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
 
-    expect(mockMutate).toHaveBeenCalledTimes(1);
+    // P1-6: both mutation error states reset before saving.
+    expect(mockReset).toHaveBeenCalledTimes(1);
+    expect(mockFirewallPatchReset).toHaveBeenCalledTimes(1);
+
+    // P1-1: ONE atomic patch via firewallPatchMutation, NEVER two sequential calls.
+    expect(mockMutate).not.toHaveBeenCalled();
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(1);
     expect(mockFirewallPatchMutate.mock.calls[0][0]).toEqual({
       gatewayId: "default",
+      expectedVersion: 7,
       patch: {
         flow_control: {
           mode: "enforce",
           on_egress_after_taint: "approve",
         },
+        guardrails: {
+          custom_patterns: null,
+          enabled: true,
+          blocked_tools: ["shell"],
+          allowed_servers: [],
+          validate_inputs: false,
+          validate_outputs: true,
+          tool_rate_limits: {},
+        },
       },
     });
+
+    // Unsaved edits remain intact because onSuccess did not fire.
+    expect(screen.getByLabelText("Validate tool outputs")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save guardrails" })).toBeEnabled();
+
+    // Now simulate gateway_synced:false -> shows pending sync notice & clears dirty state.
+    mockFirewallPatchMutate.mockImplementationOnce((_vars, { onSuccess }) =>
+      onSuccess({
+        version: 8,
+        gateway_synced: false,
+        gateway_warning: "gateway offline",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    expect(
+      screen.getByText(/Saved to organization config; gateway sync is pending/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save guardrails" }),
+    ).toBeDisabled();
+  });
+
+  it("surfaces HTTP 409 conflict with Reload latest settings action (P1-2) and never wipes dirty firewall edits on legacy refetch (P1-1)", async () => {
+    const onReload = vi.fn();
+    mockFirewallPatchState = {
+      isError: true,
+      error: { response: { status: 409 }, message: "conflict" },
+    };
+    const user = userEvent.setup();
+    const { rerender } = renderTab({ onReload });
+
+    expect(
+      screen.getByText(/Reload the latest version and make your change again/i),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Reload latest settings" }),
+    );
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    // Edit flow control -> then simulate server updating ONLY mcp.guardrails.
+    const flowMode = screen.getByRole("group", { name: "Flow control mode" });
+    await user.click(within(flowMode).getByRole("button", { name: "Enforce" }));
+    rerender(
+      <MCPGuardrailsTab
+        config={{
+          ...storedConfig,
+          mcp: {
+            ...storedConfig.mcp,
+            guardrails: { ...storedConfig.mcp.guardrails, validate_inputs: true },
+          },
+        }}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+        onReload={onReload}
+      />,
+    );
+
+    // Dirty firewall edit (Enforce) is still preserved!
+    expect(
+      within(screen.getByRole("group", { name: "Flow control mode" })).getByRole(
+        "button",
+        { name: "Enforce" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "Save guardrails" }),
+    ).toBeEnabled();
   });
 });
