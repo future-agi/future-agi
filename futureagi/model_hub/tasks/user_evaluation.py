@@ -1548,9 +1548,11 @@ def trigger_error_localization_for_standalone(evaluation: Evaluation):
             f"Created ErrorLocalizerTask for Standalone Evaluation {evaluation.id}"
         )
         return error_localizer_task
-    except Exception as e:
-        logger.exception(
-            f"Error in trigger_error_localization_for_standalone: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - best-effort trigger, omit exception text
+        logger.error(
+            "error_localizer_standalone_trigger_failed",
+            evaluation_id=str(getattr(evaluation, "id", "")),
+            error_type=type(e).__name__,
         )
 
 
@@ -1651,8 +1653,13 @@ def trigger_error_localization_for_playground(
 
         task.save()
         logger.info(f"Created ErrorLocalizerTask for Eval Logger {log.log_id}")
-    except Exception as e:
-        logger.error(f"Error in trigger_error_localization_for_span: {str(e)}")
+    except Exception as e:  # noqa: BLE001 - best-effort trigger, omit exception text
+        logger.error(
+            "error_localizer_playground_trigger_failed",
+            log_id=str(getattr(log, "log_id", "")),
+            eval_template_id=str(getattr(eval_template, "id", "")),
+            error_type=type(e).__name__,
+        )
 
 
 def trigger_error_localization_for_simulate(
@@ -1755,8 +1762,13 @@ def trigger_error_localization_for_simulate(
         logger.info(
             f"Created ErrorLocalizerTask for Simulate Eval - Call: {call_execution.id}, Config: {eval_config.id}"
         )
-    except Exception as e:
-        logger.error(f"Error in trigger_error_localization_for_simulate: {str(e)}")
+    except Exception as e:  # noqa: BLE001 - best-effort trigger, omit exception text
+        logger.error(
+            "error_localizer_simulate_trigger_failed",
+            call_execution_id=str(getattr(call_execution, "id", "")),
+            eval_config_id=str(getattr(eval_config, "id", "")),
+            error_type=type(e).__name__,
+        )
 
 
 def _emit_localization_usage(task: ErrorLocalizerTask, localizer) -> None:
