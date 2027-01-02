@@ -12,7 +12,15 @@ import { relative, sources, sweep } from "./copy-sweep";
 // is hidden and why.
 
 // The COPY1 list of words a server message must never carry: it names them.
-const SKIP_FILES = new Set(["shared/customerSafe.js", "console/console-copy.js"]);
+// The three multi-region sandbox files are explicitly allowlisted for the
+// founder-requested Multi-Region "Coming soon" access request form.
+const SKIP_FILES = new Set([
+  "shared/customerSafe.js",
+  "console/console-copy.js",
+  "sandboxes/lib/regions.js",
+  "sandboxes/components/SandboxRegionSelector.jsx",
+  "sandboxes/components/MultiRegionRequestDialog.jsx",
+]);
 
 const IN_PROGRESS = [
   /coming soon/i,

@@ -30,6 +30,7 @@ import { sandboxKeys, useSandboxSettings } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import CreateRefusalBanner from "../components/CreateRefusalBanner";
 import SandboxErrorState from "../components/SandboxErrorState";
+import { MultiRegionBanner } from "../components/SandboxRegionSelector";
 import SeePlans from "../components/SeePlans";
 import SandboxesUnavailable, {
   sandboxesUnavailable,
@@ -917,6 +918,10 @@ function SettingsForm({ view, onCheckAgain }) {
               : `This was set through the API${canEdit ? "; saving this page keeps it" : ""}.`}
           </Typography>
         )}
+      </Section>
+
+      <Section title="Regions" testId="settings-regions">
+        <MultiRegionBanner surface="settings_page" />
       </Section>
 
       {error && (

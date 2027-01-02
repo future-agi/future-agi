@@ -713,4 +713,8 @@ export const Events = {
   onboardingStartHereClicked: "onboarding_start_here_clicked",
   onboardingApiKeyCreated: "onboarding_api_key_created",
   onboardingNextStepClicked: "onboarding_next_step_clicked",
+
+  // Multi-region sandbox waitlist / access request
+  sandboxMultiRegionRequestOpened: "sandbox_multi_region_request_opened",
+  sandboxMultiRegionAccessRequested: "sandbox_multi_region_access_requested",
 };

@@ -44,6 +44,7 @@ import {
   UNSUPPORTED_CAPABILITY_COPY,
 } from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
+import SandboxRegionSelector from "../components/SandboxRegionSelector";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
 
@@ -428,6 +429,8 @@ export default function CreateSandboxForm({
       />
 
       <SizePicker caps={caps} form={form} errors={errors} onChange={onChange} />
+
+      <SandboxRegionSelector surface="create_drawer" />
 
       {showRate && (
         <SandboxRateBadge
