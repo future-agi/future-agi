@@ -6,7 +6,13 @@ import Iconify from "src/components/iconify";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
 import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
-import { extractPartMediaRef } from "./mediaRefUtils";
+import {
+  DEFAULT_MEDIA_LIMIT,
+  containsMediaRef,
+  extractMediaRefs,
+  extractPartMediaRef,
+  parseMediaRef,
+} from "./mediaRefUtils";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
 import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
@@ -163,11 +169,9 @@ function normalizeMessage(msg) {
       return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
       const content = [];
-      const mediaTokens = [];
       msg.content.forEach((part) => {
         const token = extractPartMediaRef(part);
         if (token) {
-          mediaTokens.push(token);
           const ownText =
             part && typeof part === "object"
               ? Object.getOwnPropertyDescriptor(part, "text")?.value
@@ -175,6 +179,7 @@ function normalizeMessage(msg) {
           if (typeof ownText === "string" && ownText) {
             content.push(ownText);
           }
+          content.push(token);
           return;
         }
         content.push(nativePartText(part));
@@ -182,19 +187,17 @@ function normalizeMessage(msg) {
       return {
         ...message,
         content,
-        ...(mediaTokens.length ? { mediaTokens } : {}),
       };
     }
     const singleToken = extractPartMediaRef(msg.content);
     if (singleToken) {
-      return { ...message, content: [], mediaTokens: [singleToken] };
+      return { ...message, content: [singleToken] };
     }
     return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
     const content = [];
-    const mediaTokens = [];
     msg.parts.forEach((p) => {
       if (typeof p === "string") {
         content.push(p);
@@ -202,7 +205,6 @@ function normalizeMessage(msg) {
       }
       const token = extractPartMediaRef(p);
       if (token) {
-        mediaTokens.push(token);
         const ownText =
           p && typeof p === "object"
             ? Object.getOwnPropertyDescriptor(p, "text")?.value
@@ -210,6 +212,7 @@ function normalizeMessage(msg) {
         if (typeof ownText === "string" && ownText) {
           content.push(ownText);
         }
+        content.push(token);
         return;
       }
       if (p && Object.hasOwn(p, "text")) {
@@ -229,7 +232,6 @@ function normalizeMessage(msg) {
     return {
       ...message,
       content,
-      ...(mediaTokens.length ? { mediaTokens } : {}),
     };
   }
   // The JSON body already shows any tool calls; do not render them twice.
@@ -265,12 +267,18 @@ const MessageCard = ({ message, position }) => {
   const role = normalizeMessageRole(message.role, "user");
   const style = getRoleStyle(role);
   const content = message.content;
-  const mediaTokens = Array.isArray(message.mediaTokens)
-    ? message.mediaTokens
-    : [];
   const toolCalls = message.tool_calls || message.toolCalls;
   const toolCallId = message.tool_call_id || message.toolCallId;
   const name = message.name;
+  const [visibleMediaLimit, setVisibleMediaLimit] =
+    useState(DEFAULT_MEDIA_LIMIT);
+
+  // Preserve original part ordering when a multipart message includes media.
+  const orderedMediaBlocks = useMemo(() => {
+    if (!Array.isArray(content)) return null;
+    const blocks = content.map(messageBlockText).filter(Boolean);
+    return blocks.some((block) => containsMediaRef(block)) ? blocks : null;
+  }, [content]);
 
   // Content can be string, array of strings, array of content parts, or null
   const textContent = useMemo(() => {
@@ -281,6 +289,62 @@ const MessageCard = ({ message, position }) => {
     }
     return serializeMessageValue(content, 2);
   }, [content]);
+
+  const renderOrderedBlocks = () => {
+    let renderedMedia = 0;
+    let hiddenMedia = 0;
+    const nodes = [];
+    orderedMediaBlocks.forEach((block, index) => {
+      if (parseMediaRef(block)) {
+        if (renderedMedia < visibleMediaLimit) {
+          renderedMedia += 1;
+          nodes.push(
+            <MediaReference key={`${index}-${block}`} token={block} />,
+          );
+        } else {
+          hiddenMedia += 1;
+        }
+        return;
+      }
+      if (containsMediaRef(block)) {
+        const blockCount = extractMediaRefs(block).length;
+        const budget = Math.max(0, visibleMediaLimit - renderedMedia);
+        renderedMedia += Math.min(blockCount, budget);
+        hiddenMedia += Math.max(0, blockCount - budget);
+        nodes.push(
+          <MediaAwareMarkdown
+            key={`block-${index}`}
+            limit={budget}
+            hideShowMore
+          >
+            {block}
+          </MediaAwareMarkdown>,
+        );
+        return;
+      }
+      nodes.push(
+        <MediaAwareMarkdown key={`block-${index}`}>{block}</MediaAwareMarkdown>,
+      );
+    });
+    return (
+      <Stack spacing={1}>
+        {nodes}
+        {hiddenMedia > 0 && (
+          <Button
+            size="small"
+            variant="text"
+            data-search-skip="true"
+            onClick={() =>
+              setVisibleMediaLimit((count) => count + DEFAULT_MEDIA_LIMIT)
+            }
+            sx={{ alignSelf: "flex-start", px: 0, minWidth: 0 }}
+          >
+            {`Show ${hiddenMedia} more media ${hiddenMedia === 1 ? "item" : "items"}`}
+          </Button>
+        )}
+      </Stack>
+    );
+  };
 
   return (
     <Box
@@ -334,53 +398,39 @@ const MessageCard = ({ message, position }) => {
       </Box>
 
       {/* Content */}
-      {(textContent || mediaTokens.length === 0) && (
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            // Message text at the UI default (12/18), like the rest of the
-            // drawer; markdown blocks inherit it rather than the 13px body.
+      <Box
+        sx={{
+          px: 1.5,
+          py: 1,
+          // Message text at the UI default (12/18), like the rest of the
+          // drawer; markdown blocks inherit it rather than the 13px body.
+          fontSize: 11,
+          lineHeight: "16px",
+          color: "text.primary",
+          "& p, & li, & td, & th": {
+            fontSize: "inherit",
+            lineHeight: "inherit",
+          },
+          "& p": { m: 0 },
+          "& pre": {
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
             fontSize: 11,
-            lineHeight: "16px",
-            color: "text.primary",
-            "& p, & li, & td, & th": {
-              fontSize: "inherit",
-              lineHeight: "inherit",
-            },
-            "& p": { m: 0 },
-            "& pre": {
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              fontSize: 11,
-            },
-          }}
-        >
-          {textContent ? (
-            <MediaAwareMarkdown>{textContent}</MediaAwareMarkdown>
-          ) : (
-            <Typography
-              sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
-            >
-              (empty)
-            </Typography>
-          )}
-        </Box>
-      )}
-
-      {/* Offloaded media references extracted from structured content parts */}
-      {mediaTokens.length > 0 && (
-        <Stack
-          data-search-skip="true"
-          aria-label="Offloaded message media"
-          spacing={1}
-          sx={{ px: 1.5, pt: textContent ? 0 : 1, pb: 1 }}
-        >
-          {mediaTokens.map((token, index) => (
-            <MediaReference key={`${index}-${token}`} token={token} />
-          ))}
-        </Stack>
-      )}
+          },
+        }}
+      >
+        {orderedMediaBlocks ? (
+          renderOrderedBlocks()
+        ) : textContent ? (
+          <MediaAwareMarkdown>{textContent}</MediaAwareMarkdown>
+        ) : (
+          <Typography
+            sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
+          >
+            (empty)
+          </Typography>
+        )}
+      </Box>
 
       {/* Images attached to this message. They come from the span view's
           SpanAttachmentsProvider; without one, nothing renders here. */}

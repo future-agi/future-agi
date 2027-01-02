@@ -33,7 +33,10 @@ import {
   formatTokenCount,
 } from "src/sections/projects/LLMTracing/formatters";
 import remarkGfm from "remark-gfm";
-import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
+import MediaReference, {
+  MediaAwareMarkdown,
+  MediaReferenceList,
+} from "./MediaReference";
 import {
   extractMediaRefs,
   formatMediaRefsForSummary,
@@ -357,7 +360,7 @@ const ContentCard = ({
           }}
         >
           {isTruncated ? (
-            `${displayText.slice(0, previewLimit)}…`
+            `${(effectiveViewMode === "json" ? displayText : formatMediaRefsForSummary(displayText)).slice(0, previewLimit)}…`
           ) : effectiveViewMode === "json" ||
             (isJson && effectiveViewMode !== "markdown") ? (
             /* JSON/Raw — clamped preview + plain-text fallback above MAX_HIGHLIGHT */
@@ -371,9 +374,7 @@ const ContentCard = ({
           ) : isJson && jsonMediaRefs.length > 0 ? (
             /* JSON containing offloaded media — show resolved media above formatted JSON */
             <Stack spacing={1}>
-              {jsonMediaRefs.map((token) => (
-                <MediaReference key={token} token={token} />
-              ))}
+              <MediaReferenceList tokens={jsonMediaRefs} />
               <CodeBlock
                 text={formatMediaRefsForSummary(jsonPretty)}
                 language="json"
@@ -3086,10 +3087,16 @@ const AttrValueCell = ({
   }
 
   // Primitive value — highlight search matches
-  const display = typeof value === "string" ? `"${value}"` : String(value);
+  const embeddedMedia =
+    typeof value === "string" ? extractMediaRefs(value) : [];
+  const displayValue =
+    embeddedMedia.length > 0 ? formatMediaRefsForSummary(value) : value;
+  const display =
+    typeof displayValue === "string"
+      ? `"${displayValue}"`
+      : String(displayValue);
   const sq = (_sq || "").trim().toLowerCase();
   const shouldHighlight = sq && display.toLowerCase().includes(sq);
-  const embeddedMedia = typeof value === "string" ? extractMediaRefs(value) : [];
 
   const textNode = (
     <Typography
@@ -3111,9 +3118,7 @@ const AttrValueCell = ({
   return (
     <Stack spacing={0.75}>
       {textNode}
-      {embeddedMedia.map((token) => (
-        <MediaReference key={token} token={token} />
-      ))}
+      <MediaReferenceList tokens={embeddedMedia} />
     </Stack>
   );
 };

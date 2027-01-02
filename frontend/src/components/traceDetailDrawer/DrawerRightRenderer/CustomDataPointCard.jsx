@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
-import { Box, Tab, Typography, IconButton } from "@mui/material";
+import { Box, Stack, Tab, Typography, IconButton } from "@mui/material";
 import { ShowComponent } from "src/components/show";
 import "react-json-view-lite/dist/index.css";
 import { transformSafeJson } from "src/utils/utils";
@@ -17,10 +17,13 @@ import TestAudioPlayer from "../../custom-audio/TestAudioPlayer";
 import ImageCard from "src/components/multimodal/ImageCard";
 import MediaReference, {
   MediaAwareMarkdown,
+  MediaReferenceList,
 } from "src/components/traceDetail/MediaReference";
 import {
   containsMediaRef,
+  extractMediaRefs,
   extractPartMediaRef,
+  formatMediaRefsForSummary,
   parseMediaRef,
 } from "src/components/traceDetail/mediaRefUtils";
 import Markdown from "src/utils/safe-markdown";
@@ -200,17 +203,7 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
               );
             })}
             <ShowComponent condition={mediaRefs.length > 0}>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: (theme) => theme.spacing(1),
-                }}
-              >
-                {mediaRefs.map((token, idx) => (
-                  <MediaReference key={`${idx}-${token}`} token={token} />
-                ))}
-              </Box>
+              <MediaReferenceList tokens={mediaRefs} />
             </ShowComponent>
             <ShowComponent condition={images.length > 0}>
               <SingleImageViewerProvider>
@@ -287,6 +280,30 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                     </Box>
                   );
                 }
+                if (isJson(text)) {
+                  const jsonTokens = extractMediaRefs(text);
+                  const viewer = (
+                    <CustomJsonViewer
+                      key={text}
+                      object={JSON.parse(
+                        transformSafeJson(
+                          jsonTokens.length > 0
+                            ? formatMediaRefsForSummary(text)
+                            : text,
+                        ),
+                      )}
+                    />
+                  );
+                  if (jsonTokens.length === 0) {
+                    return viewer;
+                  }
+                  return (
+                    <Stack key={`${idx}-${text}`} spacing={1}>
+                      <MediaReferenceList tokens={jsonTokens} />
+                      {viewer}
+                    </Stack>
+                  );
+                }
                 if (containsMediaRef(text)) {
                   return (
                     <Box
@@ -295,14 +312,6 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                     >
                       <MediaAwareMarkdown>{text}</MediaAwareMarkdown>
                     </Box>
-                  );
-                }
-                if (isJson(text)) {
-                  return (
-                    <CustomJsonViewer
-                      key={text}
-                      object={JSON.parse(transformSafeJson(text))}
-                    />
                   );
                 }
                 return <CellMarkdown key={text} text={text} spacing={0} />;
@@ -339,17 +348,8 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
               </ShowComponent>
             </Typography>
             <ShowComponent condition={mediaRefs.length > 0}>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: (theme) => theme.spacing(1),
-                  mt: (theme) => theme.spacing(1),
-                }}
-              >
-                {mediaRefs.map((token, idx) => (
-                  <MediaReference key={`${idx}-${token}`} token={token} />
-                ))}
+              <Box sx={{ mt: (theme) => theme.spacing(1) }}>
+                <MediaReferenceList tokens={mediaRefs} />
               </Box>
             </ShowComponent>
             <ShowComponent condition={images.length > 0}>

@@ -1,12 +1,21 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import ChatMessageView from "../ChatMessageView";
 import SmartPreview from "../SmartPreview";
 import SpanDetailPane, { ContentCard } from "../SpanDetailPane";
-import MediaReference from "../MediaReference";
+import MediaReference, { MediaReferenceList } from "../MediaReference";
 import CustomDataPointCard from "src/components/traceDetailDrawer/DrawerRightRenderer/CustomDataPointCard";
 import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
+import { REPLAY_BLOCK_ATTRIBUTE } from "src/utils/replay-block";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   extractMediaRefs,
   extractPartMediaRef,
@@ -28,9 +37,14 @@ vi.mock("src/components/iconify", () => ({
 const IMG_ID = "11111111-2222-4333-8444-555555555555";
 const AUD_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa";
 const VID_ID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+const DUMMY_PROJECT_ID = "00000000-0000-4000-8000-000000000001";
 const IMG_TOKEN = `@@@fi-media:${IMG_ID}:image/png:11638@@@`;
 const AUD_TOKEN = `@@@fi-media:${AUD_ID}:audio/wav:32044@@@`;
 const VID_TOKEN = `@@@fi-media:${VID_ID}:video/mp4:96000@@@`;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   getMock.mockReset();
@@ -138,12 +152,13 @@ describe("unit: mediaRefUtils", () => {
     }
   });
 
-  it("splits markdown image wrappers and prose without breaking fenced code blocks", () => {
+  it("splits markdown image wrappers and prose without breaking fenced or inline code", () => {
     const md = [
-      `Look at ![Chart](${IMG_TOKEN}) next.`,
-      "```json",
-      `{"clip": "${AUD_TOKEN}"}`,
-      "```",
+      `Look at ![Chart](${IMG_TOKEN} "Quarterly chart") next.`,
+      `Inline \`${AUD_TOKEN}\` stays in code.`,
+      "> ```json",
+      `> {"clip": "${AUD_TOKEN}"}`,
+      "> ```",
       `Trailing ${VID_TOKEN}`,
     ].join("\n");
     const segments = splitMediaRefSegments(md);
@@ -156,6 +171,7 @@ describe("unit: mediaRefUtils", () => {
       "media",
     ]);
     expect(segments[1].token).toBe(IMG_TOKEN);
+    expect(segments[2].tokens).toEqual([AUD_TOKEN]);
     expect(segments[3].tokens).toEqual([AUD_TOKEN]);
     expect(segments[5].token).toBe(VID_TOKEN);
     expect(extractMediaRefs(`${IMG_TOKEN} and ${IMG_TOKEN}`)).toEqual([
@@ -175,7 +191,9 @@ describe("unit: IPOPCell summarizes offloaded media tokens cleanly", () => {
     expect(container.querySelector(".ipop-cell").textContent).toBe("[Audio]");
 
     rerender(
-      <IPOPCell value={JSON.stringify({ prompt: "check", image: IMG_TOKEN })} />,
+      <IPOPCell
+        value={JSON.stringify({ prompt: "check", image: IMG_TOKEN })}
+      />,
     );
     expect(container.querySelector(".ipop-cell").textContent).toBe(
       '{"prompt":"check","image":"[Image]"}',
@@ -183,20 +201,97 @@ describe("unit: IPOPCell summarizes offloaded media tokens cleanly", () => {
   });
 });
 
-describe("unit: MediaReference image resilience", () => {
-  it("sets no-referrer on images and falls back to Media unavailable on load error", async () => {
-    render(<MediaReference token={IMG_TOKEN} />);
+describe("unit: MediaReference privacy, resilience, and batch limits", () => {
+  it("marks signed img, audio, and video elements as session-replay blocked", async () => {
+    render(
+      <>
+        <MediaReference token={IMG_TOKEN} />
+        <MediaReference token={AUD_TOKEN} />
+        <MediaReference token={VID_TOKEN} />
+      </>,
+    );
     const img = await screen.findByRole("img", {
       name: "Image in this message",
     });
-    expect(img).toHaveAttribute(
-      "src",
-      "https://storage.example/signed-image.png",
-    );
+    const audio = await screen.findByLabelText("Audio in this message");
+    const video = await screen.findByLabelText("Video in this message");
+
+    for (const el of [img, audio, video]) {
+      expect(el).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE);
+      expect(el).toHaveClass(REPLAY_BLOCK_CLASS);
+    }
     expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
 
     fireEvent.error(img);
     expect(screen.getByText("Media unavailable")).toBeVisible();
+  });
+
+  it("keeps playing audio mounted when a background URL refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let calls = 0;
+    getMock.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          data: {
+            status: true,
+            result: {
+              url: "https://storage.example/signed-audio-1.wav",
+              expires_in: 4,
+            },
+          },
+        };
+      }
+      throw new Error("temporary refresh failure");
+    });
+
+    render(<MediaReference token={AUD_TOKEN} />);
+    const audio = await screen.findByLabelText("Audio in this message");
+    expect(audio).toHaveAttribute(
+      "src",
+      "https://storage.example/signed-audio-1.wav",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500);
+    });
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(screen.getByLabelText("Audio in this message")).toBe(audio);
+    expect(screen.queryByText("Media unavailable")).toBeNull();
+  });
+
+  it("caps initial media requests and expands on demand", async () => {
+    getMock.mockImplementation(async (url) => ({
+      data: {
+        status: true,
+        result: {
+          url: `https://storage.example/${url}`,
+          expires_in: 300,
+        },
+      },
+    }));
+    const tokens = Array.from({ length: 25 }, (_, i) => {
+      const suffix = String(i + 1).padStart(12, "0");
+      return `@@@fi-media:00000000-0000-4000-8000-${suffix}:image/png:1024@@@`;
+    });
+
+    render(<MediaReferenceList tokens={tokens} />);
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("img", { name: "Image in this message" }),
+      ).toHaveLength(20);
+    });
+    expect(getMock).toHaveBeenCalledTimes(20);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show 5 more media items" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("img", { name: "Image in this message" }),
+      ).toHaveLength(25);
+    });
+    expect(getMock).toHaveBeenCalledTimes(25);
   });
 });
 
@@ -238,13 +333,14 @@ describe("unit: SpanDetailPane wires MediaReference for Attributes and ContentCa
         "llm.input_messages.0.message.contents.2.message_content.audio":
           AUD_TOKEN,
         "custom.video_preview": VID_TOKEN,
+        "custom.summary_with_token": `Uploaded ${IMG_TOKEN} for inspection`,
       },
     };
 
     const { container } = render(
       <SpanDetailPane
         entry={{ observation_span: span }}
-        projectId="5bd92c69-1649-415c-985f-99100b956d92"
+        projectId={DUMMY_PROJECT_ID}
         onClose={() => {}}
         readOnly
       />,
@@ -301,6 +397,23 @@ describe("unit: SpanDetailPane wires MediaReference for Attributes and ContentCa
       screen.queryByRole("img", { name: "Image in this message" }),
     ).toBeNull();
   });
+
+  it("formats media tokens in truncated ContentCard Markdown previews while keeping Raw untouched", () => {
+    const huge = `${IMG_TOKEN} ${"a".repeat(250)}`;
+    const { container } = render(
+      <ContentCard
+        title="Input"
+        content={huge}
+        viewMode="markdown"
+        previewLimit={100}
+      />,
+    );
+    expect(container.textContent).toContain("[Image]");
+    expect(container.textContent).not.toContain("@@@fi-media:");
+
+    fireEvent.click(screen.getByText("Raw"));
+    expect(container.textContent).toContain("@@@fi-media:");
+  });
 });
 
 describe("unit: ChatMessageView and SmartPreview resolve offloaded media", () => {
@@ -349,6 +462,67 @@ describe("unit: ChatMessageView and SmartPreview resolve offloaded media", () =>
     expect(screen.queryByText("(empty)")).toBeNull();
   });
 
+  it("preserves interleaved text/media part order and intact JSON tool messages", async () => {
+    const { container } = render(
+      <ChatMessageView
+        input={[
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "First caption" },
+              { type: "image_url", image_url: { url: IMG_TOKEN } },
+              { type: "text", text: "Second caption" },
+              {
+                type: "input_audio",
+                input_audio: { data: AUD_TOKEN, format: "wav" },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            content: JSON.stringify({
+              status: "ok",
+              screenshot: VID_TOKEN,
+            }),
+          },
+        ]}
+      />,
+    );
+
+    const first = screen.getByText("First caption");
+    const img = await screen.findByRole("img", {
+      name: "Image in this message",
+    });
+    const second = screen.getByText("Second caption");
+    const audio = await screen.findByLabelText("Audio in this message");
+    const video = await screen.findByLabelText("Video in this message");
+
+    expect(
+      Boolean(
+        first.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        img.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        second.compareDocumentPosition(audio) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(video).toHaveAttribute(
+      "src",
+      "https://storage.example/signed-video.mp4",
+    );
+    const toolPre = container.querySelector("pre code");
+    expect(toolPre?.textContent).toContain('"status": "ok"');
+    expect(toolPre?.textContent).toContain('"[Video]"');
+    expect(toolPre?.textContent).not.toContain("@@@fi-media:");
+  });
+
   it("keeps Responses API offloaded media visible in non-LLM SmartPreview cards", async () => {
     render(
       <SmartPreview
@@ -374,10 +548,9 @@ describe("unit: ChatMessageView and SmartPreview resolve offloaded media", () =>
     expect(
       await screen.findByRole("img", { name: "Image in this message" }),
     ).toHaveAttribute("src", "https://storage.example/signed-image.png");
-    expect(await screen.findByLabelText("Audio in this message")).toHaveAttribute(
-      "src",
-      "https://storage.example/signed-audio.wav",
-    );
+    expect(
+      await screen.findByLabelText("Audio in this message"),
+    ).toHaveAttribute("src", "https://storage.example/signed-audio.wav");
   });
 });
 
@@ -400,18 +573,35 @@ describe("unit: CustomDataPointCard resolves offloaded media tokens", () => {
     expect(
       await screen.findByRole("img", { name: "Image in this message" }),
     ).toHaveAttribute("src", "https://storage.example/signed-image.png");
-    expect(await screen.findByLabelText("Audio in this message")).toHaveAttribute(
-      "src",
-      "https://storage.example/signed-audio.wav",
-    );
-    expect(await screen.findByLabelText("Video in this message")).toHaveAttribute(
-      "src",
-      "https://storage.example/signed-video.mp4",
-    );
+    expect(
+      await screen.findByLabelText("Audio in this message"),
+    ).toHaveAttribute("src", "https://storage.example/signed-audio.wav");
+    expect(
+      await screen.findByLabelText("Video in this message"),
+    ).toHaveAttribute("src", "https://storage.example/signed-video.mp4");
     const badImgs = [...container.querySelectorAll("img")].filter((el) =>
       (el.getAttribute("src") || "").includes("@@@fi-media:"),
     );
     expect(badImgs).toHaveLength(0);
     expect(within(container).queryByText(/@@@fi-media:/)).toBeNull();
+  });
+
+  it("preserves CustomJsonViewer alongside resolved media for JSON strings in Markdown tab", async () => {
+    const { container } = render(
+      <CustomDataPointCard
+        label="Tool Output"
+        value={{
+          cellValue: JSON.stringify({ ok: true, preview: IMG_TOKEN }),
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Markdown" }));
+    expect(
+      await screen.findByRole("img", { name: "Image in this message" }),
+    ).toHaveAttribute("src", "https://storage.example/signed-image.png");
+    expect(container.textContent).toContain("preview");
+    expect(container.textContent).toContain("[Image]");
+    expect(container.textContent).not.toContain("@@@fi-media:");
   });
 });

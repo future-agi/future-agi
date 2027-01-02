@@ -7,14 +7,16 @@ const MEDIA_REF_BODY =
 const MEDIA_REF_EXACT = new RegExp(`^${MEDIA_REF_BODY}$`);
 const MEDIA_REF_ANYWHERE = new RegExp(MEDIA_REF_BODY, "g");
 // Match markdown image syntax wrapping a token `![alt](@@@fi-media:...@@@)`
-// or a bare token outside fenced code blocks. Alt text length is bounded to
-// prevent quadratic backtracking on adversarial inputs.
+// (with optional title) or a bare token outside code blocks. Lengths are
+// bounded to prevent quadratic backtracking on adversarial inputs.
 const MEDIA_REF_OR_MD_IMAGE = new RegExp(
-  `!\\[[^\\]\\n]{0,200}\\]\\((${MEDIA_REF_BODY})\\)|(${MEDIA_REF_BODY})`,
+  `!\\[[^\\]\\n]{0,200}\\]\\((${MEDIA_REF_BODY})(?:\\s+"[^"\\n]{0,200}")?\\)|(${MEDIA_REF_BODY})`,
   "g",
 );
 
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_OPEN_RE = /^( {0,3}(?:> ?)*)(`{3,}|~{3,})/;
+const MAX_JSON_PARSE_LEN = 200_000;
+export const DEFAULT_MEDIA_LIMIT = 20;
 
 const MEDIA_PART_TYPES = new Set([
   "image",
@@ -130,15 +132,15 @@ function splitByCodeFences(text) {
       const open = FENCE_OPEN_RE.exec(line);
       if (open) {
         flush(false);
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
+        fenceChar = open[2][0];
+        fenceLen = open[2].length;
         buffer.push(line);
       } else {
         buffer.push(line);
       }
     } else {
       buffer.push(line);
-      const trimmed = line.replace(/^ {0,3}/, "");
+      const trimmed = line.replace(/^ {0,3}(?:> ?)*/, "");
       let count = 0;
       while (count < trimmed.length && trimmed[count] === fenceChar) {
         count += 1;
@@ -154,9 +156,46 @@ function splitByCodeFences(text) {
   return blocks;
 }
 
+/** Find `[start, end)` bounds of inline backtick code spans in linear time. */
+function findInlineCodeRanges(text) {
+  const ranges = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    let ticks = 0;
+    while (i + ticks < text.length && text[i + ticks] === "`") {
+      ticks += 1;
+    }
+    const needle = "`".repeat(ticks);
+    let search = i + ticks;
+    let found = -1;
+    while (search < text.length) {
+      const idx = text.indexOf(needle, search);
+      if (idx === -1) break;
+      const beforeOk = idx === 0 || text[idx - 1] !== "`";
+      const afterOk = idx + ticks >= text.length || text[idx + ticks] !== "`";
+      if (beforeOk && afterOk) {
+        found = idx + ticks;
+        break;
+      }
+      search = idx + 1;
+    }
+    if (found !== -1) {
+      ranges.push([i, found]);
+      i = found;
+    } else {
+      i += ticks;
+    }
+  }
+  return ranges;
+}
+
 /**
  * Split text into markdown text segments, inline media segments, and intact
- * fenced code blocks (with any tokens referenced inside the fence attached).
+ * fenced code blocks (with any tokens referenced inside code attached).
  */
 export function splitMediaRefSegments(text) {
   if (typeof text !== "string" || !text) return [];
@@ -165,6 +204,16 @@ export function splitMediaRefSegments(text) {
   }
 
   const segments = [];
+  const pushText = (chunk) => {
+    if (!chunk.trim()) return;
+    const inlineTokens = extractMediaRefs(chunk);
+    segments.push(
+      inlineTokens.length > 0
+        ? { type: "text", text: chunk, tokens: inlineTokens }
+        : { type: "text", text: chunk },
+    );
+  };
+
   for (const block of splitByCodeFences(text)) {
     if (block.fenced) {
       segments.push({
@@ -175,13 +224,22 @@ export function splitMediaRefSegments(text) {
       continue;
     }
 
+    const codeRanges = block.text.includes("`")
+      ? findInlineCodeRanges(block.text)
+      : [];
+    const insideCode = (pos) =>
+      codeRanges.some(([start, end]) => pos >= start && pos < end);
+
     MEDIA_REF_OR_MD_IMAGE.lastIndex = 0;
     let cursor = 0;
     let match = MEDIA_REF_OR_MD_IMAGE.exec(block.text);
     while (match !== null) {
+      if (insideCode(match.index)) {
+        match = MEDIA_REF_OR_MD_IMAGE.exec(block.text);
+        continue;
+      }
       if (match.index > cursor) {
-        const before = block.text.slice(cursor, match.index);
-        if (before.trim()) segments.push({ type: "text", text: before });
+        pushText(block.text.slice(cursor, match.index));
       }
       const token = match[1] || match[5];
       if (token) {
@@ -191,11 +249,32 @@ export function splitMediaRefSegments(text) {
       match = MEDIA_REF_OR_MD_IMAGE.exec(block.text);
     }
     if (cursor < block.text.length) {
-      const tail = block.text.slice(cursor);
-      if (tail.trim()) segments.push({ type: "text", text: tail });
+      pushText(block.text.slice(cursor));
     }
   }
   return segments;
+}
+
+/** Parse a JSON object/array string for intact display, or return null. */
+export function tryParseJsonContainer(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_JSON_PARSE_LEN ||
+    (trimmed[0] !== "{" && trimmed[0] !== "[")
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object") {
+      return { parsed, formatted: JSON.stringify(parsed, null, 2) };
+    }
+  } catch {
+    // Not valid JSON
+  }
+  return null;
 }
 
 function asMediaToken(candidate) {
