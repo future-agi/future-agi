@@ -28,6 +28,11 @@ from ee.agenthub.text_eval_agent.prompts import (
     planning_instructions_generator_prompt,
 )
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_NOT_SEARCHED,
+    KB_WITHOUT_TEXT,
+    UpstreamUnavailableError,
+)
 from agentic_eval.core.utils.functions import (
     eval_instruction_process_data_format,
     expand_eval_instructions,
@@ -249,13 +254,18 @@ class EvalTextLLM:
                 # Get chunk_text for each variable in params
                 for key, value in params.items():
                     if key not in ["eval_instruction", "evaluation_instructions"]:
-                        if isinstance(value, str):
+                        if isinstance(value, str) and value.strip():
                             # Only process string values
                             text_inputs.append(value)
                 try:
                     metadata = indexer.get_data_subset_kb_id(
                         text_inputs, str(owned_kb_id)
                     )
+                    if text_inputs and not metadata:
+                        # No verdict on a knowledge base that was not read.
+                        raise UpstreamUnavailableError(
+                            "knowledge base without text", told=KB_WITHOUT_TEXT
+                        )
                     if metadata:
                         # Handle both single metadata item and list of metadata items
                         if isinstance(metadata, list):
@@ -271,10 +281,12 @@ class EvalTextLLM:
                             extra_knowledge.append(
                                 f"Additional context or background information related to the above Elements for Review with similar context: {chunk_text}"
                             )
+                except UpstreamUnavailableError:
+                    raise
                 except Exception as e:
-                    logger.exception(
-                        f"Error getting knowledge for the above input: {str(e)}"
-                    )
+                    raise UpstreamUnavailableError(
+                        "knowledge base search failed", told=KB_NOT_SEARCHED
+                    ) from e
 
             if extra_knowledge:
                 prompt = prompt + "\n\n" + "\n".join(extra_knowledge)

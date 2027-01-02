@@ -17,6 +17,7 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
     CustomPromptEvaluator,
 )
+from ee.licensing.activation_client import ManagedServiceError
 
 
 def _make_llm(api_key="sk-test-secret-1234567890", model="gpt-5"):
@@ -463,21 +464,19 @@ def _with_status(status_code, **body):
 
 
 @pytest.mark.parametrize(
-    ("model", "told"),
+    "model",
     [
-        ("openai/judge-x", True),
-        ("bedrock/us.anthropic.claude-sonnet-4-6-v1:0", True),
-        # The platform's own name, an address, an account, a key, too long.
-        ("falcon_ai", False),
-        ("http://10.0.0.1:8000/judge", False),
-        ("10.0.0.1:8000/judge", False),
-        ("gpu-7.internal:8000/judge", False),
-        ("arn:aws:bedrock:us-east-1:123456789012:profile/judge", False),
-        ("sk-live-secret9876543210", False),
-        ("judge" * 60, False),
+        "openai/judge-x",
+        "falcon_ai",
+        "operator@example.invalid",
+        "inference.INTERNAL/judge",
+        "http://10.0.0.1:8000/judge",
+        "arn:aws:bedrock:us-east-1:123456789012:profile/judge",
+        "sk-live-secret9876543210",
     ],
 )
-def test_a_model_that_the_gateway_lacks_is_told_in_plain_words(model, told):
+def test_a_model_that_the_gateway_lacks_is_told_without_its_name(model):
+    """A name can hold an address, an account or a key."""
     message = (
         f'model "{model}" not found in any configured provider. '
         "Configure model_map or use 'provider/model' format."
@@ -487,10 +486,9 @@ def test_a_model_that_the_gateway_lacks_is_told_in_plain_words(model, told):
     status_code, reason = extract_provider_refusal(error)
 
     assert status_code == 404
-    which = f'no model called "{model}"' if told else "no model for this evaluation"
     assert reason == (
-        f"The AI gateway has {which}. "
-        "Trying again will not help until it is set up there."
+        "The AI gateway does not have this model. Trying again will not help until it "
+        "is set up there."
     )
 
 
@@ -513,6 +511,8 @@ def test_a_model_that_the_gateway_lacks_is_told_in_plain_words(model, told):
         (_with_status(404), False),
         (_with_status(429), False),
         (ValueError("bad answer"), False),
+        (ManagedServiceError("ACTIVATION_FAILED", "x", temporary=True), True),
+        (ManagedServiceError("ACTIVATION_FAILED", "x"), False),
     ],
     ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
 )

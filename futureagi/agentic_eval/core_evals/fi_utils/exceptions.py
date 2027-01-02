@@ -68,6 +68,22 @@ EVAL_MODEL_NOT_ANSWERING = (
     "there is no result. Try again in a few minutes. If it happens again, select "
     "another model."
 )
+EVAL_MODEL_AT_ITS_LIMIT = (
+    "The model of this evaluation is at its rate limit or quota, so there is no "
+    "result. Try again in a few minutes. If the model runs on your own key, check "
+    "the limits of your provider account."
+)
+KB_NOT_SEARCHED = (
+    "The knowledge base of this evaluation could not be searched, so there is no "
+    "result. Try again in a few minutes."
+)
+KB_WITHOUT_TEXT = (
+    "The knowledge base of this evaluation holds no text that can be searched, so "
+    "there is no result. Check that its files are completely processed, then run the "
+    "evaluation again."
+)
+# Follows the sentence that says how far a knowledge base has been read in.
+KB_RUN_AGAIN = "There is no result yet. Run the evaluation again when it is ready."
 PROTECT_TIMED_OUT = (
     "Protect did not answer in time, so there is no result. Try again in a few "
     "minutes. If it happens again, its model server is down."

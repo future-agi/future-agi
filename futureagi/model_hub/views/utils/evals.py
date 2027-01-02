@@ -156,6 +156,7 @@ def failed_evaluation_reason(error: BaseException) -> str:
     ``EVALUATION_FAILED_REASON``, never its own text.
     """
     from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_AT_ITS_LIMIT,
         EVAL_MODEL_NOT_ANSWERING,
         UpstreamUnavailableError,
     )
@@ -175,6 +176,9 @@ def failed_evaluation_reason(error: BaseException) -> str:
     if _judge_gave_no_answer(error):
         return EVAL_MODEL_NOT_ANSWERING
     if isinstance(error, ValueError):
+        # The agent evaluator's code for a 429 that outlasted its retries.
+        if getattr(error, "code", None) == "rate_limited":
+            return EVAL_MODEL_AT_ITS_LIMIT
         msg = str(error)
         if MISSING_INPUT_MESSAGE.fullmatch(msg):
             return msg

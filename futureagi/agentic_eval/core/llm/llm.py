@@ -170,7 +170,8 @@ def _managed_failure(
 ) -> GatewayModelUnknownError | GatewayTransportError | None:
     """The typed error for a managed call that got no answer, else None."""
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
-    if status_code == 404 or getattr(exc, "code", None) in _MANAGED_NOT_SET_UP:
+    not_set_up = getattr(exc, "code", None) in _MANAGED_NOT_SET_UP
+    if status_code == 404 or (not_set_up and not getattr(exc, "temporary", False)):
         return GatewayModelUnknownError("managed gateway cannot serve the model")
     if is_model_unreachable(exc):
         return GatewayTransportError("managed gateway gave no answer")

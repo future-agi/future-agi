@@ -50,15 +50,13 @@ _SECRET_PATTERNS = (
 
 # What the AI gateway answers when no provider of it has the requested model.
 _MODEL_NOT_IN_GATEWAY = re.compile(
-    r'model "([^"]*)" not found in any configured provider'
+    r'model "[^"]*" not found in any configured provider'
 )
-# A model name that can be told: no address, no account, no key.
-_TELLABLE_MODEL = re.compile(r"(?!arn:)[A-Za-z][\w.:/@+-]{0,99}")
-_ADDRESS = re.compile(
-    r"//|\d+\.\d+\.\d+\.\d+|:\d{2,5}(?:/|$)|\.(?:internal|local|svc)\b"
+# Our own sentence. A name can hold an address, an account or a key.
+MODEL_NOT_IN_GATEWAY = (
+    "The AI gateway does not have this model. Trying again will not help until it is "
+    "set up there."
 )
-# The platform's own name for the model behind it. Nobody selects it.
-_INTERNAL_MODELS = frozenset({"falcon_ai"})
 # The managed gateway's codes for no connection, no answer in time and an HTTP 5xx.
 _NO_ANSWER_CODES = frozenset(
     {"GATEWAY_UNREACHABLE", "GATEWAY_TIMEOUT", "SERVICE_ERROR"}
@@ -143,21 +141,6 @@ def _is_provider_refusal_exception(
     return False
 
 
-def _model_not_in_gateway(name: str) -> str:
-    """Our own sentence; the name only when it is one that can be told."""
-    tellable = (
-        _TELLABLE_MODEL.fullmatch(name)
-        and not _ADDRESS.search(name)
-        and name not in _INTERNAL_MODELS
-        and not any(pattern.search(name) for pattern, _ in _SECRET_PATTERNS)
-    )
-    which = f'no model called "{name}"' if tellable else "no model for this evaluation"
-    return (
-        f"The AI gateway has {which}. "
-        "Trying again will not help until it is set up there."
-    )
-
-
 def sanitize_provider_refusal_message(
     error: BaseException,
     *,
@@ -199,9 +182,8 @@ def sanitize_provider_refusal_message(
                 candidate = parsed
         raw_msg = candidate
 
-    missing = _MODEL_NOT_IN_GATEWAY.search(raw_msg)
-    if missing:
-        return _model_not_in_gateway(missing[1])
+    if _MODEL_NOT_IN_GATEWAY.search(raw_msg):
+        return MODEL_NOT_IN_GATEWAY
 
     # httpx's own status text names the request URL and a docs link.
     raw_msg = re.sub(r"\s+for url '[^']*'", "", raw_msg)
@@ -243,10 +225,12 @@ def extract_provider_refusal(error: BaseException) -> tuple[int | None, str] | N
 
 def is_model_unreachable(error: BaseException) -> bool:
     """Whether the model gave no answer at all: no connection, no answer in time,
-    or a gateway that says so (408, 502, 503, 504)."""
+    or a gateway that says so (408, 502, 503, 504). An activation that could not be
+    done just now counts too: nothing was asked, and the next try may work."""
     for node in _walk_exception_chain(error):
         if (
             isinstance(node, (httpx.TransportError, TimeoutError))
+            or getattr(node, "temporary", False) is True
             or getattr(node, "code", None) in _NO_ANSWER_CODES
             or not _NO_ANSWER_ERRORS.isdisjoint(
                 base.__name__ for base in type(node).__mro__

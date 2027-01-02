@@ -1769,6 +1769,32 @@ def test_an_agent_evaluation_says_that_its_judge_did_not_answer(drive, failure):
     assert failed_evaluation_reason(error) == EVAL_MODEL_NOT_ANSWERING
 
 
+def test_an_agent_evaluation_says_that_its_judge_is_at_its_limit(drive):
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_AT_ITS_LIMIT
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    _, result, error, _, _ = drive([http_error(429)])
+
+    assert result is None and error.code == "rate_limited"
+    assert failed_evaluation_reason(error) == EVAL_MODEL_AT_ITS_LIMIT
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_an_activation_outage_is_a_judge_that_did_not_answer(drive, temporary):
+    """A refused license is not: trying again does not help there."""
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_NOT_ANSWERING
+    from ee.licensing.activation_client import ManagedServiceError
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    failure = ManagedServiceError("ACTIVATION_FAILED", "x", temporary=temporary)
+    _, result, error, _, _ = drive([failure])
+
+    assert result is None
+    assert (error.code == "upstream_unavailable") is temporary
+    reason = failed_evaluation_reason(error)
+    assert (reason == EVAL_MODEL_NOT_ANSWERING) is temporary
+
+
 def test_a_judge_that_answered_badly_keeps_the_fixed_reason():
     """Also when an earlier try in the same run had lost its connection."""
     from ee.evals.llm.agent_evaluator.evaluator import GradingError

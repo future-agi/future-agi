@@ -80,9 +80,10 @@ def update_kb_status_from_files(
             return None
 
         if completed_file_ids:
-            Files.objects.filter(id__in=completed_file_ids).update(
-                status=StatusType.COMPLETED.value
-            )
+            # One that is being removed stays so, or a search would find it again.
+            Files.objects.filter(id__in=completed_file_ids).exclude(
+                status=StatusType.DELETING.value
+            ).update(status=StatusType.COMPLETED.value)
 
         if failed_file_ids:
             Files.objects.filter(id__in=failed_file_ids).update(

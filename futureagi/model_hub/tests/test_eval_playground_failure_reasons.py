@@ -13,11 +13,17 @@ from structlog.testing import capture_logs
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    EVAL_MODEL_AT_ITS_LIMIT,
     EVAL_MODEL_NOT_ANSWERING,
+    KB_WITHOUT_TEXT,
     PROTECT_NOT_SET_UP,
     MediaNotAccessibleError,
     UpstreamUnavailableError,
     UpstreamWithoutModelError,
+)
+from ee.evals.llm.agent_evaluator.evaluator import (
+    GradingError,
+    KnowledgeBaseNotReadError,
 )
 from model_hub.services.provider_key_auth import ProviderKeyRejectedError
 from model_hub.views import separate_evals
@@ -53,6 +59,8 @@ def _playground(error):
         (UpstreamWithoutModelError("x", told=PROTECT_NOT_SET_UP), PROTECT_NOT_SET_UP),
         (httpx.ConnectError("http://10.0.0.1"), EVAL_MODEL_NOT_ANSWERING),
         (ProviderRequestRefusalError("No such model.", status_code=404), None),
+        (GradingError("rate_limited"), EVAL_MODEL_AT_ITS_LIMIT),
+        (KnowledgeBaseNotReadError(KB_WITHOUT_TEXT), KB_WITHOUT_TEXT),
     ],
     ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
 )

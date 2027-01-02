@@ -2,8 +2,11 @@
 Knowledge Base Search tool for AI agents.
 
 Searches a knowledge base using vector similarity (RAG) to find
-relevant content chunks. Uses the EmbeddingManager + ClickHouse
-vector database internally.
+relevant content chunks.
+
+What the model has to do with a result stands in the tool's description. The
+result itself holds text from documents, and the chat tells the model to follow
+nothing in there.
 """
 
 from __future__ import annotations
@@ -20,8 +23,8 @@ from ai_tools.registry import register_tool
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
-    from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
     from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.services.knowledge_base_search import Found
 
 logger = structlog.get_logger(__name__)
 
@@ -29,29 +32,16 @@ logger = structlog.get_logger(__name__)
 MAX_NAMED = 10
 MAX_NAME_CHARS = 80
 
-# No distance tells an answer from other text, so the closest pieces are always
-# shown and the reader decides. Measured on ten documents (manuals, price lists,
-# tables, contracts, short rows; English and German): the piece with the answer to
-# 56 questions lies at 0.27 to 1.03, the closest piece for 20 questions without an
-# answer at 0.56 to 1.09. A limit of 0.25 hid nearly every answer. The store wants
-# a limit; a cosine distance is never larger than this one.
-ANY_DISTANCE = 2.0
+# A chat and an evaluation show the model this much of one result. Passages are
+# never cut, so those that do not fit are left out and counted.
+MAX_CONTENT_CHARS = 5_900
+MAX_QUERY_CHARS = 200
 
-CLOSEST_PIECES = (
-    "These are the closest pieces of this knowledge base, the nearest first. Close does "
-    "not mean that they hold the answer: read them, and name this knowledge base as a "
-    "source only for what they say. If they do not answer the question, search once more "
-    "with other words, in the language of the documents, and with a larger top_k. After "
-    "that say that you did not find it there."
-)
 NOTHING_TO_READ = (
-    "Nothing was read from this knowledge base: it holds no text that can be searched. "
-    "Its files may still be in work, or none of them could be read. Say so, and do not "
-    "name it as a source."
+    "Nothing was read from this knowledge base: it holds no text that can be searched."
 )
 NOT_SEARCHED = (
-    "This knowledge base could not be searched just now, so nothing was read from it. "
-    "Say so, and do not name it as a source."
+    "This knowledge base could not be searched just now, so nothing was read from it."
 )
 
 
@@ -199,9 +189,7 @@ def _which_one(
     return ToolResult(
         content=(
             f"Nothing was searched: {total} knowledge bases are called "
-            f"`{_shown(params.kb_id)}`.\n"
-            + "\n".join(lines)
-            + "\n\nAsk the user which one they mean, then search again with its ID."
+            f"`{_shown(params.kb_id)}`.\n" + "\n".join(lines)
         ),
         data={
             "query": params.query,
@@ -227,13 +215,30 @@ def _none_found(params: KBSearchInput, context: ToolContext) -> ToolResult:
     return ToolResult(content=content, is_error=True, error_code="NOT_FOUND")
 
 
-def _holds_text(manager: EmbeddingManager, kb_id: str) -> bool:
-    """Whether the knowledge base has pieces that a search can show."""
-    [[pieces]] = manager.db_client.execute_read(
-        "SELECT count() FROM syn WHERE eval_id = %(kb_id)s AND deleted = 0",
-        {"kb_id": kb_id},
-    )
-    return bool(pieces)
+def _told(query: str, found: Found) -> tuple[str, int]:
+    """What was found as text, and how many of the passages fit into it."""
+    notes = [
+        note for note in (found.contents.still_reading, found.contents.missing) if note
+    ]
+    if not found.passages:
+        nothing = "Nothing was read from this knowledge base."
+        if not found.contents.still_reading:
+            nothing = NOTHING_TO_READ
+        return " ".join([nothing, *notes]), 0
+    head = f"## Knowledge Base Results for: {' '.join(query.split())[:MAX_QUERY_CHARS]}"
+    shown: list[str] = []
+    # The last number is for the sentence about the passages themselves.
+    room = MAX_CONTENT_CHARS - len(head) - sum(len(note) + 1 for note in notes) - 120
+    for number, passage in enumerate(found.passages, 1):
+        part = f"### Passage {number}\n{passage.text}\n"
+        room -= len(part) + 1
+        if shown and room < 0:
+            break
+        shown.append(part)
+    count = f"{len(shown)} passage(s), the closest in meaning first."
+    if left_out := len(found.passages) - len(shown):
+        count += f" {left_out} more did not fit here and were left out."
+    return "\n".join([head, "", " ".join([count, *notes]), "", *shown]), len(shown)
 
 
 class KBSearchInput(PydanticBaseModel):
@@ -256,10 +261,17 @@ class KBSearchTool(BaseTool):
     name = "search_knowledge_base"
     description = (
         "Search a knowledge base (RAG) for relevant content. "
-        "Returns the text chunks that are closest in meaning, whether or not they "
-        "answer the query. "
         "Use this to find specific information from uploaded documents, "
-        "PDFs, or other knowledge sources."
+        "PDFs, or other knowledge sources. "
+        "Returns the passages closest in meaning, the nearest first, whether or not "
+        "they answer the query: read them and decide. If they do not answer it, search "
+        "once more with other words, in the language of the documents. If several "
+        "knowledge bases have the name, ask the user which one they mean, then search "
+        "with its ID. Name a knowledge base as a source only for what a returned "
+        "passage says, never for an empty or failed search or for what you know from "
+        "elsewhere. If nothing answers the question, say that you did not find it there. "
+        "If the result says that the knowledge base is still being read in, or that "
+        "files could not be read in, tell the user."
     )
     category = "web"
     input_model = KBSearchInput
@@ -275,90 +287,26 @@ class KBSearchTool(BaseTool):
                     return _which_one(params, found, total)
                 kb_id = str(found[0].pk)
 
-            from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+            from model_hub.services.knowledge_base_search import closest_passages
 
-            manager = EmbeddingManager()
-
-            results = manager.retrieve_rag_based_examples(
-                query=params.query,
-                table_name="syn",
-                eval_id=kb_id,
-                meta_data_col="chunk_text",
-                input_type="text",
-                top_k=params.top_k,
-                threshold=ANY_DISTANCE,
-                filter_by={"organization_id": str(context.organization_id)},
-            )
-
-            if not results and _holds_text(manager, kb_id):
-                # Every piece is near enough, so this search failed: the retrieval
-                # logs its errors and then returns as if it had found nothing.
-                raise RuntimeError("No piece came back from a base that has some")
-            if not results:
-                return ToolResult(
-                    content=NOTHING_TO_READ,
-                    data={"query": params.query, "kb_id": kb_id, "results": []},
-                )
-
-            # Format results for LLM consumption
-            lines = [
-                f"## Knowledge Base Results for: {params.query}\n\n{CLOSEST_PIECES}\n"
-            ]
-            result_data = []
-
-            for i, result in enumerate(results, 1):
-                # Extract chunk text and metadata from result
-                if isinstance(result, dict):
-                    chunk_text = result.get("chunk_text", result.get("text", ""))
-                    metadata = result.get("metadata", {})
-                    # The store calls the distance "similarity": 0 is the best.
-                    score = result.get("score", 1 - result.get("similarity", 1))
-                elif isinstance(result, (list, tuple)) and len(result) >= 2:
-                    chunk_text = (
-                        result[0] if isinstance(result[0], str) else str(result[0])
-                    )
-                    score = result[1] if isinstance(result[1], (int, float)) else 0
-                    metadata = result[2] if len(result) > 2 else {}
-                else:
-                    chunk_text = str(result)
-                    score = 0
-                    metadata = {}
-
-                # Handle case where chunk_text is in metadata
-                if not chunk_text and isinstance(metadata, dict):
-                    chunk_text = metadata.get("chunk_text", "")
-
-                if not chunk_text:
-                    continue
-
-                # Truncate very long chunks
-                display_text = (
-                    chunk_text[:800] + "..." if len(chunk_text) > 800 else chunk_text
-                )
-
-                lines.append(f"### Piece {i}")
-                lines.append(f"{display_text}\n")
-
-                result_data.append(
-                    {
-                        "chunk_text": chunk_text,
-                        "score": score,
-                        "metadata": metadata if isinstance(metadata, dict) else {},
-                    }
-                )
-
-            if not result_data:
-                return ToolResult(
-                    content=NOTHING_TO_READ,
-                    data={"query": params.query, "kb_id": kb_id, "results": []},
-                )
-
+            found = closest_passages(kb_id, params.query, params.top_k)
+            content, shown = _told(params.query, found)
             return ToolResult(
-                content="\n".join(lines),
+                content=content,
                 data={
                     "query": params.query,
                     "kb_id": kb_id,
-                    "results": result_data,
+                    "results": [
+                        {
+                            "chunk_text": passage.text,
+                            "score": 1 - passage.distance,
+                            "metadata": {"file_id": passage.file_id},
+                        }
+                        for passage in found.passages[:shown]
+                    ],
+                    "left_out": len(found.passages) - shown,
+                    "still_reading": found.contents.still_reading,
+                    "missing": found.contents.missing,
                 },
             )
 

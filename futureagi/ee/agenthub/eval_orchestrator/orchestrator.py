@@ -30,6 +30,11 @@ import structlog
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_NOT_SEARCHED,
+    KB_WITHOUT_TEXT,
+    UpstreamUnavailableError,
+)
 from ee.agenthub.eval_orchestrator.prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from ee.agenthub.eval_orchestrator.tools import (
     ORCHESTRATOR_TOOLS_BASE,
@@ -192,6 +197,9 @@ class EvalOrchestrator:
         self._eval_calls: int = 0
         self._model_used: str | None = None
         self._resources_used: list = []
+        # Why there can be no verdict: the last search of the knowledge base brought
+        # nothing to read.
+        self._kb_not_read: str | None = None
         self._drill_down_performed: bool = False
         self._orchestrator_turns: int = 0
         # Token tracking per component
@@ -1029,11 +1037,16 @@ class EvalOrchestrator:
             return {"error": "Knowledge base not found.", "chunks": []}
         kb_id = str(owned_uuid)
 
+        self._kb_not_read = KB_NOT_SEARCHED
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
+            self._kb_not_read = None if chunks else KB_WITHOUT_TEXT
             if "kb" not in self._resources_used:
                 self._resources_used.append("kb")
             return {"kb_id": kb_id, "query": query, "chunks": chunks}
+        except UpstreamUnavailableError as e:
+            self._kb_not_read = e.told
+            return {"error": e.told, "chunks": []}
         except Exception as e:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
             return {"error": _TOOL_CALL_ERROR_MESSAGE, "chunks": []}
@@ -2083,6 +2096,12 @@ Respond with ONLY the JSON object, no markdown fences."""
             + self._eval_token_usage["completion_tokens"]
         )
 
+        if self._kb_not_read:
+            self._final_result = {
+                "result": None,
+                "confidence": 0.0,
+                "explanation": self._kb_not_read,
+            }
         eval_result = self._final_result or {
             "result": None,
             "confidence": 0.0,

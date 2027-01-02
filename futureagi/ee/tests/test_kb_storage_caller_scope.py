@@ -12,6 +12,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
 from ee.agenthub.eval_orchestrator.orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.text_eval_agent.eval_text_llm import EvalTextLLM
@@ -299,6 +300,7 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     ]
 
     # Owned KB falls back to KBIndexer with the owned id when S3 listing fails.
+    indexer.get_data_subset_kb_id.return_value = [{"chunk_text": "five days"}]
     with (
         patch(
             "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
@@ -319,6 +321,7 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     indexer.get_data_subset_kb_id.assert_called_once()
     _, fallback_kb_id = indexer.get_data_subset_kb_id.call_args[0]
     assert fallback_kb_id == str(org_kbs.kb_a.id)
+    assert "five days" in str(fake_llm._get_completion_content.call_args)
 
     # Owned KB proceeds to list the organization's KB prefix when S3 succeeds.
     own_client = Mock()
@@ -336,6 +339,73 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     own_client.list_objects.assert_called_once()
     _, call_kwargs = own_client.list_objects.call_args
     assert call_kwargs["prefix"] == f"knowledge-base/{org_kbs.kb_a.id}/"
+
+
+@pytest.mark.parametrize(
+    ("found", "told"),
+    [([], "KB_WITHOUT_TEXT"), (ConnectionError("store"), "KB_NOT_SEARCHED")],
+)
+def test_eval_text_llm_gives_no_verdict_on_a_base_it_could_not_read(
+    org_kbs, found, told
+):
+    from agentic_eval.core_evals.fi_utils import exceptions
+
+    indexer = Mock()
+    indexer.get_data_subset_kb_id.side_effect = [found]
+    with (
+        patch(
+            "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
+            side_effect=ValueError("storage unavailable"),
+        ),
+        patch("model_hub.utils.kb_indexer.KBIndexer", return_value=indexer),
+        pytest.raises(exceptions.UpstreamUnavailableError) as raised,
+    ):
+        EvalTextLLM(
+            llm=Mock(),
+            knowledge_base_id=str(org_kbs.kb_a.id),
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+        ).generate_cot_response("Evaluate", {"output": "answer"}, "Plan", [])
+
+    assert raised.value.told == getattr(exceptions, told)
+
+
+@pytest.mark.parametrize(
+    ("found", "told"),
+    [
+        ([[{"chunk_text": "five days"}]], None),
+        ([[]], "holds no text"),
+        ([ConnectionError("store")], "could not be searched"),
+        ([UpstreamUnavailableError("x", told="1 of 3 files is ready")], "1 of 3"),
+        # The last search counts.
+        ([ConnectionError("store"), [{"chunk_text": "five days"}]], None),
+    ],
+)
+def test_eval_orchestrator_gives_no_verdict_on_a_base_it_could_not_read(
+    org_kbs, found, told
+):
+    config = EvalConfig(
+        criteria="Check",
+        input_scope="trace",
+        source_id=str(uuid.uuid4()),
+        kb_id=str(org_kbs.kb_a.id),
+        organization_id=str(org_kbs.org_a.id),
+        workspace=org_kbs.ws_a,
+    )
+    judge = EvalOrchestrator(
+        eval_config=config, scout_brief={"available_resources": {}}
+    )
+    judge._final_result = {"result": "Pass", "confidence": 1.0, "explanation": "ok"}
+    with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+        indexer.return_value.search.side_effect = found
+        for _ in found:
+            judge._tool_search_kb("refund", str(org_kbs.kb_a.id))
+
+    result = judge._build_final_result()["result"]
+
+    assert result["result"] == ("Pass" if told is None else None)
+    assert (told or "ok") in result["explanation"]
+    assert "store" not in result["explanation"]
 
 
 def test_eval_orchestrator_search_kb_reads_only_the_callers_org_kb(org_kbs):

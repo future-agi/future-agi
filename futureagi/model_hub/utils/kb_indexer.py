@@ -18,11 +18,16 @@ from agentic_eval.core.embeddings.embedding_manager import (
     log_performance,
 )
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_RUN_AGAIN,
+    UpstreamUnavailableError,
+)
 from model_hub.services.document_text import (
     DocumentTextError,
     extract_document_text,
     extract_pdf_reader_text,
 )
+from model_hub.services.knowledge_base_search import closest_passages
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
 from tfc.utils.storage_client import get_storage_client
@@ -365,8 +370,7 @@ class KBIndexer:
     ) -> list[dict[str, Any]]:
         """The ``top_k`` chunks closest to the texts in ``query``, each chunk once.
 
-        The nearest one of every text comes first, then the second nearest. No
-        distance tells a useful chunk from others, see ``kb_search``.
+        The nearest one of every text comes first, then the second nearest.
         """
         ranked = [self.search(kb_id, text, top_k) for text in query]
         chunks: dict[str, dict[str, Any]] = {}
@@ -382,7 +386,11 @@ class KBIndexer:
         top_k: int = KB_SEARCH_DEFAULT_RESULTS,
         min_similarity: float = 0.0,
     ) -> list[dict[str, Any]]:
-        """The ``top_k`` chunks closest to ``query``, nearest first."""
+        """The ``top_k`` chunks closest to ``query``, nearest first.
+
+        Raises when the search fails or documents are still being read in; an empty
+        list means that there is no text.
+        """
         # A model fills in top_k, so an unusable value falls back to the
         # default instead of failing the search.
         try:
@@ -390,16 +398,18 @@ class KBIndexer:
         except (TypeError, ValueError, OverflowError):
             limit = KB_SEARCH_DEFAULT_RESULTS
 
-        res = self.embedding_manager.retrieve_avg_rag_based_examples(
-            eval_id=kb_id,
-            # One input per column. A bare string would be read as a list of
-            # characters, and only its first one would be embedded.
-            inputs=[query],
-            input_cols=[KB_INDEX_COL_NAME],
-            table_name=KB_TABLE_NAME,
-            top_k=max(1, min(limit, KB_SEARCH_MAX_RESULTS)),
+        found = closest_passages(
+            str(kb_id), query, max(1, min(limit, KB_SEARCH_MAX_RESULTS))
         )
-        return res
+        if still_reading := found.contents.still_reading:
+            raise UpstreamUnavailableError(
+                "knowledge base is being read in",
+                told=f"{still_reading} {KB_RUN_AGAIN}",
+            )
+        return [
+            {KB_INDEX_COL_NAME: passage.text, "file_id": passage.file_id}
+            for passage in found.passages
+        ]
 
     def download_s3_file(
         self,

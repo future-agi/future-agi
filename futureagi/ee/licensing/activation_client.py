@@ -88,12 +88,15 @@ class _ActivationFailure:
     detail: str
     retry_at: float
     backoff: int
+    temporary: bool = False
 
 
 @dataclass
 class _ActivationState:
     last: _ActivationFailure | None = None  # Remote history for the next retry.
     lookup_detail: str | None = None  # Result of this lookup, under the token lock.
+    # Whether that result was an outage and not a refusal.
+    lookup_temporary: bool = False
 
 
 _lock = threading.RLock()
@@ -237,6 +240,7 @@ def _activate() -> ServiceToken | None:
         previous = None
     if previous and time.monotonic() < previous.retry_at:
         _failure_state.lookup_detail = previous.detail
+        _failure_state.lookup_temporary = previous.temporary
         return _unexpired_cached_token(config)
 
     try:
@@ -249,6 +253,7 @@ def _activate() -> ServiceToken | None:
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         _failure_state.lookup_detail = "Could not prepare license activation"
+        _failure_state.lookup_temporary = True
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
         return _unexpired_cached_token(config)
 
@@ -302,8 +307,13 @@ def _activate() -> ServiceToken | None:
         backoff = min(3600, 2 * previous.backoff)
     delay = backoff if retry_after is None else retry_after
     retry_at = time.monotonic() + delay
-    _failure_state.last = _ActivationFailure(config, detail, retry_at, backoff)
+    # No answer, a rate limit or a server error. Any other answer is a refusal.
+    temporary = status is None or status == 429 or status >= 500
+    _failure_state.last = _ActivationFailure(
+        config, detail, retry_at, backoff, temporary
+    )
     _failure_state.lookup_detail = detail
+    _failure_state.lookup_temporary = temporary
     logger.error(
         "activation_failed", status_code=status, detail=detail, retry_after=delay
     )
@@ -602,7 +612,9 @@ def _require_service_token() -> ServiceToken:
         token = get_service_token()
         if token is None:
             detail = _failure_state.lookup_detail or "Could not obtain service token"
-            raise ManagedServiceError("ACTIVATION_FAILED", detail)
+            raise ManagedServiceError(
+                "ACTIVATION_FAILED", detail, temporary=_failure_state.lookup_temporary
+            )
     if token.scope == "oss" and not token.access_token:
         raise ManagedServiceError(
             "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
@@ -673,10 +685,19 @@ async def stream_managed_service(
 
 
 class ManagedServiceError(Exception):
-    def __init__(self, code: str, detail: str, *, retry_after: float | None = None):
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        *,
+        retry_after: float | None = None,
+        temporary: bool = False,
+    ):
         self.code = code
         self.detail = detail
         self.retry_after = retry_after
+        # An activation that failed in an outage: the next one may work.
+        self.temporary = temporary
         super().__init__(f"{code}: {detail}")
 
 

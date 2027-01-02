@@ -62,6 +62,9 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_NOT_SEARCHED,
+    KB_RUN_AGAIN,
+    KB_WITHOUT_TEXT,
     PROTECT_NOT_REACHED,
     PROTECT_NOT_SET_UP,
     PROTECT_TIMED_OUT,
@@ -267,6 +270,82 @@ class ProtectTimeoutError(GradingError, UpstreamUnavailableError):
         self.told = PROTECT_TIMED_OUT
 
 
+class KnowledgeBaseNotReadError(GradingError, UpstreamUnavailableError):
+    """The judge searched its knowledge base and there was nothing to read.
+
+    Raised instead of a verdict, which would rest on nothing. ``told`` says
+    whether the search failed, the knowledge base holds no text, or its documents
+    are still being read in.
+    """
+
+    def __init__(self, told: str):
+        super().__init__("knowledge_base_not_read")
+        self.told = told
+
+
+class _KnowledgeBaseReads:
+    """What the knowledge base searches of one run brought."""
+
+    def __init__(self) -> None:
+        self._searches: list[dict[str, str | None]] = []
+        self._passages: dict[str, None] = {}
+        self._missing: dict[str | None, str] = {}
+
+    @staticmethod
+    def require_read_in(kb_ids: list[str]) -> None:
+        """Before the first model call: no run while documents are being read in."""
+        from model_hub.services.knowledge_base_search import contents_of
+
+        for kb_id in kb_ids:
+            _, contents = contents_of(kb_id)
+            if contents.still_reading:
+                raise KnowledgeBaseNotReadError(
+                    f"{contents.still_reading} {KB_RUN_AGAIN}"
+                )
+
+    def begin(self, kb_id: str) -> dict[str, str | None]:
+        """A search counts as failed until it has ended, also when nobody waits
+        for its end any more."""
+        search: dict[str, str | None] = {"kb_id": kb_id, "told": KB_NOT_SEARCHED}
+        self._searches.append(search)
+        return search
+
+    def end(self, search: dict[str, str | None], result: Any) -> None:
+        data = result.data or {}
+        found = [row["chunk_text"] for row in data.get("results", [])]
+        self._passages.update(dict.fromkeys(found))
+        missing = data.get("missing") or ""
+        if data.get("still_reading"):
+            search["told"] = f"{data['still_reading']} {KB_RUN_AGAIN}"
+        elif found:
+            search["told"] = None
+            self._missing[search["kb_id"]] = missing
+        elif not result.is_error:
+            search["told"] = f"{KB_WITHOUT_TEXT} {missing}".strip()
+
+    def missing(self) -> str:
+        """The files that the searches could not look into, as sentences."""
+        return " ".join(dict.fromkeys(filter(None, self._missing.values())))
+
+    def told(self) -> str | None:
+        """Why there can be no verdict: the last search of a knowledge base
+        brought nothing to read. None when every one was read."""
+        last = {search["kb_id"]: search["told"] for search in self._searches}
+        return next((told for told in last.values() if told), None)
+
+    def passages(self) -> str:
+        """Every passage found, each once and none of them cut."""
+        room, shown = _MAX_PASSAGES_CHARS, []
+        for passage in self._passages:
+            room -= len(passage) + 2
+            if room < 0:
+                break
+            shown.append(passage)
+        if left_out := len(self._passages) - len(shown):
+            shown.append(f"({left_out} more were left out.)")
+        return "\n\n".join(shown)
+
+
 class ManagedGatewayRequiredError(ValueError):
     """Raised when an eval selects a managed-gateway-only model (Turing /
     Protect) but the managed gateway isn't reachable in this deployment.
@@ -463,6 +542,17 @@ SUMMARY_PROMPTS = {
 }
 
 
+KB_DOES_NOT_COVER_IT = (
+    "- The search always returns the closest passages, also when none of them is about "
+    "what you judge. Then judge by the criteria, and say in the `explanation` that the "
+    "knowledge base does not cover it. That sentence is required and is none of the "
+    "banned ones below. Never say that the knowledge base states something that no "
+    "returned passage says."
+)
+# All passages of a run together, in the last attempt at an answer.
+_MAX_PASSAGES_CHARS = 24_000
+
+
 def _build_eval_system_prompt(
     output_type: str,
     choices: list[str] | None = None,
@@ -519,6 +609,8 @@ def _build_eval_system_prompt(
             "to find relevant information that helps ground your evaluation. "
             "Use the `search_knowledge_base` tool with the most relevant kb_id."
         )
+    if kb_ids:
+        tool_instructions.append(KB_DOES_NOT_COVER_IT)
     tool_instructions.append(
         "- Use any available MCP tools/connectors if they help verify or evaluate the input."
     )
@@ -3435,6 +3527,7 @@ class AgentEvaluator:
         from ai_tools.registry import registry as tool_registry
 
         eval_tools = []
+        reads: _KnowledgeBaseReads | None = None
         # Quick mode = no tools at all (single LLM pass).
         tools_allowed = mode != "quick"
 
@@ -3452,6 +3545,9 @@ class AgentEvaluator:
             bound_kb_tool, effective_kb_ids = self._build_bound_kb_tool(kb_ids)
             if bound_kb_tool is not None:
                 eval_tools.append(bound_kb_tool)
+                reads = getattr(bound_kb_tool, "reads", None)
+                if reads is not None:
+                    reads.require_read_in(effective_kb_ids)
             self._effective_kb_ids = effective_kb_ids
         else:
             self._effective_kb_ids = []
@@ -3711,6 +3807,9 @@ class AgentEvaluator:
             if oversized and not content_str:
                 raise GradingError("input_too_large")
 
+            if reads is not None and (told := reads.told()):
+                raise KnowledgeBaseNotReadError(told)
+
             # A single tools-disabled structured recovery shares the transport
             # retry budget. Never replay the agent or its tool side effects.
             tool_log = agent_result.get("tool_calls") or []
@@ -3769,6 +3868,17 @@ class AgentEvaluator:
                     summary_lines.append(
                         "Incomplete judge response:\n" + content_str[:2000]
                     )
+                last_system_prompt = system_prompt
+                passages = reads.passages() if reads is not None else ""
+                if passages:
+                    from ee.falcon_ai.context_manager import frame_tool_result
+                    from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE
+
+                    summary_lines.append(
+                        "Passages found in the knowledge base:\n"
+                        + frame_tool_result(passages)
+                    )
+                    last_system_prompt += f"\n\n{REPLAYED_BLOCK_NOTICE}"
                 investigation_summary = "\n".join(summary_lines)
 
                 # Build the user-anchor content. Critical: when the
@@ -3792,7 +3902,7 @@ class AgentEvaluator:
                 )
 
                 clean_messages = [
-                    {"role": "system", "content": system_prompt},
+                    {"role": "system", "content": last_system_prompt},
                     {"role": "user", "content": user_anchor_content},
                     {"role": "assistant", "content": investigation_summary},
                     {
@@ -3868,7 +3978,7 @@ class AgentEvaluator:
                 ) from exc
             code = (
                 "upstream_unavailable"
-                if exc.code in RETRYABLE_MANAGED_CODES
+                if exc.code in RETRYABLE_MANAGED_CODES or exc.temporary
                 else "upstream_rejected"
             )
             # The managed gateway's own licence/credential answers carry no
@@ -3981,6 +4091,7 @@ class AgentEvaluator:
 
         # Extract tool call info
         tool_calls = result.get("tool_calls", [])
+        result["_kb_missing"] = reads.missing() if reads is not None else ""
         result["_collected_events"] = collected_events
         result["_tool_calls_count"] = len(tool_calls)
         result["_iterations"] = sum(
@@ -4097,6 +4208,7 @@ class AgentEvaluator:
             )
             category = getattr(delegate_kb_tool, "category", "web")
             input_model = KBSearchInput
+            reads = _KnowledgeBaseReads()
 
             def execute(self, params, context) -> ToolResult:
                 kb_id = str(getattr(params, "kb_id", ""))
@@ -4104,12 +4216,15 @@ class AgentEvaluator:
                     return ToolResult.permission_denied(
                         f"Knowledge base '{kb_id}' is not authorized for this evaluation."
                     )
+                search = self.reads.begin(kb_id)
                 live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
                 if live_ctx is None or not kb_visible_to_context(kb_id, live_ctx):
                     return ToolResult.permission_denied(
                         f"Knowledge base '{kb_id}' is not accessible."
                     )
-                return delegate_kb_tool.execute(params, live_ctx)
+                result = delegate_kb_tool.execute(params, live_ctx)
+                self.reads.end(search, result)
+                return result
 
         return _BoundKBSearchTool(), visible_ids
 
@@ -4165,6 +4280,10 @@ class AgentEvaluator:
 
         result_value = parsed["result"]
         explanation = parsed.get("explanation", "")
+        # Whoever reads the verdict must know what it does not rest on.
+        kb_missing = agent_result.get("_kb_missing")
+        if kb_missing and isinstance(explanation, str):
+            explanation = f"{explanation} {kb_missing}".strip()
 
         if self._output_type in ("score", "numeric"):
             try:

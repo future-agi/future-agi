@@ -334,6 +334,8 @@ class TestGatewayTransportClassification:
             ("NO_ENTERPRISE_LICENSE", "GatewayModelUnknownError"),
             ("FEATURE_DENIED", "GatewayModelUnknownError"),
             ("ACTIVATION_FAILED", "GatewayModelUnknownError"),
+            # The activation server did not answer: the next try may work.
+            ("ACTIVATION_FAILED temporary", "GatewayTransportError"),
             # Not an outage: the caller keeps the error as it is.
             ("RATE_LIMITED", "ManagedServiceError"),
         ],
@@ -350,7 +352,10 @@ class TestGatewayTransportClassification:
                 "x", request=_GATEWAY_REQUEST, response=response
             )
         else:
-            error = ManagedServiceError(code, "http://10.0.0.1 synthetic")
+            code, _, temporary = code.partition(" ")
+            error = ManagedServiceError(
+                code, "http://10.0.0.1 synthetic", temporary=bool(temporary)
+            )
         sent = MagicMock(side_effect=error)
         monkeypatch.setattr("ee.licensing.managed_ai.chat_completion", sent)
         llm = self._llm(None)

@@ -4,11 +4,9 @@ Retrieval is scoped by the authenticated organization, and the knowledge base
 itself must be visible from the caller's workspace before any chunk is read.
 """
 
-import sys
 import uuid
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import MagicMock
-from uuid import UUID
 
 import pytest
 
@@ -19,71 +17,24 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tools.web import kb_search
-from ai_tools.tools.web.kb_search import KBSearchInput, KBSearchTool
+from ai_tools.tools.web.kb_search import KBSearchTool
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.services.knowledge_base_search import Contents, Found, Passage
 from tfc.constants.levels import Level
 
 SENTENCE = "The blue heron nests beside the north reservoir every spring."
 
 
 @pytest.fixture
-def embedding_manager(monkeypatch):
-    """Replace the lazy embedding import without loading models or services."""
-    module_name = "agentic_eval.core.embeddings.embedding_manager"
-    module = ModuleType(module_name)
-    manager = MagicMock()
-    manager.db_client.execute_read.return_value = [(0,)]
-    module.EmbeddingManager = MagicMock(return_value=manager)
-    monkeypatch.setitem(sys.modules, module_name, module)
-    return manager
-
-
-@pytest.mark.parametrize(
-    "organization_id",
-    ["org-current", UUID("12345678-1234-5678-1234-567812345678")],
-)
-@pytest.mark.parametrize("has_results", [True, False])
-def test_kb_search_scopes_retrieval_by_tool_context_org(
-    embedding_manager, monkeypatch, organization_id, has_results
-):
-    monkeypatch.setattr(kb_search, "kb_visible_to_context", lambda *args: True)
-    context = ToolContext(
-        user=SimpleNamespace(id="user-current"),
-        organization=SimpleNamespace(id=organization_id),
-        workspace=SimpleNamespace(id="workspace-current"),
+def search(monkeypatch):
+    """The search behind the tool. ``test_knowledge_base_search`` tests which text
+    it may show."""
+    found = MagicMock(return_value=Found([], Contents()))
+    monkeypatch.setattr(
+        "model_hub.services.knowledge_base_search.closest_passages", found
     )
-    chunks = (
-        [{"chunk_text": "Relevant content", "score": 0.9, "metadata": {}}]
-        if has_results
-        else []
-    )
-    embedding_manager.retrieve_rag_based_examples.return_value = chunks
-    params = KBSearchInput(query="Find relevant content", kb_id="kb-requested", top_k=3)
-
-    result = KBSearchTool().execute(params, context)
-
-    embedding_manager.retrieve_rag_based_examples.assert_called_once_with(
-        query=params.query,
-        table_name="syn",
-        eval_id=params.kb_id,
-        meta_data_col="chunk_text",
-        input_type="text",
-        top_k=3,
-        threshold=kb_search.ANY_DISTANCE,
-        filter_by={"organization_id": str(organization_id)},
-    )
-    assert not result.is_error
-    assert result.data == {
-        "query": params.query,
-        "kb_id": params.kb_id,
-        "results": chunks,
-    }
-    if has_results:
-        assert "Relevant content" in result.content
-        assert kb_search.CLOSEST_PIECES in result.content
-    else:
-        assert result.content == kb_search.NOTHING_TO_READ
+    return found
 
 
 def _workspace(tool_context, name):
@@ -125,7 +76,7 @@ def _member_context(tool_context, workspace):
 
 
 @pytest.fixture
-def indexed_kb(tool_context, embedding_manager):
+def indexed_kb(tool_context, search):
     """A one-sentence knowledge base in workspace B, plus callers for A and B.
 
     The vector store has no workspace column, so the mock returns the chunk
@@ -140,13 +91,9 @@ def indexed_kb(tool_context, embedding_manager):
         status=StatusType.COMPLETED.value,
         created_by="Test User",
     )
-    embedding_manager.retrieve_rag_based_examples.return_value = [
-        {
-            "chunk_text": SENTENCE,
-            "score": 0.99,
-            "metadata": {"file_id": "reservoir-notes-file", "chunk_id": "chunk-0"},
-        }
-    ]
+    search.return_value = Found(
+        [Passage(SENTENCE, 0.01, "reservoir-notes-file")], Contents()
+    )
     return SimpleNamespace(
         kb=kb,
         member_a=_member_context(tool_context, workspace_a),
@@ -162,7 +109,7 @@ def _search(kb, context):
     )
 
 
-def test_member_of_another_workspace_gets_not_found(indexed_kb, embedding_manager):
+def test_member_of_another_workspace_gets_not_found(indexed_kb, search):
     result = _search(indexed_kb.kb, indexed_kb.member_a)
 
     assert result.is_error
@@ -171,25 +118,20 @@ def test_member_of_another_workspace_gets_not_found(indexed_kb, embedding_manage
     assert SENTENCE not in result.content
     assert "Reservoir Notes" not in result.content
     assert "reservoir-notes-file" not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
-def test_member_of_the_kb_workspace_gets_the_document(indexed_kb, embedding_manager):
+def test_member_of_the_kb_workspace_gets_the_document(indexed_kb, search):
     result = _search(indexed_kb.kb, indexed_kb.member_b)
 
     assert not result.is_error, result.content
     assert SENTENCE in result.content
     assert [row["chunk_text"] for row in result.data["results"]] == [SENTENCE]
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
-    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    organization_id = str(indexed_kb.member_b.organization_id)
-    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
-    assert kwargs["filter_by"] == {"organization_id": organization_id}
+    search.assert_called_once()
+    assert search.call_args.args[0] == str(indexed_kb.kb.id)
 
 
-def test_same_kb_and_query_differ_only_by_caller_workspace(
-    indexed_kb, embedding_manager
-):
+def test_same_kb_and_query_differ_only_by_caller_workspace(indexed_kb, search):
     denied = _search(indexed_kb.kb, indexed_kb.member_a)
     allowed = _search(indexed_kb.kb, indexed_kb.member_b)
 
@@ -197,7 +139,7 @@ def test_same_kb_and_query_differ_only_by_caller_workspace(
     assert SENTENCE not in denied.content
     assert not allowed.is_error, allowed.content
     assert SENTENCE in allowed.content
-    assert embedding_manager.retrieve_rag_based_examples.call_count == 1
+    assert search.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -205,7 +147,7 @@ def test_same_kb_and_query_differ_only_by_caller_workspace(
     ["not-a-uuid", "87654321-4321-8765-4321-876543218765"],
     ids=["malformed", "unknown"],
 )
-def test_unknown_kb_id_gets_not_found(tool_context, embedding_manager, kb_id):
+def test_unknown_kb_id_gets_not_found(tool_context, search, kb_id):
     result = run_tool(
         "search_knowledge_base",
         {"query": SENTENCE, "kb_id": kb_id},
@@ -214,11 +156,11 @@ def test_unknown_kb_id_gets_not_found(tool_context, embedding_manager, kb_id):
 
     assert result.is_error
     assert result.error_code == "NOT_FOUND"
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 @pytest.fixture
-def other_organization_kbs(tool_context, embedding_manager):
+def other_organization_kbs(tool_context, search):
     """Two knowledge bases owned by a second organization.
 
     One has no workspace and one is in that organization's default workspace.
@@ -249,9 +191,9 @@ def other_organization_kbs(tool_context, embedding_manager):
     no_workspace.refresh_from_db()
     assert no_workspace.workspace_id is None
     assert no_workspace.organization_id == other_organization.id
-    embedding_manager.retrieve_rag_based_examples.return_value = [
-        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
-    ]
+    search.return_value = Found(
+        [Passage(SENTENCE, 0.01, "reservoir-notes-file")], Contents()
+    )
     return SimpleNamespace(
         no_workspace=no_workspace,
         default_workspace=default_workspace,
@@ -269,7 +211,7 @@ def _no_workspace_context(tool_context, *, organization_wide=False):
 
 @pytest.mark.parametrize("kb_name", ["no_workspace", "default_workspace"])
 def test_default_workspace_caller_gets_not_found_for_other_organization_kb(
-    tool_context, other_organization_kbs, embedding_manager, kb_name
+    tool_context, other_organization_kbs, search, kb_name
 ):
     assert tool_context.workspace.is_default
     kb = getattr(other_organization_kbs, kb_name)
@@ -280,11 +222,11 @@ def test_default_workspace_caller_gets_not_found_for_other_organization_kb(
     assert result.error_code == "NOT_FOUND"
     assert result.data is None
     assert SENTENCE not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 def test_context_without_workspace_gets_not_found_for_another_workspaces_kb(
-    indexed_kb, tool_context, embedding_manager
+    indexed_kb, tool_context, search
 ):
     """A caller that names no workspace does not see every workspace of its
     organization: the KB in non-default workspace B is not found."""
@@ -296,12 +238,12 @@ def test_context_without_workspace_gets_not_found_for_another_workspaces_kb(
     assert result.error_code == "NOT_FOUND"
     assert result.data is None
     assert SENTENCE not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 @pytest.mark.parametrize("in_default_workspace", [False, True])
 def test_context_without_workspace_sees_what_the_default_workspace_sees(
-    tool_context, embedding_manager, in_default_workspace
+    tool_context, search, in_default_workspace
 ):
     """A KB with no workspace, or in the active default workspace of the
     organization, is found for a caller that names no workspace."""
@@ -316,22 +258,19 @@ def test_context_without_workspace_sees_what_the_default_workspace_sees(
     if not in_default_workspace:
         # Saving under the fixture's context may fill in its workspace.
         KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(workspace=None)
-    embedding_manager.retrieve_rag_based_examples.return_value = [
-        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
-    ]
+    search.return_value = Found(
+        [Passage(SENTENCE, 0.01, "reservoir-notes-file")], Contents()
+    )
 
     result = _search(kb, _no_workspace_context(tool_context))
 
     assert not result.is_error, result.content
     assert SENTENCE in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
-    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    organization_id = str(tool_context.organization_id)
-    assert kwargs["eval_id"] == str(kb.id)
-    assert kwargs["filter_by"] == {"organization_id": organization_id}
+    search.assert_called_once()
+    assert search.call_args.args[0] == str(kb.id)
 
 
-def test_deleted_kb_and_inactive_workspace_get_not_found(indexed_kb, embedding_manager):
+def test_deleted_kb_and_inactive_workspace_get_not_found(indexed_kb, search):
     KnowledgeBaseFile.no_workspace_objects.filter(pk=indexed_kb.kb.pk).update(
         deleted=True
     )
@@ -348,11 +287,11 @@ def test_deleted_kb_and_inactive_workspace_get_not_found(indexed_kb, embedding_m
     inactive_result = _search(indexed_kb.kb, indexed_kb.member_b)
     assert inactive_result.is_error
     assert inactive_result.error_code == "NOT_FOUND"
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 def test_organization_wide_context_without_workspace_sees_any_workspace_kb(
-    indexed_kb, tool_context, embedding_manager
+    indexed_kb, tool_context, search
 ):
     context = _no_workspace_context(tool_context, organization_wide=True)
 
@@ -360,14 +299,12 @@ def test_organization_wide_context_without_workspace_sees_any_workspace_kb(
 
     assert not result.is_error, result.content
     assert SENTENCE in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
-    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
-    assert kwargs["filter_by"] == {"organization_id": str(tool_context.organization_id)}
+    search.assert_called_once()
+    assert search.call_args.args[0] == str(indexed_kb.kb.id)
 
 
 def test_organization_wide_context_works_when_org_has_no_active_default_workspace(
-    indexed_kb, tool_context, embedding_manager
+    indexed_kb, tool_context, search
 ):
     Workspace.no_workspace_objects.filter(
         organization=tool_context.organization, is_default=True
@@ -384,11 +321,11 @@ def test_organization_wide_context_works_when_org_has_no_active_default_workspac
     )
     assert not org_wide.is_error, org_wide.content
     assert SENTENCE in org_wide.content
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
+    search.assert_called_once()
 
 
 def test_organization_wide_flag_respects_explicit_workspace_and_non_admin_role(
-    indexed_kb, tool_context, embedding_manager
+    indexed_kb, tool_context, search
 ):
     # An explicit workspace always narrows scope even if organization_wide is True.
     with_workspace = ToolContext(
@@ -411,11 +348,11 @@ def test_organization_wide_flag_respects_explicit_workspace_and_non_admin_role(
     refused = _search(indexed_kb.kb, non_admin)
     assert refused.is_error
     assert refused.error_code == "NOT_FOUND"
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 def test_organization_wide_context_never_sees_deleted_or_other_org_kb(
-    indexed_kb, tool_context, other_organization_kbs, embedding_manager
+    indexed_kb, tool_context, other_organization_kbs, search
 ):
     context = _no_workspace_context(tool_context, organization_wide=True)
 
@@ -432,12 +369,12 @@ def test_organization_wide_context_never_sees_deleted_or_other_org_kb(
         assert result.error_code == "NOT_FOUND"
         assert SENTENCE not in result.content
 
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 @pytest.mark.parametrize("kb_name", ["no_workspace", "default_workspace"])
 def test_context_without_workspace_gets_not_found_for_other_organization_kb(
-    tool_context, other_organization_kbs, embedding_manager, kb_name
+    tool_context, other_organization_kbs, search, kb_name
 ):
     context = _no_workspace_context(tool_context)
     kb = getattr(other_organization_kbs, kb_name)
@@ -448,10 +385,10 @@ def test_context_without_workspace_gets_not_found_for_other_organization_kb(
     assert result.error_code == "NOT_FOUND"
     assert result.data is None
     assert SENTENCE not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
-def _default_workspace_kb(tool_context, embedding_manager):
+def _default_workspace_kb(tool_context, search):
     assert tool_context.workspace.is_default
     kb = KnowledgeBaseFile.objects.create(
         name="Default Workspace Notes",
@@ -460,16 +397,16 @@ def _default_workspace_kb(tool_context, embedding_manager):
         status=StatusType.COMPLETED.value,
         created_by="Test User",
     )
-    embedding_manager.retrieve_rag_based_examples.return_value = [
-        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
-    ]
+    search.return_value = Found(
+        [Passage(SENTENCE, 0.01, "reservoir-notes-file")], Contents()
+    )
     return kb
 
 
 def test_member_without_workspace_seated_in_the_default_workspace_sees_its_kb(
-    tool_context, embedding_manager
+    tool_context, search
 ):
-    kb = _default_workspace_kb(tool_context, embedding_manager)
+    kb = _default_workspace_kb(tool_context, search)
     member = _member_context(tool_context, tool_context.workspace).user
     context = ToolContext(
         user=member, organization=tool_context.organization, workspace=None
@@ -479,13 +416,13 @@ def test_member_without_workspace_seated_in_the_default_workspace_sees_its_kb(
 
     assert not result.is_error, result.content
     assert SENTENCE in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
+    search.assert_called_once()
 
 
 def test_member_without_workspace_and_no_default_workspace_seat_gets_not_found(
-    tool_context, embedding_manager
+    tool_context, search
 ):
-    kb = _default_workspace_kb(tool_context, embedding_manager)
+    kb = _default_workspace_kb(tool_context, search)
     member = _member_context(tool_context, _workspace(tool_context, "Seat A")).user
     context = ToolContext(
         user=member, organization=tool_context.organization, workspace=None
@@ -496,13 +433,11 @@ def test_member_without_workspace_and_no_default_workspace_seat_gets_not_found(
     assert result.is_error
     assert result.error_code == "NOT_FOUND"
     assert SENTENCE not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
-def test_context_without_user_or_workspace_gets_not_found(
-    tool_context, embedding_manager
-):
-    kb = _default_workspace_kb(tool_context, embedding_manager)
+def test_context_without_user_or_workspace_gets_not_found(tool_context, search):
+    kb = _default_workspace_kb(tool_context, search)
     context = ToolContext(
         user=None, organization=tool_context.organization, workspace=None
     )
@@ -512,7 +447,7 @@ def test_context_without_user_or_workspace_gets_not_found(
     assert result.is_error
     assert result.error_code == "NOT_FOUND"
     assert SENTENCE not in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 def _named(name, tool_context, workspace, organization=None):
@@ -532,7 +467,7 @@ def _search_by(name, context):
 
 
 @pytest.mark.parametrize("name", ["Reservoir Notes", "  reservoir NOTES "])
-def test_kb_is_found_by_its_name(indexed_kb, tool_context, embedding_manager, name):
+def test_kb_is_found_by_its_name(indexed_kb, tool_context, search, name):
     """By name as by ID, and the chunks are read with the ID."""
     caller = _member_context(tool_context, indexed_kb.kb.workspace)
 
@@ -541,12 +476,11 @@ def test_kb_is_found_by_its_name(indexed_kb, tool_context, embedding_manager, na
     assert not result.is_error, result.content
     assert SENTENCE in result.content
     assert result.data["kb_id"] == str(indexed_kb.kb.id)
-    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
+    assert search.call_args.args[0] == str(indexed_kb.kb.id)
 
 
 def test_kb_name_of_another_workspace_or_organization_is_not_found(
-    indexed_kb, other_organization_kbs, tool_context, embedding_manager
+    indexed_kb, other_organization_kbs, tool_context, search
 ):
     """A name opens nothing that its ID does not open, and the answer names
     only what the caller can see."""
@@ -568,17 +502,17 @@ def test_kb_name_of_another_workspace_or_organization_is_not_found(
             assert own.name in result.content
             told = result.content.replace(asked, "")
             assert not [k for k in hidden if k.name in told or str(k.id) in told]
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
-def test_deleted_kb_is_not_found_by_its_name(tool_context, embedding_manager):
+def test_deleted_kb_is_not_found_by_its_name(tool_context, search):
     kb = _named("Old Notes", tool_context, tool_context.workspace)
     KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(deleted=True)
 
     result = _search_by("Old Notes", tool_context)
 
     assert result.error_code == "NOT_FOUND"
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
 def test_context_without_any_access_learns_no_names(indexed_kb, tool_context):
@@ -597,7 +531,7 @@ def test_context_without_any_access_learns_no_names(indexed_kb, tool_context):
 
 
 def test_two_kbs_with_one_name_are_both_named_and_none_is_searched(
-    tool_context, embedding_manager
+    tool_context, search
 ):
     first, second = (
         _named("Handbook", tool_context, tool_context.workspace) for _ in range(2)
@@ -607,13 +541,12 @@ def test_two_kbs_with_one_name_are_both_named_and_none_is_searched(
 
     assert not result.is_error
     assert str(first.id) in result.content and str(second.id) in result.content
-    assert "Ask the user" in result.content
     assert {m["id"] for m in result.data["matches"]} == {str(first.id), str(second.id)}
     assert result.data["results"] == []
-    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+    search.assert_not_called()
 
 
-def test_more_than_ten_kbs_with_one_name_are_counted(tool_context, embedding_manager):
+def test_more_than_ten_kbs_with_one_name_are_counted(tool_context, search):
     """The newest ten are listed, and the answer says how many are not."""
     made = [_named("Handbook", tool_context, tool_context.workspace) for _ in range(12)]
 
@@ -626,51 +559,119 @@ def test_more_than_ten_kbs_with_one_name_are_counted(tool_context, embedding_man
     assert "and 2 older one(s) with this name" in result.content
 
 
-def test_exact_spelling_decides_between_two_kbs(tool_context, embedding_manager):
+def test_exact_spelling_decides_between_two_kbs(tool_context, search):
     _named("handbook", tool_context, tool_context.workspace)
     wanted = _named("Handbook", tool_context, tool_context.workspace)
-    embedding_manager.retrieve_rag_based_examples.return_value = []
+    search.return_value = []
 
     result = _search_by("Handbook", tool_context)
 
     assert result.data["kb_id"] == str(wanted.id)
 
 
-def test_the_nearest_piece_comes_first_and_a_far_one_is_still_shown(
-    indexed_kb, tool_context, embedding_manager
-):
-    """The store answers with distances. A German question about an English text, or
-    an order number alone, lies as far from its answer as an unrelated question."""
-    embedding_manager.retrieve_rag_based_examples.return_value = [
-        {"similarity": distance, "metadata": {"chunk_text": text}}
-        for distance, text in ((0.48, "near"), (0.97, "further"))
-    ]
-    caller = _member_context(tool_context, indexed_kb.kb.workspace)
+def test_the_passages_come_as_they_were_found_and_without_a_number(indexed_kb, search):
+    """A German question about an English text, or an order number alone, lies as far
+    from its answer as an unrelated question. A low number would hide the answer."""
+    search.return_value = Found(
+        [Passage("near", 0.48, "a"), Passage("further", 0.97, "b")], Contents()
+    )
 
-    result = _search(indexed_kb.kb, caller)
+    result = _search(indexed_kb.kb, indexed_kb.member_b)
 
-    assert [round(r["score"], 2) for r in result.data["results"]] == [0.52, 0.03]
     assert result.content.index("near\n") < result.content.index("further\n")
-    # A low number would tell the reader to skip a piece that holds the answer.
     assert "0.03" not in result.content and "0.52" not in result.content
-    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    assert kwargs["threshold"] == 2
+    assert [round(r["score"], 2) for r in result.data["results"]] == [0.52, 0.03]
+    assert [r["metadata"] for r in result.data["results"]] == [
+        {"file_id": "a"},
+        {"file_id": "b"},
+    ]
+    assert result.data["left_out"] == 0 and "left out" not in result.content
+    assert search.call_args.args == (str(indexed_kb.kb.id), SENTENCE, 5)
 
 
-@pytest.mark.parametrize("found", [[], None])
-@pytest.mark.parametrize("pieces", [[(3,)], ConnectionError("http://store:9000")])
-def test_a_search_that_failed_is_not_one_that_found_nothing(
-    indexed_kb, tool_context, embedding_manager, found, pieces
+def test_passages_are_never_cut_and_the_ones_left_out_are_counted(indexed_kb, search):
+    """Twenty long ones, as a chat shows them to the model."""
+    from ee.falcon_ai.context_manager import ContextManager
+
+    texts = [f"{n:02}" + "x" * 796 + f"{n:02}" for n in range(20)]
+    # The sentences on files take their room from the passages, not from the limit.
+    contents = Contents(ready=("a",), in_work=1, failed=("n" * 500,) * 9)
+    search.return_value = Found([Passage(text, 0.5, "a") for text in texts], contents)
+    asked = {"query": "q" * 5_000, "kb_id": str(indexed_kb.kb.id), "top_k": 20}
+
+    result = run_tool("search_knowledge_base", asked, indexed_kb.member_b)
+
+    shown = ContextManager.truncate_result(
+        SimpleNamespace(MAX_RESULT_CHARS=ContextManager.MAX_RESULT_CHARS),
+        result.content,
+    )
+    assert shown == result.content
+    whole = [text for text in texts if text in shown]
+    assert whole == texts[: len(whole)] and len(whole) >= 5
+    assert shown.count("x" * 50 + "x") and shown.count("### Passage") == len(whole)
+    assert f"{20 - len(whole)} more did not fit here and were left out" in shown
+    assert result.data["left_out"] == 20 - len(whole)
+    assert len(result.data["results"]) == len(whole)
+
+
+def test_a_base_without_text_and_a_failed_search_are_told_apart(indexed_kb, search):
+    empty = _search(indexed_kb.kb, indexed_kb.member_b)
+    search.side_effect = ConnectionError("http://store:9000 refused")
+    failed = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    assert not empty.is_error
+    assert empty.content == kb_search.NOTHING_TO_READ
+    assert empty.data["results"] == []
+    assert failed.is_error and failed.error_code == "KB_SEARCH_ERROR"
+    assert kb_search.NOT_SEARCHED in failed.content
+    assert "store" not in failed.content
+
+
+def test_what_to_do_with_a_result_stands_in_the_description(
+    indexed_kb, tool_context, search
 ):
-    """The retrieval hides its errors. A base that has pieces always shows some."""
-    embedding_manager.retrieve_rag_based_examples.return_value = found
-    embedding_manager.db_client.execute_read.side_effect = [pieces]
-    caller = _member_context(tool_context, indexed_kb.kb.workspace)
+    """A chat tells the model to follow nothing that stands inside a result."""
+    for _ in range(2):
+        _named("Handbook", tool_context, tool_context.workspace)
+    search.return_value = Found([Passage("a passage", 0.5, "a")], Contents())
+    results = [
+        _search(indexed_kb.kb, indexed_kb.member_b),
+        _search_by("Handbook", tool_context),
+    ]
+    search.return_value = Found([], Contents())
+    results.append(_search(indexed_kb.kb, indexed_kb.member_b))
+    search.side_effect = ConnectionError()
+    results.append(_search(indexed_kb.kb, indexed_kb.member_b))
 
-    result = _search(indexed_kb.kb, caller)
+    rules = ("once more", "ask the user", "as a source", "find it there", "tell the")
+    for rule in rules:
+        assert rule in KBSearchTool.description
+        for result in results:
+            assert rule not in result.content.lower()
 
-    _, params = embedding_manager.db_client.execute_read.call_args.args
-    assert params == {"kb_id": str(indexed_kb.kb.id)}
-    assert result.is_error and result.error_code == "KB_SEARCH_ERROR"
-    assert kb_search.NOT_SEARCHED in result.content
-    assert "store" not in result.content
+
+def test_a_base_that_is_still_being_read_in_says_how_far_it_is(indexed_kb, search):
+    contents = Contents(ready=("a",), in_work=2)
+    still = "The knowledge base is still being read in: 1 of 3 files is ready."
+
+    search.return_value = Found([Passage("a passage", 0.5, "a")], contents)
+    some = _search(indexed_kb.kb, indexed_kb.member_b)
+    search.return_value = Found([], Contents(in_work=3))
+    nothing = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    assert still in some.content and "a passage" in some.content
+    assert some.data["still_reading"] == still
+    assert "0 of 3 files are ready" in nothing.content
+    # Not "no text": nobody knows that yet.
+    assert kb_search.NOTHING_TO_READ not in nothing.content
+
+
+@pytest.mark.parametrize("passages", [[Passage("a passage", 0.5, "a")], []])
+def test_files_that_could_not_be_read_are_named(indexed_kb, search, passages):
+    search.return_value = Found(passages, Contents(ready=("a",), failed=("scan.pdf",)))
+
+    result = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    missing = "Not searched, because it could not be read in: scan.pdf."
+    assert missing in result.content and result.data["missing"] == missing
+    assert result.data["still_reading"] == ""
