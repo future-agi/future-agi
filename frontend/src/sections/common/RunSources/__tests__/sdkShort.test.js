@@ -19,8 +19,10 @@ import {
 } from "../snippets/sdkShort";
 import { HARNESSES } from "../catalogEntries";
 import {
+  harnessShortGapsLine,
   harnessShortSpec,
   shortHarnessAgentFile,
+  tokenizeCommand,
 } from "../snippets/harnessAgent";
 
 const IDS = {
@@ -442,7 +444,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     );
 
   it.each(HARNESSES.map((entry) => [entry.id, entry]))(
-    "produces short, valid Python without stream-json or .fi/ flags for %s",
+    "produces short, valid Python with isolated cwd and credential stripping for %s",
     (_id, entry) => {
       const harness = harnessShortSpec({ entry });
       expect(harness.argv).not.toContain("--json");
@@ -460,43 +462,147 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         entry,
         inputColumn: IDS.inputColumn,
       });
-      expect(lines(agent).length).toBeLessThanOrEqual(28);
+      expect(lines(agent).length).toBeLessThanOrEqual(36);
       expect(agent).toContain("def target(row):");
+      expect(agent).toContain('tempfile.TemporaryDirectory(prefix="harness-")');
+      expect(agent).toContain('not k.startswith("FI_")');
       const agentRes = compilePy(agent);
       expect(agentRes.stderr).toBe("");
       expect(agentRes.status).toBe(0);
 
       const script = shortScript({ ...IDS, harness });
-      expect(lines(script.code).length).toBeLessThanOrEqual(48);
+      expect(lines(script.code).length).toBeLessThanOrEqual(56);
       expect(script.code).toContain("from fi.platform import Client");
       expect(script.code).toContain("subprocess.run(");
+      expect(script.code).toContain(
+        'tempfile.TemporaryDirectory(prefix="harness-")',
+      );
+      expect(script.code).toContain('not k.startswith("FI_")');
       const pyRes = compilePy(script.code);
       expect(pyRes.stderr).toBe("");
       expect(pyRes.status).toBe(0);
     },
   );
 
-  it("executes a harness short script and uploads subprocess stdout per row", () => {
+  it("applies harness-specific CLI flags, env defaults, and custom command tokenization", () => {
+    const aider = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "aider"),
+    });
+    expect(aider.argv).toContain("--no-analytics");
+
+    const goose = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "goose"),
+    });
+    expect(goose.argv).toContain("--quiet");
+
+    const codex = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "codex_cli"),
+    });
+    expect(codex.argv).toContain("--skip-git-repo-check");
+
+    const mini = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "mini_swe_agent"),
+    });
+    expect(mini.argv).not.toContain("-c");
+
+    const openhands = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "openhands"),
+    });
+    expect(openhands.env.RUNTIME).toBe("local");
+    expect(openhands.env.MAX_ITERATIONS).toBeTruthy();
+
+    expect(
+      tokenizeCommand(`my-agent --json --prompt "say hi" --task {task}`),
+    ).toEqual(["my-agent", "--json", "--prompt", "say hi", "--task", "{task}"]);
+    const custom = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "custom_command"),
+      recipe: {
+        harness: "custom_command",
+        command: `my-agent --json --label "two words" {task}`,
+      },
+    });
+    expect(custom.argv).toEqual([
+      "my-agent",
+      "--json",
+      "--label",
+      "two words",
+      "{task}",
+    ]);
+    expect(
+      harnessShortGapsLine({
+        entry: HARNESSES.find((e) => e.id === "openhands"),
+      }),
+    ).toMatch(/standalone script/);
+  });
+
+  it("executes a harness short script in an isolated copy without leaking FI_ credentials", () => {
+    const repoDir = mkdtempSync(join(tmpdir(), "fi-harness-repo-"));
+    try {
+      writeFileSync(join(repoDir, "marker.txt"), "original");
+      const harness = {
+        id: "custom_command",
+        name: "Custom command",
+        custom: true,
+        install: null,
+        argv: [
+          "python3",
+          "-c",
+          [
+            "import os, pathlib, sys",
+            "pathlib.Path('marker.txt').write_text('mutated')",
+            "leaked = [k for k in os.environ if k.startswith('FI_')]",
+            "print(f'HARNESS:{sys.argv[1]}:leaked={len(leaked)}')",
+          ].join("; "),
+          "{task}",
+        ],
+        env: {},
+        timeoutS: 30,
+      };
+      // In this test fixture r2 has empty values {} and r1/r3 have question values.
+      const out = runScript(
+        shortScript({
+          ...IDS,
+          runId: RUN,
+          rowIds: ["r1", "r2", "r3"],
+          harness,
+        }),
+        IDS.inputColumn,
+        {
+          AGENT_WORKDIR: repoDir,
+          FI_API_KEY: "fi_secret_do_not_leak",
+          FI_SECRET_KEY: "fs_secret_do_not_leak",
+        },
+      );
+      expect(out.items).toEqual([
+        { row_id: "r1", output: "HARNESS:r1:leaked=0" },
+        { row_id: "r2", error: "ValueError('missing question')" },
+        { row_id: "r3", output: "HARNESS:r3:leaked=0" },
+      ]);
+      // Original repo must remain untouched across all rows.
+      expect(
+        spawnSync("cat", [join(repoDir, "marker.txt")], { encoding: "utf8" })
+          .stdout,
+      ).toBe("original");
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it("records an error when a harness subprocess finishes with empty stdout", () => {
     const harness = {
       id: "custom_command",
       name: "Custom command",
       custom: true,
       install: null,
-      argv: [
-        "python3",
-        "-c",
-        "import sys; print('HARNESS:' + sys.argv[1])",
-        "{task}",
-      ],
+      argv: ["python3", "-c", "pass", "{task}"],
       env: {},
       timeoutS: 30,
     };
     const out = runScript(
-      shortScript({ ...IDS, runId: RUN, rowIds: ["r1", "r2"], harness }),
+      shortScript({ ...IDS, runId: RUN, rowIds: ["r1"], harness }),
     );
     expect(out.items).toEqual([
-      { row_id: "r1", output: "HARNESS:r1" },
-      { row_id: "r2", output: "HARNESS:r2" },
+      { row_id: "r1", error: "RuntimeError('finished without an answer')" },
     ]);
   });
 });

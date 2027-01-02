@@ -141,7 +141,7 @@ export function buildExperimentNotebook(p = {}) {
       ...pyHarnessConstants(harness),
     ]),
     code("agent", [
-      ...(harness ? ["import subprocess"] : []),
+      ...(harness ? ["import shutil", "import subprocess", "import tempfile"] : []),
       "from fi.platform import Client",
       "",
       "client = Client()",

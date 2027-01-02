@@ -8,6 +8,10 @@ import {
   commandPreview,
   defaultRecipe,
   installLine,
+  isOpenHandsV1,
+  permissionOf,
+  profileOf,
+  turnsOf,
 } from "../recipe/recipeModel";
 import { RECORD_FILES, parserLines, parserOf } from "./harnessParsers";
 import { lit } from "./lines";
@@ -23,20 +27,69 @@ const STREAM_FLAG_PAIRS = new Set([
   "--input-history-file",
 ]);
 const FI_PATH_FLAG_PAIRS = new Set(["--config-file", "--mcp-config", "-o"]);
-const STREAM_FLAGS = new Set(["--json", "--no-analytics"]);
+const STREAM_FLAGS = new Set(["--json"]);
+
+/** Shell-quote-aware tokenizer for custom commands (preserves quoted arguments). */
+export function tokenizeCommand(raw) {
+  const src = String(raw || "").trim();
+  if (!src) return [];
+  const out = [];
+  let cur = "";
+  let quote = null;
+  let hasToken = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else if (ch === "\\" && quote === '"' && i + 1 < src.length) {
+        cur += src[i + 1];
+        i += 1;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+    } else if (ch === "\\" && i + 1 < src.length) {
+      cur += src[i + 1];
+      i += 1;
+      hasToken = true;
+    } else if (/\s/.test(ch)) {
+      if (hasToken) {
+        out.push(cur);
+        cur = "";
+        hasToken = false;
+      }
+    } else {
+      cur += ch;
+      hasToken = true;
+    }
+  }
+  if (hasToken) out.push(cur);
+  return out;
+}
 
 /** Strip trajectory/streaming flags that only the full standalone parser reads. */
 function plainTextArgv(argv, harnessId) {
+  if (harnessId === "custom_command") return [...argv];
   const out = [];
+  let strippedGooseStream = false;
+  let strippedCodexJson = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
     if (arg === "--output-format" && next === "stream-json") {
+      if (harnessId === "goose") strippedGooseStream = true;
       i += 1;
       continue;
     }
     if (arg === "--verbose" && harnessId === "claude_code") continue;
-    if (STREAM_FLAGS.has(arg)) continue;
+    if (STREAM_FLAGS.has(arg)) {
+      if (harnessId === "codex_cli" && arg === "--json")
+        strippedCodexJson = true;
+      continue;
+    }
     if (STREAM_FLAG_PAIRS.has(arg) && i + 1 < argv.length) {
       i += 1;
       continue;
@@ -49,7 +102,27 @@ function plainTextArgv(argv, harnessId) {
       i += 1;
       continue;
     }
+    // mini-SWE-agent 1.17.x `-c` expects a YAML config path, not key=value.
+    if (
+      harnessId === "mini_swe_agent" &&
+      arg === "-c" &&
+      typeof next === "string" &&
+      next.includes("=")
+    ) {
+      i += 1;
+      continue;
+    }
     out.push(arg);
+  }
+  // Goose needs --quiet for clean response-only stdout without stream-json.
+  if (strippedGooseStream && !out.includes("--quiet")) {
+    const runIdx = out.indexOf("run");
+    out.splice(runIdx >= 0 ? runIdx + 1 : 1, 0, "--quiet");
+  }
+  // Codex `exec` refuses non-git directories unless --skip-git-repo-check is set.
+  if (strippedCodexJson && !out.includes("--skip-git-repo-check")) {
+    const execIdx = out.indexOf("exec");
+    out.splice(execIdx >= 0 ? execIdx + 1 : 1, 0, "--skip-git-repo-check");
   }
   return out;
 }
@@ -64,7 +137,12 @@ export function harnessShortSpec({ entry, recipe } = {}) {
       ? recipe
       : defaultRecipe(entry ?? { id: "custom_command" }, null);
   const id = entry?.id ?? r.harness ?? "custom_command";
-  const { argv, env } = commandPreview(r, { task: "{task}" });
+  const { argv: previewArgv, env } = commandPreview(r, { task: "{task}" });
+  const rawArgv =
+    id === "custom_command"
+      ? tokenizeCommand(r?.command || "your-agent --task {task}")
+      : previewArgv;
+  const argv = plainTextArgv(rawArgv, id);
   const cliEnv = Object.fromEntries(
     Object.entries(env).filter(
       ([key, val]) =>
@@ -72,20 +150,70 @@ export function harnessShortSpec({ entry, recipe } = {}) {
         !(typeof val === "string" && val.startsWith(".fi/")),
     ),
   );
+  // OpenHands 0.x defaults to Docker without .fi/openhands.toml; pass local
+  // runtime and iteration cap via its supported environment variables.
+  if (id === "openhands" && !isOpenHandsV1(r)) {
+    cliEnv.RUNTIME = "local";
+    cliEnv.MAX_ITERATIONS = String(turnsOf(r));
+  }
   return {
     id,
     name: entry?.name ?? "your harness",
     custom: Boolean(entry?.custom || id === "custom_command"),
     install: installLine(r),
-    argv: plainTextArgv(argv, id),
+    argv,
     env: cliEnv,
     timeoutS: Number(r?.budget?.timeout_s) || 600,
   };
 }
 
 /**
- * Short ~20-line `agent.py` for `fagi eval run` or `python -m fi.experiments run`:
- * calls the chosen harness CLI once per row and returns its stdout answer.
+ * Recipe or harness settings that only the full standalone runner applies.
+ * Returns null when the short CLI/SDK runner covers every setting.
+ */
+export function harnessShortGapsLine({ entry, recipe } = {}) {
+  const r =
+    recipe && Object.keys(recipe).length
+      ? recipe
+      : defaultRecipe(entry ?? { id: "custom_command" }, null);
+  const id = entry?.id ?? r.harness ?? "custom_command";
+  const p = profileOf(id);
+  const perm = permissionOf(id, r.permissions);
+  const gaps = [];
+  if (p.mcp && (r.mcp_servers ?? []).length > 0) gaps.push("MCP servers");
+  if (perm.wrapper && r.permissions === "read_only")
+    gaps.push("read-only isolation");
+  if (r.instructions && p.instructionsAt !== "--read")
+    gaps.push("custom instructions");
+  if (
+    recipe &&
+    Number(r.budget?.max_cost_usd) > 0 &&
+    id !== "mini_swe_agent"
+  )
+    gaps.push("cost cap");
+  if (
+    recipe &&
+    id === "gemini_cli" &&
+    Array.isArray(r.tools) &&
+    r.tools.length > 0
+  )
+    gaps.push("built-in tool restrictions");
+  if (id === "openhands" && !isOpenHandsV1(r))
+    gaps.push("clean final-answer extraction (OpenHands 0.x prints full logs)");
+  if (id === "aider")
+    gaps.push("clean final-answer extraction (Aider prints CLI announcements)");
+  if (!gaps.length) return null;
+  const list =
+    gaps.length === 1
+      ? gaps[0]
+      : `${gaps.slice(0, -1).join(", ")} and ${gaps.at(-1)}`;
+  return `For ${list}, use the standalone script below.`;
+}
+
+/**
+ * Short ~30-line `agent.py` for `fagi eval run` or `python -m fi.experiments run`:
+ * runs the chosen harness CLI in an isolated per-row folder without leaking
+ * Future AGI workspace credentials, and returns its stdout answer.
  */
 export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
   const spec = harnessShortSpec({ entry, recipe });
@@ -95,18 +223,19 @@ export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
         `ENV = {${envEntries.map(([k, v]) => `${codeLit(k)}: ${codeLit(v)}`).join(", ")}}`,
       ]
     : [];
-  const envArg = envEntries.length ? ", env={**os.environ, **ENV}" : "";
   const label = spec.custom ? "your command" : spec.name;
   return [
     `# Runs ${label} on one dataset row for \`fagi eval run\` or \`python -m fi.experiments run\`.`,
     "# Edit COMMAND to change the model, permissions or flags; set AGENT_WORKDIR for a repo.",
     "import os",
+    "import shutil",
     "import subprocess",
+    "import tempfile",
     "",
     `COMMAND = [${spec.argv.map(codeLit).join(", ")}]`,
     ...envConst,
     `INPUT_COLUMN = ${codeLit(inputColumn || "input")}`,
-    'WORKDIR = os.environ.get("AGENT_WORKDIR") or None',
+    'WORKDIR = os.environ.get("AGENT_WORKDIR") or ""',
     `TIMEOUT_S = ${spec.timeoutS}`,
     "",
     "",
@@ -114,14 +243,22 @@ export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
     '    task = str(row.get(INPUT_COLUMN) or "").strip()',
     "    if not task:",
     '        raise ValueError(f"missing {INPUT_COLUMN}")',
-    '    cmd = [part.replace("{task}", task) for part in COMMAND]',
-    "    proc = subprocess.run(",
-    `        cmd, cwd=WORKDIR${envArg}, stdin=subprocess.DEVNULL,`,
-    "        capture_output=True, text=True, timeout=TIMEOUT_S,",
-    "    )",
+    '    env = {k: v for k, v in os.environ.items() if not k.startswith("FI_")}',
+    ...(envEntries.length ? ["    env.update(ENV)"] : []),
+    '    with tempfile.TemporaryDirectory(prefix="harness-") as tmp:',
+    "        if WORKDIR:",
+    "            shutil.copytree(WORKDIR, tmp, dirs_exist_ok=True, symlinks=True)",
+    '        cmd = [part.replace("{task}", task) for part in COMMAND]',
+    "        proc = subprocess.run(",
+    "            cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL,",
+    "            capture_output=True, text=True, timeout=TIMEOUT_S,",
+    "        )",
     "    if proc.returncode != 0:",
     '        raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-    "    return proc.stdout.strip()",
+    "    answer = proc.stdout.strip()",
+    "    if not answer:",
+    '        raise RuntimeError("finished without an answer")',
+    "    return answer",
     "",
   ].join("\n");
 }

@@ -20,8 +20,9 @@ import {
   sdkInstallInfo,
   sdkShortInstall,
 } from "src/sections/develop-detail/Experiment/sdkRunner";
-import CliSdkPanel, { WayToggle } from "../CliSdkPanel";
+import CliSdkPanel, { Hint, WayToggle } from "../CliSdkPanel";
 import {
+  harnessShortGapsLine,
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "../snippets/harnessAgent";
@@ -198,6 +199,10 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
       }),
     [entry, recipe, ids?.inputColumn],
   );
+  const gaps = useMemo(
+    () => harnessShortGapsLine({ entry, recipe }),
+    [entry, recipe],
+  );
   const list = harnessSteps({
     entry,
     form: "upload",
@@ -270,6 +275,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               ))}
             </Stack>
           </CliSdkPanel>
+          {gaps ? <Hint testId="harness-short-gaps">{gaps}</Hint> : null}
         </>
       )}
     </Stack>

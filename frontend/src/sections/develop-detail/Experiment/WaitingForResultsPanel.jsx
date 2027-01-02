@@ -44,11 +44,12 @@ import {
 import ScriptBlock, {
   downloadText,
 } from "src/sections/common/RunSources/ScriptBlock";
-import {
+import CliSdkPanel, {
   CodeLine,
   Hint,
   ShortRunDownloads,
   StandaloneDisclosure,
+  WayToggle,
 } from "src/sections/common/RunSources/CliSdkPanel";
 import { fileFor } from "src/sections/common/RunSources/snippets";
 import { RUNNER_FILES } from "src/sections/common/RunSources/snippets/lines";
@@ -57,6 +58,7 @@ import {
   steps as harnessSteps,
 } from "src/sections/common/RunSources/snippets/prototypeHarness";
 import {
+  harnessShortGapsLine,
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "src/sections/common/RunSources/snippets/harnessAgent";
@@ -69,6 +71,7 @@ import {
   cliCommands,
   cliSignIn,
   shortScript,
+  shortWayFor,
 } from "src/sections/common/RunSources/snippets/sdkShort";
 
 /**
@@ -214,10 +217,18 @@ const UploadResults = ({ ids }) => (
 UploadResults.propTypes = { ids: PropTypes.object.isRequired };
 
 /**
- * A harness run on the user's machine: starts with CLI + short script /
- * Jupyter notebook + results upload, with the standalone runner collapsed.
+ * A harness run on the user's machine: reuses CliSdkPanel (`CLI | SDK` +
+ * short script / Jupyter notebook + results upload), defaulting to SDK when
+ * the run plan has multiple tries or picked rows, with the standalone runner
+ * collapsed below.
  */
 const HarnessRun = ({ entry, ids, recipe, command }) => {
+  const defaultWay =
+    shortWayFor({ lang: "python", tries: ids.tries, rowIds: ids.rowIds }) ===
+    "cli"
+      ? "cli"
+      : "sdk";
+  const [way, setWay] = useState(defaultWay);
   const harnessSpec = useMemo(
     () => harnessShortSpec({ entry, recipe }),
     [entry, recipe],
@@ -231,6 +242,10 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
       }),
     [entry, recipe, ids?.inputColumn],
   );
+  const gaps = useMemo(
+    () => harnessShortGapsLine({ entry, recipe }),
+    [entry, recipe],
+  );
   const steps = useMemo(
     () => harnessSteps({ entry, ids: { ...ids, recipe } }),
     [entry, ids, recipe],
@@ -238,49 +253,26 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
   const codeOf = (id) => steps.find((s) => s.id === id)?.code ?? "";
   return (
     <Stack spacing={0.75}>
-      <CodeLine
-        text={cliCommands(ids).local}
-        testId="run-command-line"
-        copy="Copy command"
-      />
-      <Hint testId="run-command-about">
-        {`Save the short agent.py wrapper below and run this command in its folder to run ${entry.name} on every row and fill this run.`}
-      </Hint>
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => downloadText("agent.py", shortAgent, "text/x-python")}
-          startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={14} />
-          }
-          data-testid="run-harness-agent-download"
-          sx={{ typography: "s2" }}
-        >
-          Download agent.py
-        </Button>
-        <CopyButton value={shortAgent} tooltip="Copy short agent.py" />
+        <WayToggle way={way} onWay={setWay} testId="run-harness" />
+        {defaultWay === "sdk" && way === "cli" ? (
+          <Hint testId="run-harness-plan-note">
+            This run has picked rows or multiple tries — use the SDK tab or the
+            standalone runner so every planned try is filled.
+          </Hint>
+        ) : null}
       </Stack>
-      {harnessSpec.install ? (
-        <CodeLine
-          text={harnessSpec.install}
-          testId="run-harness-cli-install"
-          copy={`Copy the ${entry.name} install command`}
-        />
-      ) : null}
-      <ShortRunDownloads
+      <CliSdkPanel
+        way={way}
         ids={ids}
         lang="python"
+        langs={["python"]}
+        install={sdkShortInstall(sdkInstallInfo())}
+        credentials={SDK_CREDENTIALS_LINE}
+        testId="run-harness"
         harness={harnessSpec}
-        testId="run-harness"
-      />
-      <Typography typography="s2" fontWeight="fontWeightMedium">
-        Already have the results?
-      </Typography>
-      <UploadResults ids={ids} />
-      <StandaloneDisclosure
-        testId="run-harness"
-        label={`Need the standalone harness runner (${HARNESS_FILE})?`}
+        harnessAgent={shortAgent}
+        standaloneLabel={`Need the standalone harness runner (${HARNESS_FILE})?`}
       >
         <CodeLine
           text={command}
@@ -308,7 +300,8 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
           copy="Copy install commands"
         />
         <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
-      </StandaloneDisclosure>
+      </CliSdkPanel>
+      {gaps ? <Hint testId="run-harness-gaps">{gaps}</Hint> : null}
     </Stack>
   );
 };

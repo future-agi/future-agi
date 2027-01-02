@@ -289,7 +289,7 @@ describe("WaitingForResultsPanel command guidance", () => {
     expect(copied().every(Boolean)).toBe(true);
   });
 
-  it("starts a local harness run with CLI, short script/notebook, and collapsed standalone runner", async () => {
+  it("starts a local harness run with CLI | SDK, short script/notebook, and collapsed standalone runner", async () => {
     await show({
       entryId: "claude_code",
       kind: "harness",
@@ -301,13 +301,19 @@ describe("WaitingForResultsPanel command guidance", () => {
         limits: { tries: 1 },
       },
     });
-    expect(screen.getByTestId("run-command-line").textContent).toBe(
+    expect(
+      screen.getByTestId("run-harness-way-cli").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByTestId("run-harness-command").textContent).toBe(
       `fagi eval run --dataset-id dataset-1 --run-id ${RUN} agent.py:target`,
     );
-    expect(screen.getByTestId("run-upload-command").textContent).toBe(
+    expect(screen.getByTestId("run-harness-cli-python-install").textContent).toBe(
+      "pip install -U futureagi",
+    );
+    expect(screen.getByTestId("run-harness-cli-upload").textContent).toBe(
       `fagi experiments upload --file results.jsonl --run-id ${RUN} --wait`,
     );
-    expect(screen.getByTestId("run-harness-agent-download")).toBeInTheDocument();
+    expect(screen.getByTestId("run-harness-download-agent")).toBeInTheDocument();
     expect(screen.getByTestId("run-harness-download-script")).toBeInTheDocument();
     expect(
       screen.getByTestId("run-harness-download-notebook"),
@@ -327,6 +333,26 @@ describe("WaitingForResultsPanel command guidance", () => {
     expect(file).toContain('DATASET_ID = "dataset-1"');
     expect(file).toContain('EXPERIMENT_ID = "experiment-1"');
     expect(file).toContain(`RUN_ID = "${RUN}"`);
+  });
+
+  it("defaults a multi-try local harness run to the SDK tab so every planned try is filled", async () => {
+    await show({
+      entryId: "claude_code",
+      kind: "harness",
+      mode: "local",
+      config: {
+        kind: "harness",
+        harness: { id: "claude_code" },
+        execution: { mode: "local" },
+        limits: { tries: 3 },
+      },
+    });
+    expect(
+      screen.getByTestId("run-harness-way-sdk").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByTestId("run-harness-script").textContent).toContain(
+      "range(1, 4)",
+    );
   });
 
   it("prints the upload line of a run that waits for results", async () => {

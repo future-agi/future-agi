@@ -91,7 +91,11 @@ describe("Agent harness", () => {
     expect(shortSdk.textContent).toContain('"claude"');
     expect(shortSdk.textContent).toContain('DATASET_ID = "ds-1"');
     expect(shortSdk.textContent).toContain('INPUT_COLUMN = "body"');
-    expect(Number(shortSdk.getAttribute("data-lines"))).toBeLessThanOrEqual(48);
+    expect(shortSdk.textContent).toContain(
+      'tempfile.TemporaryDirectory(prefix="harness-")',
+    );
+    expect(shortSdk.textContent).toContain('not k.startswith("FI_")');
+    expect(Number(shortSdk.getAttribute("data-lines"))).toBeLessThanOrEqual(56);
     expect(screen.getByTestId("sdk-door-command")).toHaveTextContent(
       "python run_experiment.py",
     );

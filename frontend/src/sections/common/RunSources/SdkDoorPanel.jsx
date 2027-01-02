@@ -32,6 +32,7 @@ import {
   HARNESS_AGENT_FILE,
   harnessAgentFile,
   harnessInstallLine,
+  harnessShortGapsLine,
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "./snippets/harnessAgent";
@@ -188,6 +189,9 @@ function HarnessStandaloneRunner({ harness, ids, sample, isUpload }) {
         {install.httpsLine ? (
           <Hint testId="sdk-door-standalone-https">{install.httpsLine}</Hint>
         ) : null}
+        <Hint testId="sdk-door-standalone-credentials">
+          {SDK_CREDENTIALS_LINE}
+        </Hint>
         {harnessInstall ? (
           <CodeLine
             text={harnessInstall}
@@ -245,6 +249,10 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
     () =>
       harness && !ids.runLabel ? { ...ids, runLabel: harness.name } : ids,
     [harness, ids],
+  );
+  const harnessGaps = useMemo(
+    () => (harness ? harnessShortGapsLine({ entry: harness }) : null),
+    [harness],
   );
   return (
     <Stack spacing={1} sx={{ pt: 1 }} data-testid={`sdk-door-${door}`}>
@@ -330,6 +338,9 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
           />
         )}
       </CliSdkPanel>
+      {harnessGaps ? (
+        <Hint testId="sdk-door-harness-gaps">{harnessGaps}</Hint>
+      ) : null}
     </Stack>
   );
 }

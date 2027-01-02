@@ -259,27 +259,34 @@ export function pyHarnessConstants(harness) {
           `ENV = {${envEntries.map(([k, v]) => `${codeLit(k)}: ${codeLit(v)}`).join(", ")}}`,
         ]
       : []),
-    'WORKDIR = os.environ.get("AGENT_WORKDIR") or None',
+    'WORKDIR = os.environ.get("AGENT_WORKDIR") or ""',
     `TIMEOUT_S = ${timeoutS}`,
   ];
 }
 
 export function pyHarnessRunAgent(harness) {
   const hasEnv = Object.keys(harness?.env ?? {}).length > 0;
-  const envArg = hasEnv ? ", env={**os.environ, **ENV}" : "";
   return [
     "def run_agent(row):",
     '    task = str(row.get(INPUT_COLUMN) or "").strip()',
     "    if not task:",
     '        raise ValueError(f"missing {INPUT_COLUMN}")',
-    '    cmd = [part.replace("{task}", task) for part in COMMAND]',
-    "    proc = subprocess.run(",
-    `        cmd, cwd=WORKDIR${envArg}, stdin=subprocess.DEVNULL,`,
-    "        capture_output=True, text=True, timeout=TIMEOUT_S,",
-    "    )",
+    '    env = {k: v for k, v in os.environ.items() if not k.startswith("FI_")}',
+    ...(hasEnv ? ["    env.update(ENV)"] : []),
+    '    with tempfile.TemporaryDirectory(prefix="harness-") as tmp:',
+    "        if WORKDIR:",
+    "            shutil.copytree(WORKDIR, tmp, dirs_exist_ok=True, symlinks=True)",
+    '        cmd = [part.replace("{task}", task) for part in COMMAND]',
+    "        proc = subprocess.run(",
+    "            cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL,",
+    "            capture_output=True, text=True, timeout=TIMEOUT_S,",
+    "        )",
     "    if proc.returncode != 0:",
     '        raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-    "    return proc.stdout.strip()",
+    "    answer = proc.stdout.strip()",
+    "    if not answer:",
+    '        raise RuntimeError("finished without an answer")',
+    "    return answer",
   ];
 }
 
@@ -379,7 +386,14 @@ export function shortPythonScript(p = {}) {
       : harness.name
     : "your agent";
   const imports = harness
-    ? ["import os", "import subprocess", "", "from fi.platform import Client"]
+    ? [
+        "import os",
+        "import shutil",
+        "import subprocess",
+        "import tempfile",
+        "",
+        "from fi.platform import Client",
+      ]
     : [
         ...(env.length || ids.runIdEnv ? ["import os", ""] : []),
         "from fi.platform import Client",
