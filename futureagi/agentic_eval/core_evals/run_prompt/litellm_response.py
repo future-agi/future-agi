@@ -20,6 +20,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
+    has_openrouter_catalog_route,
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
@@ -3411,16 +3412,6 @@ class RunPrompt:
             except MissingProviderKeyError as missing_key_err:
                 if not self.organization_id or self.output_format == "audio":
                     raise
-                effective_ws_id = LiteLLMModelManager.resolve_effective_workspace_id(
-                    self.organization_id, self.workspace_id
-                )
-                configured_gw = get_configured_gateway_provider_names(
-                    self.organization_id, workspace_id=effective_ws_id
-                )
-                if provider in configured_gw:
-                    # Active gateway BYOK credential exists in scope (even if unusable);
-                    # never silently bill managed credits.
-                    raise
                 model_mode = model_manager.model_mode()
                 if model_mode is None and getattr(
                     model_manager, "resolved_model_name", None
@@ -3428,6 +3419,30 @@ class RunPrompt:
                     model_mode = model_manager.model_mode(
                         model_manager.resolved_model_name
                     )
+                effective_ws_id = LiteLLMModelManager.resolve_effective_workspace_id(
+                    self.organization_id, self.workspace_id
+                )
+                configured_gw = get_configured_gateway_provider_names(
+                    self.organization_id, workspace_id=effective_ws_id
+                )
+                excluded_providers = (
+                    model_manager._excluded_provider_set()
+                    if hasattr(model_manager, "_excluded_provider_set")
+                    else ()
+                )
+                if provider in configured_gw or (
+                    "openrouter" in configured_gw
+                    and has_openrouter_catalog_route(
+                        getattr(model_manager, "models", ()),
+                        self.model,
+                        model_mode,
+                        provider=provider,
+                        excluded_providers=excluded_providers,
+                    )
+                ):
+                    # Active gateway BYOK credential exists in scope (even if unusable);
+                    # never silently bill managed credits.
+                    raise
                 try:
                     managed_route_binding = bind_managed_route(
                         organization_id=self.organization_id,
@@ -3600,6 +3615,13 @@ class RunPrompt:
             except MissingProviderKeyError as missing_key_err:
                 if not self.organization_id or self.output_format == "audio":
                     raise
+                model_mode = model_manager.model_mode()
+                if model_mode is None and getattr(
+                    model_manager, "resolved_model_name", None
+                ):
+                    model_mode = model_manager.model_mode(
+                        model_manager.resolved_model_name
+                    )
                 effective_ws_id = await sync_to_async(
                     LiteLLMModelManager.resolve_effective_workspace_id,
                     thread_sensitive=True,
@@ -3608,17 +3630,24 @@ class RunPrompt:
                     get_configured_gateway_provider_names,
                     thread_sensitive=True,
                 )(self.organization_id, workspace_id=effective_ws_id)
-                if provider in configured_gw:
+                excluded_providers = (
+                    model_manager._excluded_provider_set()
+                    if hasattr(model_manager, "_excluded_provider_set")
+                    else ()
+                )
+                if provider in configured_gw or (
+                    "openrouter" in configured_gw
+                    and has_openrouter_catalog_route(
+                        getattr(model_manager, "models", ()),
+                        self.model,
+                        model_mode,
+                        provider=provider,
+                        excluded_providers=excluded_providers,
+                    )
+                ):
                     # Active gateway BYOK credential exists in scope (even if unusable);
                     # never silently bill managed credits.
                     raise
-                model_mode = model_manager.model_mode()
-                if model_mode is None and getattr(
-                    model_manager, "resolved_model_name", None
-                ):
-                    model_mode = model_manager.model_mode(
-                        model_manager.resolved_model_name
-                    )
                 try:
                     managed_route_binding = await sync_to_async(
                         bind_managed_route, thread_sensitive=True

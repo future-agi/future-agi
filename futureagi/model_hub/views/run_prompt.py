@@ -69,6 +69,8 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
+    has_openrouter_catalog_route,
+    openrouter_chat_model_names,
     provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
@@ -3789,7 +3791,22 @@ class PreviewRunPromptColumnView(APIView):
                 configured_gw = get_configured_gateway_provider_names(
                     organization_id, workspace_id=effective_ws_id
                 )
-                if provider in configured_gw:
+                preview_model = config.get("model", "")
+                excluded_providers = (
+                    model_manager._excluded_provider_set()
+                    if hasattr(model_manager, "_excluded_provider_set")
+                    else ()
+                )
+                if provider in configured_gw or (
+                    "openrouter" in configured_gw
+                    and has_openrouter_catalog_route(
+                        getattr(model_manager, "models", ()),
+                        preview_model,
+                        model_mode,
+                        provider=provider,
+                        excluded_providers=excluded_providers,
+                    )
+                ):
                     raise
                 try:
                     bind_managed_route(
@@ -4306,6 +4323,8 @@ def _classify_byok_model_access(
     model_name: Any,
     provider: str,
     *,
+    model_mode: Any,
+    openrouter_chat_models: frozenset[str],
     custom_model_names: set[str],
     healthy_saved_providers: set[str],
     rejected_providers: set[str],
@@ -4317,7 +4336,7 @@ def _classify_byok_model_access(
     """Return ``(byok_credential, listed_available)`` matching runtime BYOK
     resolution in ``LiteLLMModelManager.get_api_key`` (including custom models,
     auth-rejected saved keys, active-but-unusable gateway credentials, and
-    OpenRouter ``vendor/model`` fallback).
+    explicit catalog-backed OpenRouter ``vendor/model`` fallback).
     """
     if isinstance(model_name, str) and model_name in custom_model_names:
         return True, True
@@ -4330,14 +4349,13 @@ def _classify_byok_model_access(
         if provider in unusable_gateway_providers:
             return True, False
 
-    if (
-        provider != "openrouter"
-        and "openrouter" not in excluded_providers
-        and isinstance(model_name, str)
-        and "/" in model_name
-        and not model_name.startswith("openrouter/")
-        and (allowed_providers is None or "openrouter" in allowed_providers)
-    ):
+    if has_openrouter_catalog_route(
+        openrouter_chat_models,
+        model_name,
+        model_mode,
+        provider=provider,
+        excluded_providers=excluded_providers,
+    ) and (allowed_providers is None or "openrouter" in allowed_providers):
         if "openrouter" in rejected_providers:
             return True, False
         if (
@@ -4426,12 +4444,15 @@ class RetrieveRunPromptOptionsView(APIView):
             custom_model_names = set(
                 custom_models_qs.values_list("user_model_id", flat=True)
             )
+            openrouter_chat_models = openrouter_chat_model_names(model_manager.models)
             classified_models = [
                 (
                     model,
                     _classify_byok_model_access(
                         model.get("model_name"),
                         str(model.get("providers") or ""),
+                        model_mode=model.get("mode"),
+                        openrouter_chat_models=openrouter_chat_models,
                         custom_model_names=custom_model_names,
                         healthy_saved_providers=healthy_saved_keys,
                         rejected_providers=rejected_keys,
@@ -4830,12 +4851,15 @@ class LiteLLMModelListView(APIView):
                 exclude_providers and model.get("providers", "") in exclude_providers
             )
         ]
+        openrouter_chat_models = openrouter_chat_model_names(model_manager.models)
         classified_listed = [
             (
                 model,
                 _classify_byok_model_access(
                     model["model_name"],
                     str(model.get("providers", "") or ""),
+                    model_mode=model.get("mode"),
+                    openrouter_chat_models=openrouter_chat_models,
                     custom_model_names=custom_model_names,
                     healthy_saved_providers=healthy_saved_providers,
                     rejected_providers=rejected_providers,

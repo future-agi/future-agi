@@ -547,29 +547,43 @@ def test_model_picker_offers_an_org_level_custom_model_in_every_workspace(
 
 
 def test_model_picker_ignores_custom_models_of_a_sibling_workspace(org_model_env):
-    """A sibling workspace's model does not make its provider available."""
+    """A custom model is available only by name in its own workspace and never
+    marks built-in models of that provider available in any workspace."""
     env = org_model_env
+    custom_name = f"default-ws-claude-{uuid.uuid4().hex[:6]}"
     _create_custom_model(
         env.org,
         workspace=env.default_ws,
         user=env.owner,
-        name=f"default-ws-claude-{uuid.uuid4().hex[:6]}",
+        name=custom_name,
         provider="anthropic",
         key_config={"key": WS_OPENAI_CRED},
     )
 
-    def availability(workspace):
-        client = _jwt_client(env.owner, env.org, workspace)
+    default_client = _jwt_client(env.owner, env.org, env.default_ws)
+    non_default_client = _jwt_client(env.owner, env.org, env.non_default_ws)
+
+    own_resp = default_client.get(MODELS_LIST_URL, {"name": custom_name})
+    assert own_resp.status_code == status.HTTP_200_OK, own_resp.data
+    (own_row,) = own_resp.data["results"]
+    assert own_row["model_name"] == custom_name
+    assert own_row["is_available"] is True
+
+    sibling_resp = non_default_client.get(MODELS_LIST_URL, {"name": custom_name})
+    assert sibling_resp.status_code == status.HTTP_200_OK, sibling_resp.data
+    assert sibling_resp.data["results"] == []
+
+    def builtin_availability(client):
         resp = client.get(MODELS_LIST_URL, {"search": "anthropic/claude"})
         assert resp.status_code == status.HTTP_200_OK, resp.data
         return {
             row["is_available"]
             for row in resp.data["results"]
-            if row["providers"] == "anthropic"
+            if row["providers"] == "anthropic" and row["model_name"] != custom_name
         }
 
-    assert availability(env.default_ws) == {True}
-    assert availability(env.non_default_ws) == {False}
+    assert builtin_availability(default_client) == {False}
+    assert builtin_availability(non_default_client) == {False}
 
 
 @pytest.mark.parametrize("workspace_kind", ["default", "non_default"])

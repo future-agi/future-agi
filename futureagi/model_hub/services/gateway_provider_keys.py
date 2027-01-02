@@ -584,11 +584,15 @@ def get_configured_gateway_provider_names(
     workspace_id: Any = None,
 ) -> set[str]:
     """Return model_hub provider names with an active gateway credential row in
-    scope, even if that row currently fails to decrypt or lacks usable fields.
+    scope, including rows that fail to decrypt or lack usable fields.
 
-    Used alongside ``get_gateway_provider_names`` so an active-but-unusable
-    gateway BYOK credential stays classified as BYOK (unavailable) instead of
-    silently falling back to billed managed credits.
+    For gateway provider names that map to multiple model_hub aliases (such as
+    ``google`` -> ``gemini`` / ``vertex_ai``), a credential that extracts
+    cleanly for one or more mapped providers is attributed only to those usable
+    providers so a healthy Gemini API key does not block ``vertex_ai`` and a
+    healthy Vertex service account does not block ``gemini``. Only when a row
+    cannot be decrypted or yields no usable credential for any mapped provider
+    are all of its mapped providers reported as configured.
     """
     rows = _active_gateway_credentials(organization_id, workspace_id=workspace_id)
     if not rows:
@@ -600,6 +604,16 @@ def get_configured_gateway_provider_names(
         if not gw_name:
             continue
         candidate_mh = _GATEWAY_TO_MODEL_HUB_PROVIDERS.get(gw_name, (gw_name,))
+        decrypted = _decrypt_gateway_credentials(cred)
+        if decrypted:
+            usable_mh = [
+                mh_provider
+                for mh_provider in candidate_mh
+                if any(_usable_model_hub_credential(mh_provider, cred, decrypted))
+            ]
+            if usable_mh:
+                providers.update(usable_mh)
+                continue
         providers.update(candidate_mh)
     return providers
 

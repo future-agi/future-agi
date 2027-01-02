@@ -1175,15 +1175,20 @@ def test_custom_openai_model_without_openai_key_leaves_builtin_models_managed(
 
 @pytest.mark.django_db
 def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        openrouter_chat_model_names,
+    )
     from model_hub.services.provider_key_auth import SHORT_CIRCUIT_THRESHOLD
 
-    mistral_slash_model = next(
+    or_chat_names = openrouter_chat_model_names(AVAILABLE_MODELS)
+    routable_slash_model = next(
         str(m["model_name"])
         for m in AVAILABLE_MODELS
         if isinstance(m, dict)
-        and m.get("providers") == "mistral"
+        and m.get("providers") != "openrouter"
         and m.get("mode") == "chat"
         and "/" in str(m.get("model_name") or "")
+        and f"openrouter/{m['model_name']}" in or_chat_names
     )
     or_key = _create_api_key(
         tenant_scope.org,
@@ -1192,13 +1197,13 @@ def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
         key="sk-or-healthy-0001",
     )
     port = MockGatewayManagedRouting(
-        eligible={str(tenant_scope.org.id): {mistral_slash_model}}
+        eligible={str(tenant_scope.org.id): {routable_slash_model}}
     )
     with managed_routing_port(port):
-        # Healthy OpenRouter key -> mistral/... listed as BYOK (not managed) with
-        # zero gateway eligibility calls!
+        # Healthy OpenRouter key -> catalog-backed openrouter/<model> listed as
+        # BYOK (not managed) with zero gateway eligibility calls.
         list_resp = tenant_scope.client.get(
-            MODELS_LIST_URL, {"name": mistral_slash_model}
+            MODELS_LIST_URL, {"name": routable_slash_model}
         )
         assert list_resp.status_code == 200
         row = list_resp.json()["results"][0]
@@ -1207,9 +1212,16 @@ def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
         assert row["payer"] == PAYER_OWN_PROVIDER_KEY
         assert port.eligibility_calls == []
 
+        opts_resp = tenant_scope.client.get(OPTIONS_URL)
+        assert opts_resp.status_code == 200
+        opts_models = {m["model_name"]: m for m in opts_resp.json()["result"]["models"]}
+        assert opts_models[routable_slash_model]["is_available"] is True
+        assert opts_models[routable_slash_model]["credential_mode"] == MODE_BYOK
+        assert opts_models[routable_slash_model]["payer"] == PAYER_OWN_PROVIDER_KEY
+
         # RunPrompt executes via OpenRouter with resolved model name and provider.
         rp = RunPrompt(
-            model=mistral_slash_model,
+            model=routable_slash_model,
             organization_id=tenant_scope.org.id,
             workspace_id=tenant_scope.ws.id,
             messages=[{"role": "user", "content": "Hello"}],
@@ -1231,7 +1243,7 @@ def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
             patch(
                 "litellm.completion",
                 return_value=_fake_completion(
-                    "or reply", model=f"openrouter/{mistral_slash_model}"
+                    "or reply", model=f"openrouter/{routable_slash_model}"
                 ),
             ) as mock_litellm,
         ):
@@ -1241,16 +1253,16 @@ def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
         mock_litellm.assert_called_once()
         sent_kwargs = mock_litellm.call_args.kwargs
         assert sent_kwargs["custom_llm_provider"] == "openrouter"
-        assert sent_kwargs["model"] == f"openrouter/{mistral_slash_model}"
+        assert sent_kwargs["model"] == f"openrouter/{routable_slash_model}"
 
-        # Rejected OpenRouter key -> mistral/... stays unavailable BYOK (never managed).
+        # Rejected OpenRouter key -> routable model stays unavailable BYOK.
         ApiKey.no_workspace_objects.filter(pk=or_key.pk).update(
             auth_error_class="AuthenticationError",
             auth_failure_count=SHORT_CIRCUIT_THRESHOLD,
             auth_failed_at=timezone.now(),
         )
         rej_resp = tenant_scope.client.get(
-            MODELS_LIST_URL, {"name": mistral_slash_model}
+            MODELS_LIST_URL, {"name": routable_slash_model}
         )
         assert rej_resp.status_code == 200
         rej_row = rej_resp.json()["results"][0]
@@ -1450,3 +1462,466 @@ def test_active_but_unusable_gateway_credential_never_falls_back_to_managed(
 
         mock_bind.assert_not_called()
         mock_managed.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_active_but_unusable_openrouter_gateway_credential_blocks_managed_fallback_for_slash_model(
+    tenant_scope,
+):
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        openrouter_chat_model_names,
+    )
+
+    or_chat_names = openrouter_chat_model_names(AVAILABLE_MODELS)
+    routable_slash_model = next(
+        str(m["model_name"])
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and m.get("providers") != "openrouter"
+        and m.get("mode") == "chat"
+        and "/" in str(m.get("model_name") or "")
+        and f"openrouter/{m['model_name']}" in or_chat_names
+    )
+    non_routable_slash_model = "azure/gpt-4o"
+    assert f"openrouter/{non_routable_slash_model}" not in or_chat_names
+
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider_name="openrouter",
+        encrypted_credentials=b"not-valid-ciphertext",
+        is_active=True,
+        deleted=False,
+    )
+    port = MockGatewayManagedRouting(
+        eligible={
+            str(tenant_scope.org.id): {
+                routable_slash_model,
+                non_routable_slash_model,
+            }
+        }
+    )
+    with managed_routing_port(port):
+        # Catalog-backed OpenRouter slash model stays unavailable BYOK and never
+        # falls back to managed credits.
+        list_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": routable_slash_model}
+        )
+        assert list_resp.status_code == 200
+        row = list_resp.json()["results"][0]
+        assert row["is_available"] is False
+        assert row["credential_mode"] == MODE_BYOK
+        assert row["payer"] == PAYER_OWN_PROVIDER_KEY
+        assert port.eligibility_calls == []
+
+        rp = RunPrompt(
+            model=routable_slash_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with (
+            patch(
+                "agentic_eval.core_evals.run_prompt.litellm_response.bind_managed_route"
+            ) as mock_bind,
+            patch(
+                "model_hub.services.model_route.managed_chat_completion"
+            ) as mock_managed,
+        ):
+            with pytest.raises(MissingProviderKeyError):
+                rp.litellm_response(streaming=False)
+
+        mock_bind.assert_not_called()
+        mock_managed.assert_not_called()
+
+        # A non-OpenRouter slash model (no openrouter/<name> catalog route) is
+        # NOT blocked by the broken OpenRouter credential and still routes via
+        # managed credits.
+        azure_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": non_routable_slash_model}
+        )
+        assert azure_resp.status_code == 200
+        azure_row = azure_resp.json()["results"][0]
+        assert azure_row["is_available"] is True
+        assert azure_row["credential_mode"] == MODE_MANAGED
+        assert azure_row["payer"] == PAYER_FUTURE_AGI_CREDITS
+
+        rp_azure = RunPrompt(
+            model=non_routable_slash_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            return_value=_fake_completion(
+                "managed azure", model=non_routable_slash_model
+            ),
+        ) as mock_managed_azure:
+            content, _ = rp_azure.litellm_response(streaming=False)
+
+        assert content == "managed azure"
+        mock_managed_azure.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_openrouter_only_org_does_not_claim_non_openrouter_or_non_chat_slash_models(
+    tenant_scope,
+):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        openrouter_chat_model_names,
+    )
+
+    or_chat_names = openrouter_chat_model_names(AVAILABLE_MODELS)
+    routable_model = "deepseek/deepseek-v4.1-flash"
+    assert f"openrouter/{routable_model}" in or_chat_names
+
+    azure_model = "azure/gpt-4o"
+    gemini_model = next(
+        str(m["model_name"])
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and m.get("providers") == "gemini"
+        and m.get("mode") == "chat"
+        and f"openrouter/{m['model_name']}" not in or_chat_names
+    )
+    non_chat_slash_model = next(
+        str(m["model_name"])
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and m.get("mode") != "chat"
+        and "/" in str(m.get("model_name") or "")
+        and not str(m.get("model_name") or "").startswith("openrouter/")
+    )
+
+    _create_api_key(
+        tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider="openrouter",
+        key="sk-or-only-org-0001",
+    )
+
+    # 1. LiteLLMModelListView (unfiltered page, ?search=, and ?name=)
+    unfiltered_resp = tenant_scope.client.get(MODELS_LIST_URL)
+    assert unfiltered_resp.status_code == 200
+    for row in unfiltered_resp.json()["results"]:
+        if (
+            row["providers"] != "openrouter"
+            and f"openrouter/{row['model_name']}" not in or_chat_names
+        ):
+            assert row["is_available"] is False, row
+            assert row["credential_mode"] == MODE_UNAVAILABLE, row
+
+    routable_search = tenant_scope.client.get(
+        MODELS_LIST_URL, {"search": routable_model}
+    )
+    assert routable_search.status_code == 200
+    routable_rows = {
+        row["model_name"]: row for row in routable_search.json()["results"]
+    }
+    assert routable_rows[routable_model]["is_available"] is True
+    assert routable_rows[routable_model]["credential_mode"] == MODE_BYOK
+    assert routable_rows[routable_model]["payer"] == PAYER_OWN_PROVIDER_KEY
+
+    for excluded_model in (azure_model, gemini_model, non_chat_slash_model):
+        search_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"search": excluded_model}
+        )
+        assert search_resp.status_code == 200
+        search_rows = {row["model_name"]: row for row in search_resp.json()["results"]}
+        assert search_rows[excluded_model]["is_available"] is False
+        assert search_rows[excluded_model]["credential_mode"] == MODE_UNAVAILABLE
+        assert search_rows[excluded_model]["payer"] is None
+
+        single_resp = tenant_scope.client.get(MODELS_LIST_URL, {"name": excluded_model})
+        assert single_resp.status_code == 200
+        single_row = single_resp.json()["results"][0]
+        assert single_row["is_available"] is False
+        assert single_row["credential_mode"] == MODE_UNAVAILABLE
+        assert single_row["payer"] is None
+
+    # 2. RetrieveRunPromptOptionsView
+    opts_resp = tenant_scope.client.get(OPTIONS_URL)
+    assert opts_resp.status_code == 200
+    opts_by_name = {m["model_name"]: m for m in opts_resp.json()["result"]["models"]}
+    assert opts_by_name[routable_model]["is_available"] is True
+    assert opts_by_name[routable_model]["credential_mode"] == MODE_BYOK
+    for excluded_model in (azure_model, gemini_model, non_chat_slash_model):
+        assert opts_by_name[excluded_model]["is_available"] is False
+        assert opts_by_name[excluded_model]["credential_mode"] == MODE_UNAVAILABLE
+
+    # 3. LiteLLMModelManager.get_api_key runtime parity
+    routable_mgr = LiteLLMModelManager(
+        routable_model,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+    )
+    assert routable_mgr.get_api_key(tenant_scope.org.id, tenant_scope.ws.id) == (
+        "sk-or-only-org-0001"
+    )
+    assert routable_mgr.credential_provider == "openrouter"
+    assert routable_mgr.resolved_model_name == f"openrouter/{routable_model}"
+
+    for excluded_model, expected_provider in (
+        (azure_model, "azure"),
+        (gemini_model, "gemini"),
+        (non_chat_slash_model, None),
+    ):
+        mgr = LiteLLMModelManager(
+            excluded_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+        )
+        with pytest.raises(MissingProviderKeyError) as exc_info:
+            mgr.get_api_key(tenant_scope.org.id, tenant_scope.ws.id)
+        assert exc_info.value.provider != "openrouter"
+        if expected_provider is not None:
+            assert exc_info.value.provider == expected_provider
+
+
+@pytest.mark.django_db
+def test_healthy_google_gateway_credential_does_not_block_sibling_google_alias_managed_routing(
+    tenant_scope,
+):
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from integrations.services.credentials import CredentialManager
+    from model_hub.services.gateway_provider_keys import (
+        get_configured_gateway_provider_names,
+        get_gateway_provider_names,
+    )
+
+    gemini_model = _pick_chat_model("gemini")
+    vertex_model = _pick_chat_model("vertex_ai")
+    cm = CredentialManager()
+
+    # Case 1: Healthy `google` Gemini API key -> usable for `gemini` only,
+    # MUST NOT block `vertex_ai` managed eligibility or execution.
+    google_cred = AgentccProviderCredential.no_workspace_objects.create(
+        organization=tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider_name="google",
+        encrypted_credentials=cm.encrypt({"api_key": "test-google-gemini-key-0001"}),
+        is_active=True,
+        deleted=False,
+    )
+    assert get_gateway_provider_names(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"gemini"}
+    assert get_configured_gateway_provider_names(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"gemini"}
+
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {gemini_model, vertex_model}}
+    )
+    with managed_routing_port(port):
+        v_resp = tenant_scope.client.get(MODELS_LIST_URL, {"name": vertex_model})
+        assert v_resp.status_code == 200
+        v_row = v_resp.json()["results"][0]
+        assert v_row["is_available"] is True
+        assert v_row["credential_mode"] == MODE_MANAGED
+        assert v_row["payer"] == PAYER_FUTURE_AGI_CREDITS
+
+        g_resp = tenant_scope.client.get(MODELS_LIST_URL, {"name": gemini_model})
+        assert g_resp.status_code == 200
+        g_row = g_resp.json()["results"][0]
+        assert g_row["is_available"] is True
+        assert g_row["credential_mode"] == MODE_BYOK
+        assert g_row["payer"] == PAYER_OWN_PROVIDER_KEY
+
+        rp_vertex = RunPrompt(
+            model=vertex_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            return_value=_fake_completion("managed vertex", model=vertex_model),
+        ) as mock_managed_vertex:
+            content, _ = rp_vertex.litellm_response(streaming=False)
+        assert content == "managed vertex"
+        mock_managed_vertex.assert_called_once()
+
+    # Case 2: Healthy `google` Vertex service account -> usable for `vertex_ai`
+    # only, MUST NOT block `gemini` managed eligibility or execution.
+    google_cred.encrypted_credentials = cm.encrypt(
+        {
+            "service_account_json": {
+                "type": "service_account",
+                "project_id": "demo-project",
+                "client_email": "svc@demo-project.iam.gserviceaccount.com",
+                "private_key": "not-a-real-pem-placeholder",
+            },
+            "gcp_project": "demo-project",
+            "gcp_location": "us-central1",
+        }
+    )
+    google_cred.save(update_fields=["encrypted_credentials"])
+    assert get_gateway_provider_names(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"vertex_ai"}
+    assert get_configured_gateway_provider_names(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"vertex_ai"}
+
+    with managed_routing_port(port):
+        g_resp2 = tenant_scope.client.get(MODELS_LIST_URL, {"name": gemini_model})
+        assert g_resp2.status_code == 200
+        g_row2 = g_resp2.json()["results"][0]
+        assert g_row2["is_available"] is True
+        assert g_row2["credential_mode"] == MODE_MANAGED
+        assert g_row2["payer"] == PAYER_FUTURE_AGI_CREDITS
+
+        v_resp2 = tenant_scope.client.get(MODELS_LIST_URL, {"name": vertex_model})
+        assert v_resp2.status_code == 200
+        v_row2 = v_resp2.json()["results"][0]
+        assert v_row2["is_available"] is True
+        assert v_row2["credential_mode"] == MODE_BYOK
+        assert v_row2["payer"] == PAYER_OWN_PROVIDER_KEY
+
+        rp_gemini = RunPrompt(
+            model=gemini_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            return_value=_fake_completion("managed gemini", model=gemini_model),
+        ) as mock_managed_gemini:
+            content2, _ = rp_gemini.litellm_response(streaming=False)
+        assert content2 == "managed gemini"
+        mock_managed_gemini.assert_called_once()
+
+    # Case 3: Corrupt/undecryptable `google` gateway row -> usable for ZERO
+    # mapped providers, so it blocks BOTH `gemini` and `vertex_ai`.
+    google_cred.encrypted_credentials = b"corrupt-ciphertext"
+    google_cred.save(update_fields=["encrypted_credentials"])
+    assert (
+        get_gateway_provider_names(tenant_scope.org.id, workspace_id=tenant_scope.ws.id)
+        == set()
+    )
+    assert get_configured_gateway_provider_names(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"gemini", "vertex_ai"}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_async_streaming_deferred_managed_route_failure_propagates_and_closes_stream(
+    tenant_scope,
+):
+    from model_hub.services.credit_ledger_port import ManagedCreditRefusal
+    from model_hub.services.model_route import ModelRouteError, managed_route_failure
+
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    ws_manager = AsyncMock()
+    ws_manager.is_streaming_stopped.return_value = False
+
+    deferred_exc = ManagedCreditRefusal("credit_hold_failed")
+    expected_error = managed_route_failure(deferred_exc)
+    stream_closed = False
+
+    async def _failing_async_stream():
+        nonlocal stream_closed
+        try:
+            delta = SimpleNamespace(content="partial ", tool_calls=None)
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=delta, finish_reason=None)],
+                usage=None,
+            )
+            raise deferred_exc
+        finally:
+            stream_closed = True
+
+    async def _fake_managed_async(_binding, _request):
+        return _failing_async_stream()
+
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+        ws_manager=ws_manager,
+    )
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.model_route.managed_chat_completion_async",
+            side_effect=_fake_managed_async,
+        ),
+        patch("litellm.acompletion") as mock_litellm,
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_response.record_auth_failure"
+        ) as mock_record_auth,
+        patch(
+            "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler.handle_api_error"
+        ) as mock_handler_api_err,
+    ):
+        with pytest.raises(ModelRouteError) as raised:
+            await rp.litellm_response_async(
+                streaming=True,
+                template_id="tpl-async-deferred",
+                version="v1",
+                index=0,
+                max_index=1,
+            )
+
+    assert str(raised.value) == str(expected_error)
+    assert stream_closed is True
+    ws_manager.send_error_message.assert_awaited_once()
+    assert ws_manager.send_error_message.call_args.kwargs["error"] == str(
+        expected_error
+    )
+    mock_litellm.assert_not_called()
+    mock_record_auth.assert_not_called()
+    mock_handler_api_err.assert_not_called()

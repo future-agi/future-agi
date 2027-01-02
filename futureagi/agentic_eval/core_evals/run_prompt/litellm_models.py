@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 import os
 import re
 from typing import Any
@@ -214,6 +215,55 @@ RETIRED_MODEL_IDS: frozenset[str] = frozenset(
 _RETIRED_MODEL_IDS_LOWER: frozenset[str] = frozenset(
     m.lower() for m in RETIRED_MODEL_IDS
 )
+
+
+def openrouter_chat_model_names(models: Iterable[Any]) -> frozenset[str]:
+    """Return all ``openrouter/...`` chat model IDs present in ``models``."""
+    names: set[str] = set()
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("model_name")
+        if (
+            isinstance(name, str)
+            and name.startswith("openrouter/")
+            and entry.get("mode") == "chat"
+        ):
+            names.add(name)
+    return frozenset(names)
+
+
+def has_openrouter_catalog_route(
+    models: Iterable[Any],
+    model_name: Any,
+    model_mode: Any,
+    *,
+    provider: str | None = None,
+    excluded_providers: Iterable[str] = (),
+) -> bool:
+    """Return True when ``model_name`` is a non-OpenRouter slash-prefixed chat
+    model with an explicit ``openrouter/<model_name>`` chat entry in ``models``
+    (or in a precomputed ``openrouter_chat_model_names`` set).
+    """
+    if not isinstance(model_name, str) or "/" not in model_name:
+        return False
+    if model_name.startswith("openrouter/"):
+        return False
+    if provider is not None and str(provider).strip().lower() == "openrouter":
+        return False
+    if any(str(p).strip().lower() == "openrouter" for p in excluded_providers if p):
+        return False
+    if model_mode != "chat":
+        return False
+    target = f"openrouter/{model_name}"
+    if isinstance(models, (set, frozenset)):
+        return target in models
+    return any(
+        isinstance(entry, dict)
+        and entry.get("model_name") == target
+        and entry.get("mode") == "chat"
+        for entry in models
+    )
 
 
 class LiteLLMModelManager:
@@ -687,15 +737,14 @@ class LiteLLMModelManager:
                 organization_id, provider, workspace_id
             )
         except MissingProviderKeyError:
-            if (
-                provider != "openrouter"
-                and "openrouter" not in self._excluded_provider_set()
-                and isinstance(self.model_name, str)
-                and "/" in self.model_name
-                and not self.model_name.startswith("openrouter/")
-                and self._org_has_provider_credentials(
-                    organization_id, "openrouter", workspace_id
-                )
+            if has_openrouter_catalog_route(
+                self.models,
+                self.model_name,
+                self.model_mode(),
+                provider=provider,
+                excluded_providers=self._excluded_provider_set(),
+            ) and self._org_has_provider_credentials(
+                organization_id, "openrouter", workspace_id
             ):
                 provider = "openrouter"
                 self.resolved_model_name = f"openrouter/{self.model_name}"
