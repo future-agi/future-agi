@@ -78,21 +78,34 @@ describe("the text of a CSV file", () => {
       3,
     ],
     ["Shift JIS", latin("a\n", [0x93, 0x8c, 0x8b, 0x9e, 0x81, 0x41]), 2],
+    [
+      "Windows-1252 that looks like damaged UTF-8",
+      windows1252("Titel\nMüller\nMaß\u00A01\n"),
+      2,
+    ],
   ])("refuses %s and names the line", (_, bytes, line) => {
     expect(() => csvText(bytes)).toThrow(
       new RegExp(`^Line ${line} of the file .*Save the file again as UTF-8`),
     );
   });
 
+  it.each(["id;ipa\n1;/ə/\n", "Ã¼ ß“\n", "ߠ\n", "a\n\uFFFD\n"])(
+    "reads valid UTF-8 as UTF-8: %j",
+    (text) => {
+      expect(csvText(utf8(text))).toBe(text);
+    },
+  );
+
   it.each([
-    "Titel\nMüller\nMaß\u00A01\nMaß\u00A02\n",
-    "Titel\nMaß\u00A01\nMaß\u00A02\n",
     "Gruß\r\n„Viele Grüße“\r\nmit „Gruß“\r\n",
     "Texto\nNÃO, só AMANHÃ” e MAÇÃ…\nÂngela e ÂNGELA\n",
     "Mix\nÄÖÜäöüß€\nmean±sd 10µm 5½ 2×3 m² 20° §5 ©\n",
-  ])("does not take Windows-1252 for damaged UTF-8: %j", (text) => {
-    expect(csvText(windows1252(text))).toBe(text);
-  });
+  ])(
+    "reads Windows-1252 with more broken than whole characters: %j",
+    (text) => {
+      expect(csvText(windows1252(text))).toBe(text);
+    },
+  );
 });
 
 describe("the lines of a CSV file", () => {

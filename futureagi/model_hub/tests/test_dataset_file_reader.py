@@ -2,6 +2,7 @@ import io
 
 import pytest
 
+from model_hub.utils.csv_text import CsvTextError, csv_rows
 from model_hub.utils.file_reader import FileProcessor
 
 
@@ -183,9 +184,9 @@ class TestReadCsvCurlyQuotesAsContent:
     quotes, but corrupts files where curly quotes are ordinary text inside
     straight-quoted fields: the rewrite injects unescaped '"' mid-field,
     desyncing the reader's quoting state until every delimiter yields
-    inconsistent column counts and the upload fails. The parser now tries
-    the file as-is first and only falls back to the normalized text, keeping
-    whichever candidate parses widest.
+    inconsistent column counts and the upload fails. The parser now reads
+    the file as-is and only falls back to the normalized text where that gives
+    no table.
     """
 
     def _make_file(self, content: str) -> io.BytesIO:
@@ -229,9 +230,7 @@ class TestReadCsvCurlyQuotesAsContent:
         assert df.iloc[0]["assistant"].startswith('{"role": "system"')
         assert "\u201chi\u201d" in df.iloc[0]["assistant"]
 
-    def test_widest_consistent_parse_wins_over_single_column(self):
-        """A delimiter absent from the file always yields a 'consistent'
-        1-column parse; the true delimiter's wider parse must win."""
+    def test_semicolons_in_the_header_separate_the_columns(self):
         csv = "a;b;c\n1;2;3\n4;5;6\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert err is None
@@ -249,7 +248,7 @@ class TestReadCsvCurlyQuotesAsContent:
 
 @pytest.mark.unit
 class TestReadCsvDelimiterSelection:
-    """Delimiter-selection guarantees of the widest-consistent-parse rule."""
+    """The header alone decides the delimiter; every row has to fit it."""
 
     def _make_file(self, content: str) -> io.BytesIO:
         f = io.BytesIO(content.encode("utf-8"))
@@ -258,22 +257,17 @@ class TestReadCsvDelimiterSelection:
 
     def test_malformed_multicolumn_csv_errors_instead_of_one_column(self):
         """A file with ragged rows must raise, not silently import each raw
-        line as a single-column DataFrame (every absent delimiter yields a
-        trivially 'consistent' 1-column parse)."""
+        line as a single-column DataFrame."""
         csv = "id,name,age\n1,a,b,c\n2,d\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert df is None
         assert "inconsistent column counts" in err
 
-    def test_exotic_colon_delimiter_still_detected(self):
-        """Genuine ':'-delimited files must keep working: the restricted
-        sniff misses ':', so the unrestricted sniff supplies it as an extra
-        candidate and its 3-column parse beats the 1-column comma parse."""
+    def test_other_signs_separate_no_columns(self):
         csv = "a:b:c\n1:2:3\n4:5:6\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert err is None
-        assert list(df.columns) == ["a", "b", "c"]
-        assert len(df) == 2
+        assert df.to_dict("list") == {"a:b:c": ["1:2:3", "4:5:6"]}
 
     def test_header_only_file_raises_specific_error(self):
         """A file with just a header row keeps its dedicated error message."""
@@ -282,29 +276,16 @@ class TestReadCsvDelimiterSelection:
         assert df is None
         assert "only a header row" in err
 
-    def test_single_column_with_unquoted_comma_in_header(self):
-        """Dev parity: a single-column file whose header contains an unquoted
-        comma must parse as one column, not be rejected — only the header
-        splits; every data row is a single cell."""
-        csv = "first,second\nhello\nworld\n"
+    @pytest.mark.parametrize("separator", [",", ";"])
+    def test_rows_without_the_separator_of_the_header_are_refused(self, separator):
+        """Else every row of a damaged file would become one cell."""
+        csv = f"first{separator}second\nhello\nworld\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
-        assert err is None
-        assert list(df.columns) == ["first,second"]
-        assert len(df) == 2
-        assert df.iloc[0, 0] == "hello"
-
-    def test_single_column_with_unquoted_semicolon_in_header(self):
-        """Same parity guarantee for a stray semicolon in the header."""
-        csv = "a;b\nhello\nworld\n"
-        df, err = FileProcessor.process_file(self._make_file(csv))
-        assert err is None
-        assert list(df.columns) == ["a;b"]
-        assert len(df) == 2
+        assert df is None
+        assert err.endswith("Line 2: Expected 2 values, found 1.")
 
     def test_delimiter_in_some_data_rows_still_rejected(self):
-        """The malformed-file guard must survive the parity refinement: when
-        the delimiter appears in the *data* rows with ragged counts, the file
-        errors instead of importing as one column."""
+        """A single short row is enough to refuse the file."""
         csv = "id,name\n1,a\nlonely\n2,b\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert df is None
@@ -340,3 +321,63 @@ def test_duplicate_csv_headers_get_unique_names(header, expected):
     assert list(df.columns) == expected
     assert df.columns.str.strip().is_unique
     assert list(df.iloc[0]) == [f"v{i}" for i in range(width)]
+
+
+# The browser reads the same cases: csv-dialect-preview.test.js.
+_TABLES = {
+    "comma": ("a,b\n1;2,3\n", [["a", "b"], ["1;2", "3"]]),
+    "semicolon": ("a;b\n1,5;2,5\n", [["a", "b"], ["1,5", "2,5"]]),
+    "tab": ("a\tb\n1,5\t2;5\n", [["a", "b"], ["1,5", "2;5"]]),
+    "pipe": ("a|b\n1,5|2;5\n", [["a", "b"], ["1,5", "2;5"]]),
+    "the most frequent one": ("a,b;c;d\n1;2;3\n", [["a,b", "c", "d"], ["1", "2", "3"]]),
+    "a tie is a comma": ("a;b,c\n1,2\n", [["a;b", "c"], ["1", "2"]]),
+    "a tie without a comma too": ("a;b|c\n1;2\n", [["a;b|c"], ["1;2"]]),
+    "a separator in quotes": ('"a;b;c",d\n1,2\n', [["a;b;c", "d"], ["1", "2"]]),
+    "a quote inside a name": ('5" a;b\n1;2\n', [['5" a', "b"], ["1", "2"]]),
+    "a blank separates nothing": ("a b\nc d\n", [["a b"], ["c d"]]),
+    "blank lines": ("\na;b\n\n1;2\n\n", [["a", "b"], ["1", "2"]]),
+    "a break in the header": ('"a\nb";c\n1;2\n', [["a\nb", "c"], ["1", "2"]]),
+    "curly quotes as text": ("a,b\n“hi,1\n", [["a", "b"], ["“hi", "1"]]),
+    "curly quotes around a cell": ("a,b\n“x, y”,1\n", [["a", "b"], ["x, y", "1"]]),
+}
+_REFUSED = {
+    "a value too few": ("input,output\n A\n", "Line 2: Expected 2 values, found 1."),
+    "too many after a break": (
+        'a,b\n"x\ny",2\n1,2,3\n',
+        "Line 4: Expected 2 values, found 3.",
+    ),
+    "a line with a blank": ("a,b\n \n1,2\n", "Line 2: Expected 2 values, found 1."),
+    "a quote never closed": (
+        'a,b\n1,2\n3,"4\n5,6\n',
+        "Line 3: This quote is never closed.",
+    ),
+    "text after a quote": ('a,b\n1,"2" x\n', "Line 2: Text after a closing quote."),
+    "the first of two": (
+        'a,b\n1\n2,"x" y\n',
+        "Line 2: Expected 2 values, found 1.",
+    ),
+    "only a header": ("a,b\n", "only a header row with no data."),
+    "nothing": ("\n\n", "The file contains no data"),
+}
+
+
+@pytest.mark.parametrize(("text", "rows"), _TABLES.values(), ids=_TABLES)
+def test_the_header_decides_the_separator(text, rows):
+    assert csv_rows(text) == rows
+
+
+@pytest.mark.parametrize(("text", "reason"), _REFUSED.values(), ids=_REFUSED)
+def test_a_file_that_is_no_table_is_refused_with_its_line(text, reason):
+    with pytest.raises(CsvTextError) as refused:
+        csv_rows(text)
+    assert str(refused.value).endswith(reason)
+
+
+def test_the_limit_counts_rows_without_the_header():
+    assert len(csv_rows("a;b\n" + "1;2\n\n" * 100_000)) == 100_001
+    with pytest.raises(CsvTextError, match="exceeds 100,000 rows"):
+        csv_rows("a;b\n" + "1;2\n" * 100_001)
+
+
+def test_a_cell_can_be_longer_than_the_default_limit_of_the_csv_module():
+    assert csv_rows(f"a,b\n{'x' * 200_000},1\n")[1] == ["x" * 200_000, "1"]

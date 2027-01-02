@@ -203,6 +203,38 @@ class TestGroundTruthUploadAPI:
         assert response.data["message"].startswith("Line 2 of the file ")
         assert "UTF-8" in response.data["message"]
 
+    @pytest.mark.parametrize("way", ["csv", "json", "body"])
+    @pytest.mark.parametrize("rows", [2, 3])
+    def test_every_way_has_the_same_row_limit(
+        self, auth_client, eval_template, monkeypatch, way, rows
+    ):
+        from model_hub.services import file_import_limits
+        from model_hub.utils import csv_text
+
+        monkeypatch.setattr(file_import_limits, "MAX_GROUND_TRUTH_ROWS", 2)
+        monkeypatch.setattr(csv_text, "MAX_IMPORT_ROWS", 2)
+        data = [{"question": str(number)} for number in range(rows)]
+        body = {"name": "answers", "columns": ["question"], "data": data}
+        if way != "body":
+            content = (
+                json.dumps(data)
+                if way == "json"
+                else "question\n" + "\n".join(map(str, range(rows)))
+            )
+            file = io.BytesIO(content.encode())
+            file.name = f"answers.{way}"
+            body = {"name": "answers", "file": file}
+
+        response = auth_client.post(
+            f"/model-hub/eval-templates/{eval_template.id}/ground-truth/upload/",
+            body,
+            format="json" if way == "body" else "multipart",
+        )
+
+        assert response.status_code == (200 if rows == 2 else 400), response.data
+        if rows == 3:
+            assert "exceeds 2 rows" in str(response.data)
+
     def test_upload_csv_file_with_multipart_json_mapping(
         self, auth_client, eval_template
     ):

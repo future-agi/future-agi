@@ -4,10 +4,8 @@ The transform contract is independent of Django/pandas so callers can validate
 options and records without booting the application. Reader imports stay lazy.
 """
 
-import csv
 import json
 import re
-from typing import Any
 
 OPTIONS_KEY = "file_import_options"
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -133,92 +131,19 @@ def transform_records(records, import_options):
     return transformed
 
 
-def _csv_records(text, delimiter):
-    """The preview's CSV cells, including quoted newlines and blank-line skips."""
-    rows = []
-    cells = []
-    value: list[str] = []
-    quoted = False
-    any_field = False
-
-    def end_record():
-        nonlocal cells, value, any_field
-        cells.append("".join(value))
-        if any_field or len(cells) > 1 or cells[0].strip(_JS_SPACE):
-            rows.append(cells)
-        cells, value, any_field = [], [], False
-
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if quoted:
-            if char == '"' and text[index + 1 : index + 2] == '"':
-                value.append('"')
-                index += 1
-            elif char == '"':
-                quoted = False
-            else:
-                value.append(char)
-        elif char == '"':
-            quoted, any_field = True, True
-        elif char == delimiter:
-            cells.append("".join(value))
-            value, any_field = [], True
-        elif char in "\r\n":
-            if char == "\r" and text[index + 1 : index + 2] == "\n":
-                index += 1
-            end_record()
-        else:
-            value.append(char)
-        index += 1
-    if value or cells or any_field:
-        end_record()
-    return rows
-
-
 def read_csv_import(file_obj, import_options):
-    """Use the preview's supported separators and raw-before-smart-quote order."""
+    """Read a CSV by the same rules as any other import, then transform it."""
     from model_hub.services.file_import_json import JsonImportError, records_to_import
-    from model_hub.utils.csv_text import csv_text
+    from model_hub.utils.csv_text import csv_rows, csv_text
 
     options = validate_import_options(import_options)
     file_obj.seek(0)
     raw = file_obj.read()
-    text = csv_text(raw) if isinstance(raw, bytes) else raw
-    normalized = re.sub("[“”„‟]", '"', text)
-    candidates = [text] if normalized == text else [text, normalized]
-    best: list[dict[str, Any]] = []
-    saw_ragged_columns = False
-    for candidate in candidates:
-        try:
-            preferred = (
-                csv.Sniffer().sniff(candidate[:4096], delimiters=",\t;|").delimiter
-            )
-        except csv.Error:
-            preferred = None
-        delimiters = dict.fromkeys([preferred, ",", "\t", ";", "|"])
-        for delimiter in delimiters:
-            if delimiter is None:
-                continue
-            rows = _csv_records(candidate, delimiter)
-            if len(rows) < 2:
-                continue
-            width = len(rows[0])
-            if any(len(row) != width for row in rows[1:]):
-                if width > 1 and any(len(row) > 1 for row in rows[1:]):
-                    saw_ragged_columns = True
-                continue
-            if not best or width > len(best[0]):
-                best = rows
-    if not best or (len(best[0]) == 1 and saw_ragged_columns):
-        raise JsonImportError(
-            "CSV rows have inconsistent column counts or contain no data. "
-            "Correct the file and upload it again; no rows will be imported."
-        )
-    header = [name.strip(_JS_SPACE) for name in best[0]]
+    names, *rows = csv_rows(csv_text(raw.encode() if isinstance(raw, str) else raw))
+    header = [name.strip(_JS_SPACE) for name in names]
     if len(set(header)) != len(header):
         raise JsonImportError("Column names must be unique after trimming whitespace.")
-    records = [dict(zip(header, row, strict=True)) for row in best[1:]]
+    records = [dict(zip(header, row, strict=True)) for row in rows]
     return records_to_import(
         transform_records(records, options),
         columns=None if options["flatten"] else header,

@@ -1,5 +1,3 @@
-import csv
-import itertools
 import json
 import math
 import os
@@ -11,7 +9,7 @@ import pandas as pd
 import structlog
 
 from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
-from model_hub.utils.csv_text import CsvTextError, csv_text
+from model_hub.utils.csv_text import CsvTextError, csv_rows, csv_text
 from model_hub.utils.spreadsheet_reader import (
     SpreadsheetError,
     bounded_rows,
@@ -54,33 +52,6 @@ def _contains_non_finite(value: Any) -> bool:
     if isinstance(value, (list, tuple)):
         return any(_contains_non_finite(item) for item in value)
     return False
-
-
-def _has_unclosed_csv_quote(text: str, delimiter: str, quotechar: str = '"') -> bool:
-    """Return True if RFC 4180 quote state remains open at EOF."""
-    in_quotes = False
-    at_field_start = True
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if in_quotes:
-            if ch == quotechar:
-                if i + 1 < n and text[i + 1] == quotechar:
-                    i += 2
-                    continue
-                in_quotes = False
-            i += 1
-        else:
-            if at_field_start and ch == quotechar:
-                in_quotes = True
-                at_field_start = False
-            elif ch == delimiter or ch in ("\n", "\r"):
-                at_field_start = True
-            else:
-                at_field_start = False
-            i += 1
-    return in_quotes
 
 
 def _preserve_json_numeric_precision(
@@ -210,178 +181,15 @@ class FileProcessor:
         raise FileProcessingError("Unsupported file format")
 
     @staticmethod
-    def _normalize_smart_quotes(text: str) -> str:
-        return (
-            text.replace("\u201c", '"')
-            .replace("\u201d", '"')
-            .replace("\u201e", '"')
-            .replace("\u201f", '"')
-        )
-
-    @staticmethod
-    def _try_parse_csv_text(
-        text: str, fallback_delimiters: list[str]
-    ) -> tuple[pd.DataFrame | None, int, int, bool]:
-        """Attempt to parse CSV text.
-
-        Returns ``(df, col_count, max_row_count, saw_wider_inconsistent)``:
-
-        * ``df`` / ``col_count`` — the widest consistent parse found, if any.
-          Widest wins rather than first-consistent: a delimiter absent from
-          the file produces "1 column per line" rows that look consistent but
-          collapse every real column into a single string.
-        * ``max_row_count`` — the most rows any delimiter attempt produced;
-          used by the caller to distinguish header-only files from
-          inconsistent ones.
-        * ``saw_wider_inconsistent`` — True when some delimiter produced a
-          multi-column header whose data rows had mismatched counts. The
-          caller uses it to reject a degenerate 1-column "success" on a file
-          that clearly meant to be multi-column.
-        """
-        sample = text[:4096]
-        try:
-            # Restrict Sniffer to real CSV delimiters; otherwise it will
-            # happily pick a letter (e.g. 'n' from "first_name") whenever
-            # that character happens to split rows into equal counts.
-            delimiter = (
-                csv.Sniffer()
-                .sniff(sample, delimiters="".join(fallback_delimiters))
-                .delimiter
-            )
-        except csv.Error:
-            delimiter = None
-
-        delimiters_to_try = [delimiter] if delimiter else []
-        for d in fallback_delimiters:
-            if d not in delimiters_to_try:
-                delimiters_to_try.append(d)
-
-        try:
-            exotic = csv.Sniffer().sniff(sample).delimiter
-            if (
-                exotic
-                and not exotic.isalnum()
-                # csv.reader raises ValueError for these, they can never be
-                # real delimiters.
-                and exotic not in '"\r\n'
-                and exotic not in delimiters_to_try
-            ):
-                delimiters_to_try.append(exotic)
-        except csv.Error:
-            pass
-
-        best_df: pd.DataFrame | None = None
-        best_cols = 0
-        max_row_count = 0
-        saw_wider_inconsistent = False
-        saw_unclosed_quote = False
-        for delim in delimiters_to_try:
-            if _has_unclosed_csv_quote(text, delim):
-                saw_unclosed_quote = True
-                continue
-            try:
-                # newline="": a single CR ends a line too. Blank lines are no rows,
-                # as in the preview.
-                reader = csv.reader(
-                    StringIO(text, newline=""),
-                    delimiter=delim,
-                    quotechar='"',
-                    strict=True,
-                )
-                rows = list(itertools.islice(filter(None, reader), MAX_IMPORT_ROWS + 2))
-            except (csv.Error, ValueError):
-                # ValueError: csv.reader rejects the delimiter char itself
-                # (e.g. a quote or newline) — skip it, never abort the whole
-                # candidate parse.
-                continue
-            if len(rows) > MAX_IMPORT_ROWS + 1:
-                raise FileProcessingError(
-                    f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
-                    "Split the file into smaller imports."
-                )
-            max_row_count = max(max_row_count, len(rows))
-            if not rows or len(rows) < 2:
-                continue
-            header = rows[0]
-            expected_cols = len(header)
-            if any(len(r) != expected_cols for r in rows[1:]):
-                # Flag only when the delimiter actually appears in the *data*
-                # (some mismatching row splits into >1 column). A header-only
-                # split — e.g. a single-column file whose header contains an
-                # unquoted comma ("first,second\nhello\nworld") — is
-                # single-column intent, not a ragged multi-column file, and
-                # must keep parsing as one column (dev parity).
-                if expected_cols > 1 and any(len(r) > 1 for r in rows[1:]):
-                    saw_wider_inconsistent = True
-                continue
-            if expected_cols <= best_cols:
-                continue
-            header = FileProcessor._deduplicate_columns(header)
-            df = pd.DataFrame(rows[1:], columns=header)
-            df.reset_index(drop=True, inplace=True)
-            best_df = df
-            best_cols = expected_cols
-
-        if saw_unclosed_quote and (best_df is None or best_cols <= 1):
-            raise FileProcessingError("Malformed CSV: unclosed quote detected.")
-
-        return best_df, best_cols, max_row_count, saw_wider_inconsistent
-
-    @staticmethod
     def _read_csv_file(file_obj: Any) -> pd.DataFrame:
-        fallback_delimiters = [",", "\t", ";", "|"]
-
-        raw_data = file_obj.read()
-        if isinstance(raw_data, bytes):
-            try:
-                raw_data = csv_text(raw_data)
-            except CsvTextError as exc:
-                raise FileProcessingError(str(exc)) from exc
-        elif isinstance(raw_data, str) and raw_data.startswith("\ufeff"):
-            raw_data = raw_data.lstrip("\ufeff")
-
-        if "\x00" in raw_data:
-            raise FileProcessingError("File contains invalid NUL (\\x00) characters.")
-        if not raw_data.strip():
-            raise FileProcessingError("The file contains no data")
-
-        candidates = [raw_data]
-        normalized = FileProcessor._normalize_smart_quotes(raw_data)
-        if normalized != raw_data:
-            candidates.append(normalized)
-
-        best_df: pd.DataFrame | None = None
-        best_cols = 0
-        max_row_count = 0
-        saw_wider_inconsistent = False
-        for candidate in candidates:
-            df, cols, rows_seen, saw_wider = FileProcessor._try_parse_csv_text(
-                candidate, fallback_delimiters
+        raw = file_obj.read()
+        try:
+            header, *rows = csv_rows(
+                csv_text(raw.encode() if isinstance(raw, str) else raw)
             )
-            if df is not None and cols > best_cols:
-                best_df = df
-                best_cols = cols
-            max_row_count = max(max_row_count, rows_seen)
-            saw_wider_inconsistent = saw_wider_inconsistent or saw_wider
-
-        # A 1-column "success" on a file where some delimiter split
-        # the header into multiple columns is almost certainly a
-        # malformed multi-column file (e.g. rows with extra/missing
-        # cells), not a genuine single-column dataset. Surface the
-        # data-quality error instead of silently importing every line
-        # as one string.
-        if best_df is not None and not (best_cols == 1 and saw_wider_inconsistent):
-            return best_df
-
-        if max_row_count == 0:
-            raise FileProcessingError("The file contains no data")
-        if max_row_count == 1:
-            raise FileProcessingError(
-                "The file contains only a header row with no data."
-            )
-        raise FileProcessingError(
-            "Unable to detect delimiter correctly; rows have inconsistent column counts."
-        )
+        except CsvTextError as exc:
+            raise FileProcessingError(str(exc)) from exc
+        return pd.DataFrame(rows, columns=FileProcessor._deduplicate_columns(header))
 
     @staticmethod
     def _read_excel_file(file_obj: Any, extension: str) -> pd.DataFrame:

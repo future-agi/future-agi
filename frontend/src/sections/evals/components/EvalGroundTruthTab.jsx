@@ -161,7 +161,7 @@ const shallowEqual = (a, b) => {
 // A CSV as the dataset import reads it: the same encodings, separators and
 // refusals. Throws an Error whose message is for the user.
 const readCsvRows = async (file) => {
-  const { columns, records, problem, errors, total } = parseImport(
+  const { columns, records, problem, errors, warning } = parseImport(
     await readCsvFile(file),
     "csv",
     { rejectMalformedCsv: true, renameRepeated: true },
@@ -172,11 +172,7 @@ const readCsvRows = async (file) => {
         ? `${problem} Line ${errors[0].line}: ${errors[0].message}.`
         : problem,
     );
-  if (!total)
-    throw new CsvTextError(
-      "The file has no rows. Add a header line and at least one row.",
-    );
-  return { columns, rows: records };
+  return { columns, rows: records, warning };
 };
 const csvProblem = (error) =>
   error instanceof CsvTextError ? error.message : UNREADABLE_FILE;
@@ -231,6 +227,7 @@ export const UploadDrawer = ({
   const [parsedColumns, setParsedColumns] = useState([]);
   const [dropError, setDropError] = useState("");
   const [fileError, setFileError] = useState("");
+  const [fileWarning, setFileWarning] = useState("");
   // The file whose preview read may still update state; a later drop,
   // removal or reset makes an in-flight read stale.
   const previewFile = useRef(null);
@@ -287,6 +284,7 @@ export const UploadDrawer = ({
     setParsedColumns([]);
     setDropError("");
     setFileError("");
+    setFileWarning("");
     previewFile.current = null;
     setDatasetSearch("");
     setSelectedDataset(null);
@@ -312,6 +310,7 @@ export const UploadDrawer = ({
     previewFile.current = f;
     setDropError("");
     setFileError("");
+    setFileWarning("");
     setParsedColumns([]);
     setFile(f);
     setName(f.name.replace(/\.(csv|xlsx?|json)$/i, ""));
@@ -319,8 +318,10 @@ export const UploadDrawer = ({
 
     if (f.name.toLowerCase().endsWith(".csv")) {
       readCsvRows(f)
-        .then(({ columns }) => {
-          if (previewFile.current === f) setParsedColumns(columns);
+        .then(({ columns, warning }) => {
+          if (previewFile.current !== f) return;
+          setParsedColumns(columns);
+          setFileWarning(warning ?? "");
         })
         .catch((error) => {
           if (previewFile.current === f) setFileError(csvProblem(error));
@@ -1032,6 +1033,7 @@ export const UploadDrawer = ({
                     setStep(0);
                     setParsedColumns([]);
                     setFileError("");
+                    setFileWarning("");
                   }}
                 >
                   <Iconify icon="solar:close-linear" width={14} />
@@ -1046,6 +1048,9 @@ export const UploadDrawer = ({
               >
                 {fileError}
               </Typography>
+            )}
+            {step === 1 && fileWarning && (
+              <Alert severity="warning">{fileWarning}</Alert>
             )}
 
             {step === 3 && selectedDataset && (

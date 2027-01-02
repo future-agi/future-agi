@@ -235,6 +235,45 @@ describe("Ground Truth upload feedback", () => {
     },
   );
 
+  it("says which names of repeated columns it changes, and uploads them so", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([
+      new File(["input,note,note\nhi,a,b\n"], "answers.csv", {
+        type: "text/csv",
+      }),
+    ]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'The repeated ones are imported as "note_1".',
+    );
+    const upload = screen.getByRole("button", { name: "Upload" });
+    expect(upload).toBeEnabled();
+    fireEvent.click(upload);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["input", "note", "note_1"],
+      data: [{ input: "hi", note: "a", note_1: "b" }],
+    });
+  });
+
+  it("refuses a CSV over the row limit before it is sent", async () => {
+    renderDrawer();
+
+    drop([
+      new File(["input\n" + "hi\n".repeat(100_001)], "answers.csv", {
+        type: "text/csv",
+      }),
+    ]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "File import exceeds 100,000 rows.",
+    );
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it("says a dropped JSON file is not valid JSON and keeps Upload disabled", async () => {
     renderDrawer();
 

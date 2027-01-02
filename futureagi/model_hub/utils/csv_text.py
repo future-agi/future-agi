@@ -1,115 +1,194 @@
-"""The text of an uploaded CSV file."""
+"""The text and the rows of an uploaded CSV file.
+
+The browser shows a file before it is uploaded, by the same rules: csvText.js in
+frontend/src/sections/develop/AddDatasetDrawer. Change both together.
+"""
 
 import codecs
+import csv
 import re
+from io import StringIO
+from itertools import islice
 
+from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
+
+LINE_END = re.compile(r"\r\n|\r|\n")
 _BYTE_ORDER_MARKS = {
     codecs.BOM_UTF8: "utf-8",
     codecs.BOM_UTF16_LE: "utf-16-le",
     codecs.BOM_UTF16_BE: "utf-16-be",
 }
-LINE_END = re.compile(r"\r\n|\r|\n")
+_REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
+_SEPARATORS = ",;\t|"
 _SAVE_AGAIN = (
     'Save the file again as UTF-8 (in Excel: "CSV UTF-8") and upload it again.'
 )
-
-# What tells that a text was no Windows-1252. Each of these is something that no text in
-# a western language has. ``NOT_WINDOWS_1252`` in the csvText.js of the frontend is the
-# same list.
-_UPPER, _LOWER = "A-ZÀ-ÖØ-Þ", "a-zà-öø-ÿ"
-_LETTER = f"{_UPPER}{_LOWER}ß"
-# The signs of Windows-1252 that UTF-8 uses behind the first byte of a character: those
-# that can stand behind a letter, as in "é »", "ß“" and "É™", and those that never do.
-_CLOSING = "\u00a0\u00ad…‘’“”•–—™›«»©®°²³¹´·"
-_STRANGE = "€‚ƒ„†‡ˆ‰Š‹ŒŽ˜šœžŸ¡¢£¤¥¦§¨ª¬¯±µ¶¸º¼½¾¿"
-_ANY = _CLOSING + _STRANGE
-_NOT_WINDOWS_1252 = re.compile(
-    "|".join(
-        (
-            # Characters of two bytes: "MÃ¼ller", "20Â°", "bÄ™dzie", "Ð¿".
-            f"[Â-ÖØ-Û][{_STRANGE}]",
-            "×[€‚ƒ„†‡ˆ‰Š‹ŒŽ˜šœžŸ¡¢£¤¥¦§¨ª¬¯±µ¶¸º¿]",
-            f"[{_LOWER}][Â-ÖØ-Û][{_ANY}]",
-            f"[Â-ÖØ-Û][“”•™›»©®°][{_LETTER}]",
-            # "Ã" is a letter of Portuguese in capitals, "AMANHÃ", and "Â" begins a
-            # word or stands inside of one. Anywhere else they are half a character.
-            f"(?:^|[^{_UPPER}])Ã|Ã[{_LOWER}ß‘“•–™›«©®°²³¹´·\u00ad]",
-            f"Ã[\u00a0…’”»—][{_LETTER}]",
-            f"Â[{_ANY}]|(?:^|[^{_UPPER}])Â(?:[^{_LETTER}]|$)|[{_LETTER}]Â[a-z]",
-            # Of three and four bytes: "â€œ", "â‚¬", "æ±äº¬", "ðŸ™‚", and a mark.
-            f"[à-ï](?:[{_STRANGE}][{_ANY}]|[{_ANY}][{_STRANGE}])|â[€‚„†‡]|ðŸ|ï»¿",
-            # A sign inside of a word: the rest of a character, or the encoding of a
-            # Mac, of DOS or of Poland, "MŸller", "M„rz", "by³a", "£ódŸ".
-            "[A-Za-z][¼½¾¶¸¨¯ˆ‰˜ƒ‡‹ŠŸŽ„‚][a-z]",
-            f"[{_LOWER}][¹³][{_LOWER}¿]|£[à-öø-ÿ]",
-        )
-    )
-)
-# Words without one plain letter. A few can be a test of umlauts, many are Russian or Greek.
-_WORD_OF_ACCENTS = re.compile(f"(?:^|[^{_LETTER}])[À-ÖØ-öø-ÿ]{{3,}}(?=[^{_LETTER}]|$)")
-_MANY_WORDS = 10
-# Characters of UTF-8 that hardly any text has and that are two or three signs of
-# Windows-1252 each, as the two of "ß“".
-_RARE = re.compile(
-    "[\u0180-\u02af\u0300-\u036f\u0460-\u05cf\u0600-\u061f\u064b-\u08ff]"
-)
+_CORRECT = "Correct the file and upload it again; no rows will be imported."
 
 
 class CsvTextError(ValueError):
-    """The file cannot be read as text; the message is safe to show."""
+    """The file cannot be read; the message is safe to show."""
+
+
+def _line_after(before: str) -> int:
+    return len(LINE_END.findall(before)) + 1
 
 
 def _unreadable(before: str) -> CsvTextError:
-    line = len(LINE_END.findall(before)) + 1
     return CsvTextError(
-        f"Line {line} of the file has a character that can't be read. {_SAVE_AGAIN}"
+        f"Line {_line_after(before)} of the file has a character that can't be read. "
+        f"{_SAVE_AGAIN}"
     )
 
 
-def _is_windows_1252(text: str) -> bool:
-    return not (
-        _NOT_WINDOWS_1252.search(text)
-        or len(_WORD_OF_ACCENTS.findall(text)) >= _MANY_WORDS
-    )
+def _is_damaged_utf8(data: bytes) -> bool:
+    """Whether ``data`` has at least as many whole characters of UTF-8 as broken ones.
+
+    Only characters beyond ASCII count. One that was cut counts once.
+    """
+    text = data.decode("utf-8", errors="replace")
+    broken = text.count(_REPLACEMENT) - data.count(_REPLACEMENT.encode())
+    beyond_ascii = len(text) - len(text.encode("ascii", errors="ignore"))
+    return beyond_ascii - broken >= broken
 
 
-def _decoded(data: bytes) -> str:
+def csv_text(data: bytes) -> str:
+    """The text of ``data``, without byte order marks in front.
+
+    1. A byte order mark decides.
+    2. What is valid UTF-8 is UTF-8.
+    3. A damaged UTF-8 file is refused: nothing is replaced.
+    4. Anything else is Windows-1252, in which Excel saves a CSV in western countries.
+    """
     mark = next((mark for mark in _BYTE_ORDER_MARKS if data.startswith(mark)), b"")
     encoding = _BYTE_ORDER_MARKS.get(mark, "utf-8")
     try:
         text = data[len(mark) :].decode(encoding)
     except UnicodeDecodeError as exc:
-        if mark:
+        if mark or _is_damaged_utf8(data):
             raise _unreadable(exc.object[: exc.start].decode(encoding)) from exc
-        other = data.decode("cp1252", errors="replace")
-        if not _is_windows_1252(other):
-            raise _unreadable(exc.object[: exc.start].decode(encoding)) from exc
-        unknown = other.find("\N{REPLACEMENT CHARACTER}")
+        text = data.decode("cp1252", errors="replace")
+        # Five bytes have no meaning in Windows-1252.
+        unknown = text.find(_REPLACEMENT)
         if unknown >= 0:
-            raise _unreadable(other[:unknown]) from exc
-        return other
-    if not mark and _RARE.search(text):
-        # Every byte fits UTF-8, and yet "Maß 1" can be the better reading.
-        other = data.decode("cp1252", errors="replace")
-        if "\N{REPLACEMENT CHARACTER}" not in other and _is_windows_1252(other):
-            return other
-    return text
-
-
-def csv_text(data: bytes) -> str:
-    """The text of ``data``, without its byte order mark, or marks.
-
-    Read by its byte order mark, else as UTF-8, else as Windows-1252, in which Excel
-    saves a CSV in western countries. Where neither is without doubt, the file is
-    refused: nothing is replaced and nothing is guessed. ``csvText`` in frontend/src/
-    sections/develop/AddDatasetDrawer/csvText.js reads the preview by the same rules.
-    """
-    text = _decoded(data).lstrip("\ufeff")
-    at = text.find("\x00")
-    if at >= 0:
-        line = len(LINE_END.findall(text[:at])) + 1
+            raise _unreadable(text[:unknown]) from exc
+    text = text.lstrip("\ufeff")
+    nul = text.find("\x00")
+    if nul >= 0:
         raise CsvTextError(
-            f"Line {line} of the file has an empty (NUL) character, as in a file in "
-            f"UTF-16 without a byte order mark. {_SAVE_AGAIN}"
+            f"Line {_line_after(text[:nul])} of the file has an empty (NUL) character, "
+            f"as in a file in UTF-16 without a byte order mark. {_SAVE_AGAIN}"
         )
     return text
+
+
+def _quote_end(text: str, start: int) -> int:
+    """Where the quote that opens at ``start`` closes, or -1."""
+    end = text.find('"', start + 1)
+    while end >= 0 and text.startswith('"', end + 1):
+        end = text.find('"', end + 2)
+    return end
+
+
+def _separator(text: str) -> str:
+    """The separator that stands in the header most often, outside of quotes.
+
+    A comma where two stand there equally often, or none.
+    """
+    counts = dict.fromkeys(_SEPARATORS, 0)
+    at, opens, begun = 0, True, False
+    while at < len(text):
+        sign = text[at]
+        if sign in "\r\n":
+            if begun:
+                break
+        elif sign == '"' and opens:
+            at = _quote_end(text, at)
+            if at < 0:
+                break
+            opens, begun = False, True
+        else:
+            opens, begun = sign in counts, True
+            if opens:
+                counts[sign] += 1
+        at += 1
+    most = [sign for sign in counts if counts[sign] == max(counts.values())]
+    return most[0] if len(most) == 1 else ","
+
+
+def _open_quote_line(text: str, line: int, separator: str) -> int:
+    """The line of the quote that is never closed, in the record that begins at ``line``."""
+    at = 0
+    if line > 1:
+        at = next(islice(LINE_END.finditer(text), line - 2, None)).end()
+    opens = True
+    while at < len(text):
+        if text[at] == '"' and opens:
+            end = _quote_end(text, at)
+            if end < 0:
+                break
+            at, opens = end, False
+        else:
+            opens = text[at] == separator
+        at += 1
+    return _line_after(text[:at])
+
+
+def _rows(text: str) -> list[list[str]]:
+    separator = _separator(text)
+    # A cell can be as long as the file. The default refuses more than 128 KB.
+    csv.field_size_limit(max(csv.field_size_limit(), len(text)))
+    # newline="": a single CR ends a line too.
+    reader = csv.reader(StringIO(text, newline=""), delimiter=separator, strict=True)
+    rows: list[list[str]] = []
+    line = 1
+    try:
+        for row in reader:
+            if row:  # A blank line is no row.
+                if len(rows) > MAX_IMPORT_ROWS:
+                    raise CsvTextError(
+                        f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                        "Split the file into smaller imports."
+                    )
+                if rows and len(row) != len(rows[0]):
+                    raise CsvTextError(
+                        f"CSV rows have inconsistent column counts. {_CORRECT} "
+                        f"Line {line}: Expected {len(rows[0])} values, found {len(row)}."
+                    )
+                rows.append(row)
+            line = reader.line_num + 1
+    except csv.Error as exc:
+        if "unexpected end of data" in str(exc):
+            line = _open_quote_line(text, line, separator)
+            raise CsvTextError(
+                f"The CSV has a quote that is never closed. {_CORRECT} "
+                f"Line {line}: This quote is never closed."
+            ) from exc
+        raise CsvTextError(
+            f"The CSV has text after a closing quote. {_CORRECT} "
+            f"Line {reader.line_num}: Text after a closing quote."
+        ) from exc
+    return rows
+
+
+def csv_rows(text: str) -> list[list[str]]:
+    """The header and the rows of ``text``, each with as many values as the header.
+
+    Curly quotes are read as text. Only where that gives no table are they read as the
+    quotes around a cell.
+    """
+    try:
+        rows = _rows(text)
+    except CsvTextError as problem:
+        straight = re.sub("[“”„‟]", '"', text)
+        if straight == text:
+            raise
+        try:
+            rows = _rows(straight)
+        except CsvTextError:
+            raise problem from None
+    if not rows:
+        raise CsvTextError("The file contains no data")
+    if len(rows) == 1:
+        raise CsvTextError("The file contains only a header row with no data.")
+    return rows
