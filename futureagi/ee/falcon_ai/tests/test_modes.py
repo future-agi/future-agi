@@ -89,6 +89,15 @@ def test_general_mode_keeps_every_tool_and_those_of_the_skill():
     assert "web_search" in names
 
 
+@pytest.mark.parametrize("mode", sorted(MODES))
+def test_every_mode_can_search_the_docs_and_read_what_it_found(mode):
+    tools = load_tools_for_mode(mode)
+    offered = filter_tools_for_message(tools, "delete rows of a dataset", max_tools=40)
+
+    assert {"search_docs", "get_docs_page"} <= _names(tools)
+    assert {"search_docs", "get_docs_page"} <= _names(offered)
+
+
 @pytest.mark.parametrize("mode", ["general", "tracing", "evaluations"])
 def test_eval_tasks_alert_rules_and_error_issues_can_be_changed(mode):
     assert {

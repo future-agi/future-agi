@@ -215,6 +215,9 @@ frontend. A component's extraEnv wins over all of it. */}}
 {{- if has $kind (list "python" "serving") -}}
 {{- $_ := set $out "LITELLM_LOCAL_MODEL_COST_MAP" "True" -}}
 {{- end -}}
+{{- if eq $kind "python" -}}
+{{- $_ := set $out "FUTURE_AGI_PUBLIC_DOCS_DISABLED" "true" -}}
+{{- end -}}
 {{- if eq $kind "serving" -}}
 {{- $_ := set $out "HF_HUB_OFFLINE" "1" -}}
 {{- $_ := set $out "TRANSFORMERS_OFFLINE" "1" -}}

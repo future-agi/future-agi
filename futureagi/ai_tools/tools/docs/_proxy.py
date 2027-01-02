@@ -3,10 +3,15 @@
 Uses a session pool to amortize the MCP initialize handshake across calls.
 Each session is a lightweight string ID — the pool just avoids re-initializing
 on every single tool call while staying safe for concurrent use.
+
+An install has this server only when DOCS_AGENT_URL names it. Without it the
+docs tools use the public list of pages (``_public_docs``). With it they use the
+server alone, and a failure of the server is told as one.
 """
 
 import json
 import os
+import time
 from collections import deque
 
 import httpx
@@ -14,8 +19,11 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-DOCS_AGENT_URL = os.environ.get("DOCS_AGENT_URL", "http://docs-agent:3002/mcp")
+DOCS_AGENT_URL = os.environ.get("DOCS_AGENT_URL", "").strip()
 DOCS_AGENT_API_KEY = os.environ.get("DOCS_AGENT_API_KEY", "")
+# As long as Falcon waits for a tool.
+CALL_SECONDS = 30.0
+MAX_REPLY_BYTES = 4 * 1024 * 1024
 
 
 class MCPSessionPool:
@@ -56,11 +64,37 @@ def _headers(session_id=None):
     return h
 
 
-def _initialize(client):
+def _post(client, deadline, message, session_id=None):
+    """Send one message. The reply is read within the limits of the call.
+
+    The timeout of the client holds for one read. A server that only keeps the
+    connection alive would never run into it.
+    """
+    with client.stream(
+        "POST", DOCS_AGENT_URL, json=message, headers=_headers(session_id)
+    ) as resp:
+        body = bytearray()
+        for chunk in resp.iter_bytes():
+            body += chunk
+            if len(body) > MAX_REPLY_BYTES:
+                raise ValueError(f"The reply is over {MAX_REPLY_BYTES} bytes.")
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("The time for this call is over.")
+        kept = ("content-type", "mcp-session-id")
+        return httpx.Response(
+            resp.status_code,
+            headers={name: resp.headers[name] for name in kept if name in resp.headers},
+            content=bytes(body),
+            request=resp.request,
+        )
+
+
+def _initialize(client, deadline):
     """Create a new MCP session. Returns session ID."""
-    resp = client.post(
-        DOCS_AGENT_URL,
-        json={
+    resp = _post(
+        client,
+        deadline,
+        {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
@@ -70,16 +104,13 @@ def _initialize(client):
                 "clientInfo": {"name": "falcon-ai", "version": "1.0.0"},
             },
         },
-        headers=_headers(),
     )
     resp.raise_for_status()
     sid = resp.headers.get("mcp-session-id", "")
 
     # Send initialized notification
-    client.post(
-        DOCS_AGENT_URL,
-        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-        headers=_headers(sid),
+    _post(
+        client, deadline, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid
     )
     return sid
 
@@ -88,12 +119,16 @@ class DocsAgentToolError(Exception):
     """The docs agent replied, but reported the tool call as failed."""
 
 
+class DocsAgentFault(Exception):
+    """The docs agent could not be used. The message is fit to be shown."""
+
+
 def _text_of(result):
     return "\n".join(
         b["text"]
         for b in result.get("content", [])
         if isinstance(b, dict) and b.get("type") == "text"
-    )
+    ).strip()
 
 
 def _checked_result(data):
@@ -115,8 +150,8 @@ def _checked_result(data):
 def _parse_response(resp):
     """Extract text content from an MCP response (JSON or SSE).
 
-    Raises DocsAgentToolError when the reply is a JSON-RPC error or an MCP
-    tool result with ``isError`` set.
+    Raises DocsAgentToolError when the reply is a JSON-RPC error, an MCP
+    tool result with ``isError`` set, or a result without any text.
     """
     content_type = resp.headers.get("content-type", "")
 
@@ -131,10 +166,23 @@ def _parse_response(resp):
                 text = _text_of(_checked_result(data))
                 if text:
                     return text
-        return None
+    elif text := _text_of(_checked_result(resp.json())):
+        return text
+    raise DocsAgentToolError("Documentation service sent an empty reply.")
 
-    result = _checked_result(resp.json())
-    return _text_of(result) or json.dumps(result)
+
+def _fault(error: Exception) -> DocsAgentFault:
+    if isinstance(error, httpx.HTTPStatusError):
+        what = f"answered with HTTP {error.response.status_code}"
+    elif isinstance(error, httpx.ConnectError | httpx.ConnectTimeout):
+        what = "could not be reached"
+    elif isinstance(error, httpx.TimeoutException):
+        what = "did not answer in time"
+    elif isinstance(error, httpx.TransportError):
+        what = "broke off the connection"
+    else:
+        what = "sent a reply that could not be read"
+    return DocsAgentFault(f"the documentation service {what}")
 
 
 def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
@@ -142,41 +190,35 @@ def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
 
     Acquires a session from the pool (or creates one), makes the call,
     and returns the session to the pool for reuse.
+
+    Returns None only when this install has no docs agent. Everything that goes
+    wrong is raised: DocsAgentToolError when the tool failed, DocsAgentFault when
+    the server did.
     """
+    if not DOCS_AGENT_URL:
+        return None
     session_id = _pool.acquire()
+    deadline = time.monotonic() + CALL_SECONDS
+    call = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments},
+    }
 
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=CALL_SECONDS) as client:
             # Initialize if no pooled session available
             if not session_id:
-                session_id = _initialize(client)
+                session_id = _initialize(client, deadline)
 
-            resp = client.post(
-                DOCS_AGENT_URL,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {"name": tool_name, "arguments": arguments},
-                },
-                headers=_headers(session_id),
-            )
+            resp = _post(client, deadline, call, session_id)
 
-            # Session expired — discard, create fresh, retry
-            if resp.status_code == 400:
+            # Session expired or unknown after a restart: create fresh, retry
+            if resp.status_code in (400, 404):
                 _pool.discard(session_id)
-                session_id = _initialize(client)
-
-                resp = client.post(
-                    DOCS_AGENT_URL,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 2,
-                        "method": "tools/call",
-                        "params": {"name": tool_name, "arguments": arguments},
-                    },
-                    headers=_headers(session_id),
-                )
+                session_id = _initialize(client, deadline)
+                resp = _post(client, deadline, call, session_id)
 
             resp.raise_for_status()
             result = _parse_response(resp)
@@ -190,11 +232,8 @@ def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
         # report the upstream message as an error instead of "unavailable".
         _pool.release(session_id)
         raise
-    except httpx.ConnectError:
-        logger.warning("docs_agent_unavailable", url=DOCS_AGENT_URL)
-        return None
     except Exception as e:
-        logger.error("docs_agent_call_failed", error=str(e))
+        logger.error("docs_agent_call_failed", url=DOCS_AGENT_URL, error=str(e))
         # Don't return broken session to pool
         _pool.discard(session_id)
-        return None
+        raise _fault(e) from e

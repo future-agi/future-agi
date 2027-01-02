@@ -5,6 +5,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 from ai_tools.tools.docs._proxy import call_docs_agent
+from ai_tools.tools.docs._public_docs import DOCS_HOST, read_public_page
 
 logger = structlog.get_logger(__name__)
 
@@ -36,21 +37,14 @@ class GetPageTool(BaseTool):
                 {"path": params.path},
             )
             if result is None:
-                return ToolResult(
-                    content=(
-                        "Documentation service is currently unavailable. "
-                        "Please try again later or visit https://docs.futureagi.com"
-                    ),
-                    is_error=True,
-                    error_code="SERVICE_UNAVAILABLE",
-                )
+                return read_public_page(params.path)
             return ToolResult(content=result, data={"source": "docs-agent"})
         except Exception as e:
             logger.error("get_docs_page_error", error=str(e))
             return ToolResult(
                 content=(
                     f"Failed to fetch documentation page: {e}. "
-                    "Visit https://docs.futureagi.com for help."
+                    f"Visit {DOCS_HOST} for help."
                 ),
                 is_error=True,
             )

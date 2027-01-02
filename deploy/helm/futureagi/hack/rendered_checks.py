@@ -1338,6 +1338,7 @@ OPT_IN_VARS = PROXY_VARS + (
     "FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED",
     "FUTURE_AGI_LICENSE_URL",
     "LITELLM_LOCAL_MODEL_COST_MAP",
+    "FUTURE_AGI_PUBLIC_DOCS_DISABLED",
     "HF_HUB_OFFLINE",
     "TRANSFORMERS_OFFLINE",
     "FAGI_ADMIN_EMAIL",
@@ -1608,6 +1609,7 @@ def check_airgap(docs: list[dict]) -> list[str]:
                     ("FUTURE_AGI_TELEMETRY_DISABLED", "true"),
                     ("FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED", "true"),
                     ("LITELLM_LOCAL_MODEL_COST_MAP", "True"),
+                    ("FUTURE_AGI_PUBLIC_DOCS_DISABLED", "true"),
                 ):
                     if values.get(var) != value:
                         failed.append(f"{where}: {var} is {values.get(var)!r}")

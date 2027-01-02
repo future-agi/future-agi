@@ -53,6 +53,7 @@ def docs_agent(monkeypatch):
         lambda **kwargs: real_client(transport=transport, **kwargs),
     )
     monkeypatch.setattr(_proxy, "_pool", _proxy.MCPSessionPool())
+    monkeypatch.setattr(_proxy, "DOCS_AGENT_URL", "http://docs-agent:3002/mcp")
 
     def set_reply(response):
         reply["response"] = response

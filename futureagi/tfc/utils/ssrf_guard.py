@@ -255,16 +255,20 @@ def _validated_ips(
 
 class CheckedAddress(str):
     """An address to dial first; ``addresses`` holds every checked answer, so a
-    caller whose TCP connection fails can dial the next without a new lookup."""
+    caller whose TCP connection fails can dial the next without a new lookup.
+    ``resolver_order`` holds the same addresses in the order of the answer."""
 
     addresses: tuple[str, ...] = ()
+    resolver_order: tuple[str, ...] = ()
 
 
-def checked_addresses(address: str) -> tuple[str, ...]:
+def checked_addresses(address: str, resolver_order: bool = False) -> tuple[str, ...]:
     """Every checked address to try for ``address``, in dialling order."""
-    if isinstance(address, CheckedAddress) and address.addresses:
-        return address.addresses
-    return (address,)
+    if not isinstance(address, CheckedAddress):
+        return (address,)
+    if resolver_order and address.resolver_order:
+        return address.resolver_order
+    return address.addresses or (address,)
 
 
 def _resolve_pinned_ip(
@@ -281,11 +285,11 @@ def _resolve_pinned_ip(
         raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-    resolved_ips = _validated_ips(
-        host, (str(info[4][0]) for info in infos), allow_private, refused
-    )
+    answer = [str(info[4][0]) for info in infos]
+    resolved_ips = _validated_ips(host, answer, allow_private, refused)
     pinned = CheckedAddress(resolved_ips[0])
     pinned.addresses = tuple(resolved_ips)
+    pinned.resolver_order = tuple(dict.fromkeys(answer))
     return pinned
 
 
@@ -746,6 +750,7 @@ def safe_fetch(
     refuse_address: Callable[[str, int], bool] | None = None,
     truncate_at_max_bytes: bool = False,
     read_error_body_max_bytes: int = 0,
+    resolver_order: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -761,6 +766,10 @@ def safe_fetch(
     A port that is not one (0, above 65535, not a number) is refused.
     `refuse_address(address, port)` refuses a hop when it is true for any
     address the host resolves to, on the port the hop connects to.
+    `resolver_order`, with a deadline, tries the checked addresses in the order
+    of the resolver, which puts those this machine has a route to first. Without
+    it they are tried sorted, so a site with many IPv6 addresses can be out of
+    reach for a server that has only IPv4.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -861,7 +870,7 @@ def safe_fetch(
         candidates = (
             (pinned_ip,)
             if deadline is None
-            else checked_addresses(pinned_ip)[:MAX_CONNECT_CANDIDATES]
+            else checked_addresses(pinned_ip, resolver_order)[:MAX_CONNECT_CANDIDATES]
         )
         open_pools = [
             partial(

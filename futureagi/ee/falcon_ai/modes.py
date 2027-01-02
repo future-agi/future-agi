@@ -12,7 +12,9 @@ CORE_TOOLS = [
     "search",
     "read_schema",
     "read_taxonomy",
+    # A search finds pages, and the answer is in the page.
     "search_docs",
+    "get_docs_page",
 ]
 
 # Common tools included in every mode — cross-cutting capabilities
@@ -265,6 +267,7 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
         "get_usage_overview",
         "list_dashboard_metrics",
         "search_docs",
+        "get_docs_page",
         "ask_docs",
         "list_agents",
         "list_annotation_queues",

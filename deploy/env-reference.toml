@@ -3693,6 +3693,18 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     text = "`True` uses litellm's bundled model price list instead of downloading it. Helm: on with `global.airgap`."
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_PUBLIC_DOCS_DISABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` stops Falcon AI from reading `https://docs.futureagi.com` when it looks something up in the documentation. Otherwise the server downloads that site's list of pages, searches it itself and downloads the pages it needs; the question is not sent. Links that a user pastes into a chat are still opened. Helm: on with `global.airgap`. With the production overlay, set it for `backend` in `deploy/docker-compose.override.yml` ([which file a key goes in](/docs/self-hosting/production/checklist#which-file-a-key-goes-in))."
+
+    [[part.section.row]]
+    keys = ["DOCS_AGENT_URL", "DOCS_AGENT_API_KEY"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Address and key of a documentation service of your own. When the address is set, Falcon AI sends documentation questions to this service only, and tells when it fails. With the production overlay, set both for `backend` in `deploy/docker-compose.override.yml` ([which file a key goes in](/docs/self-hosting/production/checklist#which-file-a-key-goes-in))."
+
+    [[part.section.row]]
     keys = ["HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"]
     default = "unset"
     setups = ["S", "D", "H"]

@@ -119,6 +119,41 @@ def test_safe_fetch_dials_at_most_four_checked_addresses(monkeypatch):
     assert dialled == sorted(addresses)[:4]
 
 
+def test_the_order_of_the_resolver_is_kept_only_when_asked_for(monkeypatch):
+    # Four IPv4 and eight IPv6 addresses. Sorted, the IPv6 ones come first, and
+    # no address that an IPv4-only server can reach is among the first four.
+    v4 = [f"93.184.216.{n}" for n in (34, 31, 33, 32)]
+    v6 = [f"2606:2800:220:1::{n}" for n in range(1, 9)]
+    monkeypatch.setattr(
+        ssrf_guard.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(0, 1, 6, "", (ip, 0)) for ip in [*v4, *v4[:1], *v6]],
+    )
+    dialled = _refuse_every_dial(monkeypatch)
+    url = "https://public.example/page"
+
+    with pytest.raises(ValueError, match="Cannot access URL"):
+        safe_fetch(url, method="GET", total_timeout=15, resolver_order=True)
+    assert dialled == v4
+
+    dialled.clear()
+    with pytest.raises(ValueError, match="Cannot access URL"):
+        safe_fetch(url, method="GET", total_timeout=15)
+    assert dialled == sorted(v6)[:4]
+
+
+def test_a_single_address_is_still_the_first_when_sorted(monkeypatch):
+    # Webhooks and custom model addresses connect to this one alone.
+    answer = ["93.184.216.35", "93.184.216.34"]
+    monkeypatch.setattr(
+        ssrf_guard.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(0, 1, 6, "", (ip, 0)) for ip in answer],
+    )
+
+    assert ssrf_guard._resolve_pinned_ip("public.example") == "93.184.216.34"
+
+
 def test_safe_fetch_without_a_deadline_does_not_fall_back(lookups, monkeypatch):
     dialled = _refuse_every_dial(monkeypatch)
     with pytest.raises(ValueError, match="Cannot access URL"):
