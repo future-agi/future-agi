@@ -45,6 +45,9 @@ func (s *Server) EnableManaged(ms ManagedSettings) {
 	s.handlers.orgLedger = ms.Ledger
 	s.handlers.requireManagedCredits = ms.RequireCredits
 	s.handlers.managedUpstreamKeyMode = s.cfg.Managed.UpstreamKeyMode
+	if s.handlers.videoService != nil {
+		s.handlers.videoService.SetManagedCredits(ms.Ledger, ms.RequireCredits, int(math.Round(ms.MarkupPercent*100)))
+	}
 	overrides := ConvertModelOverrides(s.cfg.ModelDatabase.Overrides)
 	s.handlers.modelOverrides.Store(&overrides)
 }

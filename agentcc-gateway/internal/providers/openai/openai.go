@@ -1007,10 +1007,26 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	return result.Data, nil
 }
 
+func preSendAPIError(err error) error {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		cp := *apiErr
+		cp.ProviderRejected = true
+		return &cp
+	}
+	return err
+}
+
+func preSendInternalError(msg string) *models.APIError {
+	apiErr := models.ErrInternal(msg)
+	apiErr.ProviderRejected = true
+	return apiErr
+}
+
 // CreateImage sends an image generation request (DALL-E).
 func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*models.ImageResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, err
+		return nil, preSendAPIError(err)
 	}
 	defer p.releaseSemaphore(ctx)
 
@@ -1019,12 +1035,12 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("marshaling image request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("marshaling image request: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/images/generations"), bytes.NewReader(body))
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating image request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating image request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1061,7 +1077,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 // CreateSpeech sends a text-to-speech request and returns an audio stream.
 func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) (io.ReadCloser, string, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, "", err
+		return nil, "", preSendAPIError(err)
 	}
 	// NOTE: semaphore is released when the caller closes the returned ReadCloser.
 
@@ -1071,13 +1087,13 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
 		p.releaseSemaphore(ctx)
-		return nil, "", models.ErrInternal(fmt.Sprintf("marshaling speech request: %v", err))
+		return nil, "", preSendInternalError(fmt.Sprintf("marshaling speech request: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/audio/speech"), bytes.NewReader(body))
 	if err != nil {
 		p.releaseSemaphore(ctx)
-		return nil, "", models.ErrInternal(fmt.Sprintf("creating speech request: %v", err))
+		return nil, "", preSendInternalError(fmt.Sprintf("creating speech request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1132,7 +1148,7 @@ func (s *semaphoreReadCloser) Close() error {
 // CreateTranscription sends an audio transcription request (Whisper).
 func (p *Provider) CreateTranscription(ctx context.Context, req *models.TranscriptionRequest) (*models.TranscriptionResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, err
+		return nil, preSendAPIError(err)
 	}
 	defer p.releaseSemaphore(ctx)
 
@@ -1147,10 +1163,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	filePart, err := writer.CreateFormFile("file", fileName)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating multipart file: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating multipart file: %v", err))
 	}
 	if _, err := filePart.Write(req.FileData); err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("writing file data: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("writing file data: %v", err))
 	}
 
 	// Add model field.
@@ -1179,12 +1195,12 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if err := writer.Close(); err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("closing multipart writer: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/audio/transcriptions"), &buf)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating transcription request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating transcription request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
@@ -1223,13 +1239,13 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 // CreateResponse sends a Responses API request and returns the raw JSON response.
 func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, int, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, preSendAPIError(err)
 	}
 	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating responses request: %v", err))
+		return nil, 0, preSendInternalError(fmt.Sprintf("creating responses request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1261,14 +1277,14 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 // StreamResponse sends a streaming Responses API request and returns the SSE stream.
 func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, preSendAPIError(err)
 	}
 	// NOTE: semaphore is released when the caller closes the returned ReadCloser.
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
 		p.releaseSemaphore(ctx)
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating streaming responses request: %v", err))
+		return nil, 0, preSendInternalError(fmt.Sprintf("creating streaming responses request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1306,7 +1322,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 // CreateTranslation sends an audio translation request (Whisper — translates to English).
 func (p *Provider) CreateTranslation(ctx context.Context, req *models.TranslationRequest) (*models.TranslationResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, err
+		return nil, preSendAPIError(err)
 	}
 	defer p.releaseSemaphore(ctx)
 
@@ -1321,10 +1337,10 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	filePart, err := writer.CreateFormFile("file", fileName)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating multipart file: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating multipart file: %v", err))
 	}
 	if _, err := filePart.Write(req.FileData); err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("writing file data: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("writing file data: %v", err))
 	}
 
 	// Add model field.
@@ -1342,12 +1358,12 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 
 	if err := writer.Close(); err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("closing multipart writer: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/audio/translations"), &buf)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating translation request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating translation request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
@@ -1386,7 +1402,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 // CreateEmbedding sends an embedding request.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, err
+		return nil, preSendAPIError(err)
 	}
 	defer p.releaseSemaphore(ctx)
 
@@ -1395,12 +1411,12 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("marshaling embedding request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("marshaling embedding request: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/embeddings"), bytes.NewReader(body))
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating embedding request: %v", err))
+		return nil, preSendInternalError(fmt.Sprintf("creating embedding request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")

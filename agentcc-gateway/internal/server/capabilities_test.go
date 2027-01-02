@@ -239,17 +239,17 @@ func TestCapabilitiesManagedAllowedReadsInjectedPriced(t *testing.T) {
 	srv := newCapabilitiesTestGateway(t, orgWithBYOK(true))
 	srv.Handlers().SetInjectedDeps(InjectedDeps{Priced: func(string, string) bool { return true }})
 	m := capMatrix(t, srv, "/-/capabilities", capAdminToken)
-	// Managed traffic is served on chat and the Messages API (which reaches
-	// it through the chat path) for now.
-	if !capCell(t, m, capabilities.EndpointChat, "openrouter").ManagedAllowed {
-		t.Error("priced managed chat must be managed_allowed")
+	// Managed traffic is served on priced chat, Messages, Responses, and
+	// Embeddings routes on openrouter (images is provider_dependent on openrouter),
+	// while BYOK-only routes (assistants/vector_stores/files) remain disallowed.
+	for _, ep := range []string{capabilities.EndpointChat, capabilities.EndpointMessages, capabilities.EndpointResponses, capabilities.EndpointEmbeddings} {
+		if !capCell(t, m, ep, "openrouter").ManagedAllowed {
+			t.Errorf("%s: priced managed route must be managed_allowed", ep)
+		}
 	}
-	if !capCell(t, m, capabilities.EndpointMessages, "openrouter").ManagedAllowed {
-		t.Error("priced managed /v1/messages must be managed_allowed")
-	}
-	for _, ep := range []string{capabilities.EndpointResponses, capabilities.EndpointEmbeddings, capabilities.EndpointImages} {
+	for _, ep := range []string{capabilities.EndpointVectorStores, capabilities.EndpointAssistants, capabilities.EndpointFiles} {
 		if capCell(t, m, ep, "openrouter").ManagedAllowed {
-			t.Errorf("%s: managed_allowed while managedEndpoint refuses managed traffic there", ep)
+			t.Errorf("%s: BYOK-only route must never be managed_allowed", ep)
 		}
 	}
 	if capCell(t, m, capabilities.EndpointChat, "operator").ManagedAllowed {

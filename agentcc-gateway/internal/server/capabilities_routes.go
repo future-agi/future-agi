@@ -155,10 +155,15 @@ func (c *capabilityRoutes) inputs(ps []capabilities.Provider, audience capabilit
 // capabilityEndpointTypes maps a launch endpoint to the request endpoint type
 // its handler sets.
 var capabilityEndpointTypes = map[string]string{
-	capabilities.EndpointChat:       "chat",
-	capabilities.EndpointResponses:  "responses",
-	capabilities.EndpointMessages:   "anthropic_messages",
-	capabilities.EndpointEmbeddings: "embedding",
+	capabilities.EndpointChat:           "chat",
+	capabilities.EndpointResponses:      "responses",
+	capabilities.EndpointMessages:       "anthropic_messages",
+	capabilities.EndpointEmbeddings:     "embedding",
+	capabilities.EndpointImages:         "image",
+	capabilities.EndpointSpeech:         "speech",
+	capabilities.EndpointTranscriptions: "transcription",
+	capabilities.EndpointRerank:         "rerank",
+	capabilities.EndpointVideos:         "video",
 }
 
 // managedServes reports whether the gateway serves managed traffic on a

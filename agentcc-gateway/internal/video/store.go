@@ -40,6 +40,13 @@ type VideoListFilters struct {
 	// After is an OpenAI-style cursor: results start after this video id.
 	After string
 }
+
+// IdempotencyLookup optionally checks an existing idempotency binding without
+// reserving budgets or active slots.
+type IdempotencyLookup interface {
+	LookupIdempotency(ctx context.Context, org, op, idemKey, fingerprint string) (AcceptResult, bool, error)
+}
+
 type Store interface {
 	Create(*VideoJob) error
 	Get(string) (*VideoJob, error)

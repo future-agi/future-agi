@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	provider "github.com/futureagi/agentcc-gateway/internal/providers/video"
@@ -158,7 +159,31 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 			return e
 		}
 	}
-	j.SettledMicros = j.BillingMicros
+	settledMicros := j.BillingMicros
+	if j.ManagedBilling {
+		if ledger, _, _ := s.managedCredits(); ledger != nil {
+			holdKey := videoHoldKey(j.ID)
+			if j.BillingMicros <= 0 {
+				if _, err := ledger.Void(ctx, j.OrgID, holdKey, billing.Settlement{
+					OrgID: j.OrgID, RequestID: holdKey, Model: j.Model, Provider: j.Service, HoldMicros: j.ManagedHoldMicros,
+				}); err != nil {
+					return err
+				}
+			} else {
+				billedMicros := withMarkupMicros(j.BillingMicros, j.ManagedMarkupBps)
+				if _, err := ledger.Settle(ctx, j.OrgID, holdKey, billing.Settlement{
+					OrgID: j.OrgID, RequestID: holdKey, Model: j.Model, Provider: j.Service,
+					UpstreamMicros: j.BillingMicros, BilledMicros: billedMicros,
+					MarkupMicros: billedMicros - j.BillingMicros, MarkupBps: j.ManagedMarkupBps,
+					HoldMicros: j.ManagedHoldMicros, CostSource: string(models.CostSourceCatalog),
+				}); err != nil {
+					return err
+				}
+				settledMicros = billedMicros
+			}
+		}
+	}
+	j.SettledMicros = settledMicros
 	j.Cost = float64(j.SettledMicros) / 1e6
 	// Post plugins are observers for BYOK video. A persisted claim gives them
 	// at-most-once dispatch across process death; money is independently durable.

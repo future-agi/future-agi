@@ -3,6 +3,7 @@ package catalog
 import (
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -17,14 +18,15 @@ func (m *Model) ManagedBillable(source string) bool {
 	if m.InclusivePrice(source) != nil {
 		return true // endpoint policy still narrows the route before dispatch
 	}
-	if !m.Priced() || !supportedCard(m.Prices, m.PriceTiers, m.ExplicitlyFree(source)) {
+	mode := m.EffectiveMode()
+	if !m.Priced() || !supportedCardFor(m.Prices, m.PriceTiers, m.ExplicitlyFree(source), source, mode) {
 		return false
 	}
 	if len(m.Endpoints) == 0 {
 		return true
 	}
 	for i := range m.Endpoints {
-		if m.Endpoints[i].ManagedBillable(m.ID) {
+		if m.Endpoints[i].ManagedBillableForMode(m.ID, mode) {
 			return true
 		}
 	}
@@ -44,16 +46,51 @@ func freeOffering(source, id string) bool {
 }
 
 // ManagedBillable applies the same representation rule to a selected endpoint.
+// Dedicated per-image and per-second audio endpoints (on sources quoting
+// whole-image or per-second rates) are billable alongside standard token and
+// per-request cards; chat callers still enforce card.BillableForEndpoint at
+// route admission so chat never admits an image-only or audio-only card.
 // A free endpoint must belong to a listed free offering on its own source.
 func (e *Endpoint) ManagedBillable(model string) bool {
-	return e != nil && routerCreditRefusal(model) == "" && !e.DynamicPrice && !e.Unpriced && supportedCard(e.Prices, e.PriceTiers,
-		freeOffering(e.Source, model) && e.Prices == (Prices{}))
+	if e == nil || routerCreditRefusal(model) != "" || e.DynamicPrice || e.Unpriced {
+		return false
+	}
+	free := freeOffering(e.Source, model) && e.Prices == (Prices{})
+	card := e.Prices.Card(e.PriceTiers)
+	card.ExplicitFree = free
+	switch e.Source {
+	case SourceVercel, SourcePriceCard:
+	default:
+		card.ImagePerToken = card.Image > 0
+	}
+	return card.Billable() || card.ImageBillable() || card.AudioBillable()
 }
 
-func supportedCard(p Prices, tiers []PriceTier, free bool) bool {
+// ManagedBillableForMode applies the modality-aware representation rule to a
+// selected endpoint.
+func (e *Endpoint) ManagedBillableForMode(model string, mode modeldb.ModelMode) bool {
+	return e != nil && routerCreditRefusal(model) == "" && !e.DynamicPrice && !e.Unpriced && supportedCardFor(e.Prices, e.PriceTiers,
+		freeOffering(e.Source, model) && e.Prices == (Prices{}), e.Source, mode)
+}
+
+func supportedCardFor(p Prices, tiers []PriceTier, free bool, source string, mode modeldb.ModelMode) bool {
 	card := p.Card(tiers)
 	card.ExplicitFree = free
-	return card.Billable()
+	switch source {
+	case SourceVercel, SourcePriceCard:
+	default:
+		card.ImagePerToken = card.Image > 0
+	}
+	if card.Billable() {
+		return true
+	}
+	switch mode {
+	case modeldb.ModeImageGeneration:
+		return card.ImageBillable()
+	case modeldb.ModeAudioTranscription:
+		return card.AudioBillable()
+	}
+	return false
 }
 
 // Card preserves every supported price dimension, and the steps, for

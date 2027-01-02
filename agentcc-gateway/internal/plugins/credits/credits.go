@@ -274,7 +274,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if rc.Flags.NoSpend {
 		return pipeline.ResultContinue()
 	}
-	if p.orgLedger != nil && isManaged(rc) {
+	// Async video jobs manage their own durable hold/settlement in
+	// internal/video/lifecycle keyed by "video:<jobID>"; skip the sync hold here.
+	if p.orgLedger != nil && isManaged(rc) && rc.EndpointType != "video" {
 		if apiErr := p.reserve(ctx, rc); apiErr != nil {
 			return pipeline.ResultError(apiErr)
 		}
@@ -295,7 +297,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if !p.enabled {
 		return pipeline.ResultContinue()
 	}
-	if p.orgLedger != nil && p.finishManaged(rc) {
+	if p.orgLedger != nil && rc.EndpointType != "video" && p.finishManaged(rc) {
 		if rc.Billing.WaitsForCost {
 			withoutCost(rc)
 		}

@@ -74,7 +74,7 @@ func providerFailure(rc *models.RequestContext, err error) error {
 	if name == "" && rc != nil {
 		name = rc.Provider
 	}
-	out := attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	out := attributeProviderFailure(apiErr, publicProviderLabel(rc, name), credentialOwner(rc))
 	sayModelEnded(rc, apiErr, name, out)
 	waitForAccount(rc, out)
 	return out

@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
@@ -17,6 +18,10 @@ import (
 func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -70,7 +75,9 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -88,28 +95,17 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
-	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-			return
-		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
-		}
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
 	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, req.Model)
+	if err != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
@@ -117,9 +113,13 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
-	// The model shutdown calendar: this handler runs no eligibility,
-	// so a model the serving host shut down is refused here, before any
-	// upstream call.
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
+	}
+	// The model shutdown calendar: refuse shut-down models before any upstream call.
 	if apiErr := h.shutDownModel(orgCfg, rc.Provider, req.Model); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -132,7 +132,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support image generation", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support image generation", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -149,20 +149,35 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.ImageRequest
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, asked.Model, credentialType(rc), provider)
 		resp, notSent, err := sendWithOptions(rc, provider, models.PictureCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
-			return ip.CreateImage(ctx, &sent)
+			return ip.CreateImage(attemptCtx, &sent)
 		})
+		if err == nil && resp == nil {
+			err = models.ErrInternal("no response from provider")
+		}
 		if err != nil {
+			finish(nil, nil, err)
 			return err
 		}
+		finish(resp, nil, nil)
 		recordServedBy(rc, provider)
 		rc.ImageResponse, left = resp, notSent
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
 		// cost plugin's price (implicitAttempt) all read it.
 		rc.ResolvedModel = rc.ImageRequest.Model
+		if credentialType(rc) == models.CredentialManaged {
+			card := rc.Billing.ReservePrice
+			if card != nil && !card.ExplicitFree && card.Image == 0 && card.Request == 0 && len(resp.ReportedCostExtra()) == 0 {
+				if resp.Usage == nil || (resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0) {
+					markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+					rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
+			}
+		}
 		return nil
 	}
 

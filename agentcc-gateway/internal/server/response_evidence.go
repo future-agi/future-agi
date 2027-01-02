@@ -102,7 +102,7 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 
 func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, includeEdgeCache bool) {
 	h.observeHook(hookSetAgentccHeaders, rc)
-	w.Header().Set("x-agentcc-provider", rc.Provider)
+	w.Header().Set("x-agentcc-provider", publicProviderLabel(rc, rc.Provider))
 	// Which key paid for the call: the org's own provider key (byok), a
 	// connected account (byos) or Future AGI credits (managed). A Console run
 	// labels itself from this header.

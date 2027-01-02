@@ -104,12 +104,77 @@ func (p PriceCard) representable() bool {
 	if p.Image != 0 {
 		return false
 	}
+	return p.finiteNonNegativeLines()
+}
+
+func (p PriceCard) finiteNonNegativeLines() bool {
+	const maxPrice = float64(math.MaxInt64/2) / 1e6
+	if p.Image < 0 || p.Image > maxPrice || math.IsNaN(p.Image) || math.IsInf(p.Image, 0) {
+		return false
+	}
 	for _, v := range p.lines() {
-		if v < 0 || v > float64(math.MaxInt64/2)/1e6 || math.IsNaN(v) || math.IsInf(v, 0) {
+		if v < 0 || v > maxPrice || math.IsNaN(v) || math.IsInf(v, 0) {
 			return false
 		}
 	}
 	return true
+}
+
+// ImageBillable reports whether p is a dedicated per-image price card (not a
+// per-image-token rate and not a mixed chat+image token card) that can reserve
+// and settle /v1/images/generations without a provider cost report.
+func (p PriceCard) ImageBillable() bool {
+	if p.Image <= 0 || p.ImagePerToken || p.Prompt != 0 || p.Completion != 0 || !p.finiteNonNegativeLines() {
+		return false
+	}
+	if p.Steps != nil {
+		for _, s := range p.Steps.List {
+			if !s.Card.finiteNonNegativeLines() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// AudioBillable reports whether p is a dedicated per-second audio price card
+// that can reserve and settle audio transcription/translation calls.
+func (p PriceCard) AudioBillable() bool {
+	if p.Audio <= 0 || p.Prompt != 0 || p.Completion != 0 || p.Image != 0 || !p.finiteNonNegativeLines() {
+		return false
+	}
+	if p.Steps != nil {
+		for _, s := range p.Steps.List {
+			if !s.Card.finiteNonNegativeLines() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// BillableForEndpoint reports whether p can reserve and settle calls on
+// endpoint without a provider cost report. Chat and token endpoints keep the
+// strict Billable() invariant (rejecting scalar Image prices unless inclusive);
+// non-chat endpoints require the price dimension matching their billing unit.
+func (p PriceCard) BillableForEndpoint(endpoint string) bool {
+	switch endpoint {
+	case "image", "images", "images.generations":
+		if p.ImagePerToken {
+			return false
+		}
+		return p.ImageBillable() || (p.Image == 0 && p.Billable())
+	case "embedding", "embeddings":
+		return p.Billable() && (p.Prompt > 0 || p.Request > 0 || p.ExplicitFree)
+	case "speech", "speech_stream", "audio.speech":
+		return p.Billable() && (p.Request > 0 || (p.Prompt > 0 && p.Completion == 0) || p.ExplicitFree)
+	case "transcription", "translation", "audio.transcriptions", "audio.translations":
+		return p.AudioBillable() || (p.Billable() && (p.Audio > 0 || p.Request > 0 || (p.Prompt > 0 && p.Completion > 0) || p.ExplicitFree))
+	case "rerank":
+		return p.Billable() && (p.Request > 0 || (p.Prompt > 0 && p.Completion == 0) || p.ExplicitFree)
+	default:
+		return p.Billable()
+	}
 }
 
 // lines is every price of the card but the one per image.

@@ -173,11 +173,15 @@ func cardPrices(card models.PriceCard, kind endpointKind) bool {
 	case kindTokens:
 		return card.Prompt > 0 || card.Completion > 0 || card.Request > 0
 	case kindEmbedding:
-		return card.Prompt > 0
+		return card.Prompt > 0 || card.Request > 0
 	case kindImage:
-		return card.Image > 0
+		return card.Image > 0 && !card.ImagePerToken
+	case kindSpeech:
+		return (card.Prompt > 0 && card.Completion == 0) || card.Request > 0
+	case kindSeconds:
+		return card.Audio > 0 || card.Request > 0 || (card.Prompt > 0 && card.Completion > 0)
 	case kindRerank:
-		return card.Request > 0
+		return card.Request > 0 || (card.Prompt > 0 && card.Completion == 0)
 	default:
 		return false
 	}

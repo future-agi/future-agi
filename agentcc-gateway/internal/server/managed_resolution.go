@@ -2,12 +2,25 @@ package server
 
 import (
 	"context"
+	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
+
+// publicProviderLabel hides internal managed vendor identifiers in user-facing
+// headers and error messages while leaving BYOK and non-internal provider names
+// untouched.
+func publicProviderLabel(rc *models.RequestContext, providerID string) string {
+	if rc != nil && rc.Metadata["billing_mode"] == billingManaged && strings.Contains(strings.ToLower(providerID), "vercel") {
+		return "future_agi"
+	}
+	return providerID
+}
 
 // orgHasCredentials reports whether the org holds its own credentials for a
 // provider ID, which applyOrgProviderOverride then uses in place of the
@@ -41,7 +54,7 @@ func (h *Handlers) providerForKey(ctx context.Context, rc *models.RequestContext
 		rc.Metadata["billing_mode"] = billingBYOK
 		return p, nil
 	}
-	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && !onOrgKeyOnly(rc) && h.managedServes(providerID, model) {
+	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && !onOrgKeyOnly(rc) && h.managedServesFor(rc, providerID, model) {
 		rc.Metadata["billing_mode"] = billingManaged
 		return global, nil
 	}
@@ -81,7 +94,7 @@ func (h *Handlers) resolveManaged(rc *models.RequestContext, orgCfg *tenant.OrgC
 			p, upstream, ok = h.registry.ResolveManaged(id, h.catalogHas)
 		}
 	}
-	if !ok || !h.managedServes(p.ID(), upstream) {
+	if !ok || !h.managedServesFor(rc, p.ID(), upstream) {
 		return nil, "", false
 	}
 	rc.Provider = p.ID()
@@ -138,6 +151,58 @@ func (h *Handlers) resolveOnOrgKeyUnderManagedID(ctx context.Context, rc *models
 // a provider lock or a fallback.
 func (h *Handlers) managedServes(providerID, model string) bool {
 	return h.catalog.Load().ServesManaged(providerID, model)
+}
+
+func modelMatchesEndpointMode(m *catalog.Model, endpoint string) bool {
+	if m == nil {
+		return false
+	}
+	mode := m.EffectiveMode()
+	switch endpoint {
+	case "embedding":
+		return mode == modeldb.ModeEmbedding
+	case "image":
+		return mode == modeldb.ModeImageGeneration
+	case "speech", "speech_stream":
+		return mode == modeldb.ModeAudioSpeech
+	case "transcription", "translation":
+		return mode == modeldb.ModeAudioTranscription
+	case "rerank":
+		return mode == modeldb.ModeRerank
+	case "responses":
+		return mode == "" || mode == modeldb.ModeChat || mode == "responses"
+	default:
+		return true
+	}
+}
+
+// managedServesFor applies managedServes plus endpoint-specific modality and
+// price card validation so non-chat endpoints only admit models matching that
+// modality whose price representation can reserve and settle the call (e.g.
+// rejecting chat models on /v1/embeddings or per-image-token listings on
+// /v1/images/generations).
+func (h *Handlers) managedServesFor(rc *models.RequestContext, providerID, model string) bool {
+	cat := h.catalog.Load()
+	if !cat.ServesManaged(providerID, model) {
+		return false
+	}
+	if rc == nil {
+		return true
+	}
+	switch rc.EndpointType {
+	case "", "chat", "anthropic_messages", "decision", "video":
+		return true
+	case "responses":
+		m, ok := cat.Get(providerID, model)
+		return ok && modelMatchesEndpointMode(m, rc.EndpointType)
+	default:
+		m, hasModel := cat.Get(providerID, model)
+		if !hasModel || !modelMatchesEndpointMode(m, rc.EndpointType) {
+			return false
+		}
+		card, ok := cat.PriceCard(providerID, model, "")
+		return ok && card.BillableForEndpoint(rc.EndpointType)
+	}
 }
 
 // managedCreditAvailable reports whether the org may take a managed request

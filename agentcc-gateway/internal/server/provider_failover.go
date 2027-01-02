@@ -11,6 +11,7 @@ import (
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -75,6 +76,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	var capacityExclusions []capacityExclusion
 	dispatched := false
 	permitted := make(map[string]bool) // by provider, the targets judged so far
+	managedVerdicts := make(map[string]eligibility.Verdict)
 	var lastRefusal *models.APIError
 	// refuseTarget excludes target id, which may not serve model. When no
 	// target may, the caller is answered with the last refusal, which gives
@@ -154,7 +156,15 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if over := passesOver(ctx, p, rc.Model); over != nil {
 			return nil, nil, over
 		}
-		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
+		delete(managedVerdicts, id)
+		managedTarget := rc.Metadata["billing_mode"] == billingManaged &&
+			orgCfg.ManagedModelsEnabled() &&
+			h.registry.IsManaged(id) &&
+			managedEndpoint(rc) &&
+			!onOrgKeyOnly(rc) &&
+			h.managedServesFor(rc, id, modelFor(modelOverride)) &&
+			h.managedCreditAvailable(rc.Metadata["org_id"])
+		if h.orgProvidersOnly(callCtx, rc) && p == base && !managedTarget && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
 			return nil, nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}
 		// A failover target that overrides the requested model must pass the
@@ -182,6 +192,18 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 					return nil, err, nil
 				}
 			}
+		}
+		if managedTarget && p == base {
+			aclModel := rc.Model
+			if modelOverride != "" {
+				aclModel = modelOverride
+			}
+			v := h.judge(rc, orgCfg, id, modelFor(modelOverride), aclModel, false, p)
+			if !v.OK {
+				return nil, refusal(&v).apiError(), nil
+			}
+			managedVerdicts[id] = v
+			return p, nil, nil
 		}
 		if !orgRulesHoldOnFailover(callCtx, orgCfg) {
 			return p, nil, nil
@@ -225,6 +247,10 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		if hold != nil {
 			holds[id] = hold
+		}
+		if v, ok := managedVerdicts[id]; ok {
+			h.applyVerdict(rc, &v)
+			h.noteEndedModel(rc, orgCfg, id, modelFor(modelOverride))
 		}
 		return lease, nil
 	})

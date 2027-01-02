@@ -151,12 +151,57 @@ func (m *Model) Priced() bool { return !m.DynamicPrice && !m.Unpriced && !m.Stal
 // that supports reservation and settlement (Catalog.ServesManaged).
 func (m *Model) Sellable() bool { return !m.Unpriced && !m.StalePrice }
 
+// EffectiveMode returns m's explicit Mode when stated, or derives a dedicated
+// non-chat mode from OutputModalities when the model produces no text.
+func (m *Model) EffectiveMode() modeldb.ModelMode {
+	if m == nil {
+		return modeldb.ModeChat
+	}
+	if m.Mode != "" {
+		return m.Mode
+	}
+	if !m.Produces("text") {
+		switch {
+		case m.Produces("image"):
+			return modeldb.ModeImageGeneration
+		case m.Produces("embeddings"), m.Produces("embedding"):
+			return modeldb.ModeEmbedding
+		case m.Produces("audio"), m.Produces("speech"):
+			return modeldb.ModeAudioSpeech
+		case m.Produces("transcription"):
+			return modeldb.ModeAudioTranscription
+		case m.Produces("rerank"), m.Produces("reranking"):
+			return modeldb.ModeRerank
+		case m.Produces("video"):
+			return modeldb.ModeVideoGeneration
+		}
+	}
+	return modeldb.ModeChat
+}
+
 // BillsCall reports whether p alone can price a call: it has an input, output
 // or per-request price above zero, the test the cost plugin's tokenCost
 // applies before pricing from a card. A source whose upstream reports no cost
 // (an OpenAI-compatible list, a price card) lists a model whose prices fail it
 // as unpriced: its calls would finalize unpriced, billed 0.
 func (p Prices) BillsCall() bool { return p.Prompt > 0 || p.Completion > 0 || p.Request > 0 }
+
+// BillsMode reports whether p alone can price a call of mode from source.
+// Chat and generic models keep BillsCall(); dedicated per-image cards on
+// sources that quote whole-image prices and per-second audio cards bill their
+// respective modalities.
+func (p Prices) BillsMode(mode modeldb.ModelMode, source string) bool {
+	if p.BillsCall() {
+		return true
+	}
+	switch mode {
+	case modeldb.ModeImageGeneration:
+		return p.Image > 0 && (source == SourceVercel || source == SourcePriceCard)
+	case modeldb.ModeAudioTranscription:
+		return p.Audio > 0
+	}
+	return false
+}
 
 // Servable reports whether the gateway serves the model at now: it is not
 // blocked and its expiration date has not come. A deprecated model serves

@@ -27,13 +27,7 @@ func (c *Catalog) ModelInfos() map[string]*modeldb.ModelInfo {
 // the prompt, completion, cache-read and input-image prices; the full card,
 // cache writes, requests, web search and reasoning included, is PriceCard's.
 func (m *Model) ModelInfo(id, providerID string) *modeldb.ModelInfo {
-	mode := m.Mode
-	if mode == "" {
-		mode = modeldb.ModeChat
-		if !m.Produces("text") && m.Produces("image") {
-			mode = modeldb.ModeImageGeneration
-		}
-	}
+	mode := m.EffectiveMode()
 	maxIn := m.ContextLength
 	if maxIn > 0 && m.MaxOutputTokens > 0 && m.MaxOutputTokens < maxIn {
 		maxIn -= m.MaxOutputTokens

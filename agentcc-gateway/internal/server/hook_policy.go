@@ -195,7 +195,7 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 	v := eligibility.Check(&in)
 	if v.OK && managed {
 		card, ok := cat.PriceCard(providerID, model, "")
-		if !cat.ServesManaged(providerID, model) || !ok || !card.Billable() {
+		if !cat.ServesManaged(providerID, model) || !ok || !card.BillableForEndpoint(rc.EndpointType) {
 			return eligibility.Verdict{Code: eligibility.CodeManagedModelNotAllowed, Reason: "model " + model + " has no supported price"}
 		}
 		if h.mixedCatalogueHop(rc, &card) {

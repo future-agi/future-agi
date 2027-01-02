@@ -8,7 +8,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Images are made only on an own provider: managedEndpoint admits only chat and
@@ -20,13 +19,12 @@ func TestImagesNeverManagedForTheyHaveNoPricePerImage(t *testing.T) {
 	g.ledger.SetMicros("org-m", auth.USDToMicros(5))
 	catalog.Seed(g.srv.handlers.catalog, []catalog.Source{{ProviderID: "openrouter", Type: catalog.SourceOpenRouter}})
 	const model = "google/gemini-3-pro-image"
-	if card, ok := g.srv.handlers.catalog.PriceCard("openrouter", model, ""); !ok || !card.ImagePerToken {
+	card, ok := g.srv.handlers.catalog.PriceCard("openrouter", model, "")
+	if !ok || !card.ImagePerToken {
 		t.Fatalf("the listed card is %+v, want one with a price per token of an image", card)
 	}
-	for _, endpoint := range []string{"image", "images"} {
-		if managedEndpoint(&models.RequestContext{EndpointType: endpoint}) {
-			t.Errorf("managedEndpoint(%q) = true", endpoint)
-		}
+	if card.BillableForEndpoint("image") {
+		t.Errorf("ImagePerToken card must not be billable for managed /v1/images/generations: %+v", card)
 	}
 	before := g.account(t, "org-m")
 	for _, name := range []string{model, "openrouter/" + model} {

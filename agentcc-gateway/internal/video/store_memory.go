@@ -68,6 +68,29 @@ func (s *MemoryStore) GetForOrg(id, org string) (*VideoJob, error) {
 	}
 	return j, nil
 }
+func (s *MemoryStore) LookupIdempotency(ctx context.Context, org, op, idemKey, fingerprint string) (AcceptResult, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return AcceptResult{}, false, err
+	}
+	if org == "" || op == "" || idemKey == "" {
+		return AcceptResult{}, false, nil
+	}
+	probe := &VideoJob{OrgID: org, IdemOp: op, IdemDigest: digest(idemKey)}
+	s.mu.Lock()
+	id := s.idempotentIDLocked(probe)
+	if id == "" {
+		s.mu.Unlock()
+		return AcceptResult{}, false, nil
+	}
+	old, err := s.getLocked(id, true)
+	s.mu.Unlock()
+	if err != nil {
+		return AcceptResult{}, true, err
+	}
+	res, err := replay(old, fingerprint)
+	return res, true, err
+}
+
 func (s *MemoryStore) Accept(ctx context.Context, req AcceptRequest) (AcceptResult, error) {
 	if err := ctx.Err(); err != nil {
 		return AcceptResult{}, err

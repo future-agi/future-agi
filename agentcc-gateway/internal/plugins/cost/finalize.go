@@ -1,6 +1,7 @@
 package cost
 
 import (
+	"encoding/json"
 	"log/slog"
 	"math"
 	"slices"
@@ -312,6 +313,12 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 			cp := *acc
 			u = &cp
 		}
+		if u != nil && a.CredentialType == models.CredentialManaged && u.PromptTokens == 0 && u.TotalTokens == 0 && !u.HasReportedCost() {
+			card := rc.Billing.ReservePrice
+			if card == nil || (!card.ExplicitFree && card.Request == 0) {
+				u = nil
+			}
+		}
 	case rc.Response != nil && rc.Response.Usage != nil:
 		cp := *rc.Response.Usage
 		u = &cp
@@ -490,7 +497,28 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 // presence flags every embedding would read as incomplete native usage.
 func embeddingUsage(e *models.EmbeddingUsage) *models.Usage {
 	prompt, zero := e.PromptTokens, 0
-	return models.NewUsage(&prompt, &zero)
+	u := models.NewUsage(&prompt, &zero)
+	u.TotalTokens = e.TotalTokens
+	if extra := e.ReportedCostExtra(); len(extra) > 0 {
+		cleanExtra := make(map[string]json.RawMessage, len(extra))
+		for k, v := range extra {
+			cleanExtra[k] = v
+		}
+		if raw, err := json.Marshal(cleanExtra); err == nil {
+			var vendor models.Usage
+			if json.Unmarshal(raw, &vendor) == nil {
+				if vendor.Cost != nil && (*vendor.Cost < 0 || math.IsNaN(*vendor.Cost) || math.IsInf(*vendor.Cost, 0) || *vendor.Cost > MaxReportedCostUSD) {
+					vendor.Cost = nil
+					delete(cleanExtra, "cost")
+				}
+				u.Cost, u.CostDecimal, u.IsByok, u.CostDetails = vendor.Cost, vendor.CostDecimal, vendor.IsByok, vendor.CostDetails
+			}
+		}
+		if len(cleanExtra) > 0 {
+			u.Extra = cleanExtra
+		}
+	}
+	return u
 }
 
 // implicitAttempt is the one attempt a request made when no attempt was
@@ -505,10 +533,25 @@ func implicitAttempt(rc *models.RequestContext) models.Attempt {
 	credType := models.CredentialBYOK
 	if rc.Metadata["billing_mode"] == models.BillingModeManaged {
 		credType = models.CredentialManaged
-		if rc.Request != nil && rc.Request.Model != "" {
+		switch {
+		case rc.Request != nil && rc.Request.Model != "":
 			model = rc.Request.Model
-		} else if rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "" {
+		case rc.DecisionRequest != nil && rc.DecisionRequest.UpstreamModel != "":
 			model = rc.DecisionRequest.UpstreamModel
+		case rc.EmbeddingRequest != nil && rc.EmbeddingRequest.Model != "":
+			model = rc.EmbeddingRequest.Model
+		case rc.ImageRequest != nil && rc.ImageRequest.Model != "":
+			model = rc.ImageRequest.Model
+		case rc.SpeechRequest != nil && rc.SpeechRequest.Model != "":
+			model = rc.SpeechRequest.Model
+		case rc.TranscriptionReq != nil && rc.TranscriptionReq.Model != "":
+			model = rc.TranscriptionReq.Model
+		case rc.TranslationReq != nil && rc.TranslationReq.Model != "":
+			model = rc.TranslationReq.Model
+		case rc.RerankRequest != nil && rc.RerankRequest.Model != "":
+			model = rc.RerankRequest.Model
+		case rc.RoutedModel != "":
+			model = rc.RoutedModel
 		}
 	}
 	return models.Attempt{

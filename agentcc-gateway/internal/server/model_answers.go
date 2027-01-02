@@ -85,7 +85,7 @@ func (h *Handlers) futureAGIModelWithCreditsOff(rc *models.RequestContext, orgCf
 			p, upstream, ok = h.registry.ResolveManaged(id, h.catalogHas)
 		}
 	}
-	return ok && h.managedServes(p.ID(), upstream)
+	return ok && h.managedServesFor(rc, p.ID(), upstream)
 }
 
 // unknownModel reports whether nothing knows model by name: no provider of
