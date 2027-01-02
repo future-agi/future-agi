@@ -492,6 +492,14 @@ _PROVIDERS: tuple[CatalogProvider, ...] = (
         gateway_config_only=True,
     ),
     CatalogProvider(
+        id="nebius",
+        label="Nebius",
+        base_url="https://api.studio.nebius.com",
+        api_format="openai",
+        path_prefix="/v1",
+        gateway_config_only=True,
+    ),
+    CatalogProvider(
         id="nodecode",
         label="NodeCode",
         base_url="https://api.nodecode.ai",
@@ -508,11 +516,27 @@ _PROVIDERS: tuple[CatalogProvider, ...] = (
         gateway_config_only=True,
     ),
     CatalogProvider(
+        id="parasail",
+        label="Parasail",
+        base_url="https://api.parasail.io",
+        api_format="openai",
+        path_prefix="/v1",
+        gateway_config_only=True,
+    ),
+    CatalogProvider(
         id="qwen",
         label="Qwen (DashScope)",
         aliases=("dashscope",),
         base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         api_format="openai",
+        gateway_config_only=True,
+    ),
+    CatalogProvider(
+        id="sglang_dedicated",
+        label="SGLang Dedicated",
+        auth_type="custom",
+        api_format="openai",
+        path_prefix="/v1",
         gateway_config_only=True,
     ),
     CatalogProvider(

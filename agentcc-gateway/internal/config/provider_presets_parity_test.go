@@ -73,14 +73,14 @@ func TestProviderPresetsAreWellFormed(t *testing.T) {
 			t.Errorf("%q: %+v", name, preset)
 		}
 		if preset.BaseURL == "" {
-			if name != "azure" {
+			if name != "azure" && name != "sglang_dedicated" {
 				t.Errorf("%s has no address", name)
 			}
-			continue
-		}
-		u, err := url.Parse(preset.BaseURL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || strings.HasSuffix(preset.BaseURL, "/") {
-			t.Errorf("%s: address %q", name, preset.BaseURL)
+		} else {
+			u, err := url.Parse(preset.BaseURL)
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || strings.HasSuffix(preset.BaseURL, "/") {
+				t.Errorf("%s: address %q", name, preset.BaseURL)
+			}
 		}
 		if preset.PathPrefix != normalizePathPrefix(preset.PathPrefix) {
 			t.Errorf("%s: path prefix %q is not in its normal form", name, preset.PathPrefix)
