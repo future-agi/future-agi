@@ -1,0 +1,393 @@
+list_datasets:
+  title: List datasets
+  description: >
+    List the datasets of the workspace, newest first: id, name, number of rows
+    (number_of_datapoints) and of experiments, and dates, with total_count. Rows and columns are in
+    get_dataset. The copies that experiments and simulations make for themselves, and uploads marked
+    as made by the SDK, are not listed.
+  keywords: [golden set, test set, eval set, csv, table, find dataset]
+  params:
+    search_text: 'Part of the name, any case.'
+    page: 'The first page is 0, the last is total_pages - 1.'
+    page_size: 'Datasets per page.'
+    sort: 'JSON text: [{"column_id":"updated_at","type":"descending"}]. Also name, created_at, number_of_datapoints (rows), number_of_experiments; type ascending or descending.'
+  omit: [datasets.derived_datasets, datasets.number_of_optimisations]
+
+get_dataset:
+  title: Read a dataset
+  description: >
+    Read a dataset: its columns (column_config: id, name, type, status) and one page of rows (table:
+    row_id, then one cell per column ID). Use it to read answers, scores and reasons, to find IDs,
+    and to follow a run. The status of a cell is running, error (reason in value_infos), or pass,
+    which only means that it has a value: whether a check passed is in cell_value, Passed or Failed.
+    For one experiment's rows use its snapshot_dataset_id from get_experiment.
+  keywords: [content, inspect, open, results, failed rows, errored, still running, export]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    filters: 'JSON text; every item must match: [{"column_id":"<column ID>","filter_config":{"filter_type":"text","filter_op":"contains","filter_value":"refund"}}]. A column name works too. filter_type number takes greater_than, less_than, and between with [1, 5]. Rows with a failed check: column_id system:row_failed, type boolean, op equals, value true.'
+    sort: 'JSON text with one column, by ID or name: [{"column_id":"<column ID>","type":"descending"}]. Empty cells come last.'
+    search: 'JSON text: {"key":"refund"} keeps the rows with this text in any cell, any case.'
+    page_size: 'Rows per page. Take fewer when the cells hold long text.'
+    current_page_index: 'The first page is 0. metadata.next_page_index is the next one, or null at the end.'
+    column_config_only: 'true returns only the columns, with averages. average_score: percent passed, or mean score x 100; with choices the percent of rows with an answer, or the mean of numbers. Prompt columns: average_cost (USD), average_latency (ms), average_tokens.'
+  drop: [exact_snapshot, cursor]
+  omit:
+    - metadata.is_exact
+    - metadata.snapshot_bound
+    - metadata.next_cursor
+    - metadata.counts.status
+    - metadata.counts.tags
+    - column_config.is_frozen
+    - column_config.is_visible
+    - column_config.source_type
+    - column_config.order_index
+    - column_config.eval_tag
+    - column_config.reason_column
+    - column_config.is_numeric_eval
+    - column_config.is_numeric_eval_percentage
+    - column_config.choices_map
+    - table.row_meta.split_ids
+    - table.row_meta.created_at
+    - table.row_meta.updated_at
+    - dataset_config
+    - synthetic_dataset
+    - synthetic_dataset_percentage
+    - synthetic_regenerate
+
+create_dataset:
+  title: Create an empty dataset
+  description: >
+    Create a dataset without columns and rows and return its dataset_id. Next, add each
+    column with create_dataset_column, then the rows with add_dataset_rows.
+    create_dataset_with_columns makes the dataset and all its columns in one call. A name
+    that is in use is refused, and so is a dataset above the limit of the plan.
+  keywords: [new dataset, golden set, test set, eval set, table, start dataset]
+  params:
+    new_dataset_name: 'Name of the dataset, not in use yet. Example: "checkout-regressions".'
+  drop: [row, is_sdk, model_type]
+
+add_dataset_rows:
+  title: Add rows to a dataset
+  description: >
+    Add rows to the end of a dataset, with each value under its column name. One unknown column name
+    refuses the whole call; a column left out of a row stays empty there. It scores nothing:
+    evaluations and prompts run on new rows only when they are started again. To correct a stored
+    value use update_dataset_cell.
+  keywords: [insert, append, test cases, examples, import csv, jsonl, save traces]
+  params:
+    dataset_id: 'ID from list_datasets or create_dataset_with_columns.'
+    rows: 'Example: [{"cells": [{"column_name": "input", "value": "Hi"}, {"column_name": "expected", "value": "Hello"}]}]'
+    rows.id: 'Optional UUID that you choose. A row whose ID is already in the dataset is skipped, so repeating a call adds nothing twice.'
+    rows.order: 'Has no effect: rows are added in the order sent.'
+    rows.cells: 'Each column at most once.'
+    rows.cells.column_name: 'The name exactly as in get_dataset, not the ID.'
+    rows.cells.value: 'Text, number, true or false, object or list. For an image, audio or document column: a URL or a base64 data: text.'
+
+run_dataset_evals:
+  title: Score a dataset again
+  description: >
+    Run evaluations that are already attached to a dataset on all its rows, replacing the
+    earlier scores. Every row is billed. The IDs are those of list_dataset_evaluations,
+    not of list_eval_templates; to attach a new one use configure_dataset_evaluation.
+    Retrying only the failed cells works for an experiment, not for a plain dataset. It
+    answers at once: follow the scores in get_dataset.
+  keywords:
+    [re run, rescore, regrade, start check, evaluate again, retry failed scores, error cells,
+     broken, judge column]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    user_eval_ids: 'IDs of attached evaluations: id in list_dataset_evaluations. At least one.'
+    experiment_id: 'ID from list_experiments, of an experiment on this dataset. Scores its answers instead of the dataset; take user_eval_ids from list_dataset_evaluations with the same experiment_id.'
+    failed_only: 'true scores only the cells that ended in an error. Needs experiment_id.'
+
+create_dataset_column:
+  title: Add a column to a dataset
+  description: >
+    Add one column for plain values to a dataset, such as a question, an expected answer
+    or a label, and return its column ID. Existing rows get an empty cell. For a column
+    that a model fills in use add_dataset_prompt, and for scores
+    configure_dataset_evaluation.
+  keywords: [new field, header, schema, expected output, ground truth, reference]
+  params:
+    dataset_id: 'ID from list_datasets or create_dataset.'
+    new_column_name: 'Name that rows and prompts use for the column, at most 255 characters and not in the dataset yet. Example: "expected_answer".'
+    column_type: 'Type of the values. text fits prompts, answers and most other data; float is a number with decimals.'
+    role: 'input: what goes into the app. expected: the right answer. metadata: extra information. id: a key. none (default): no role.'
+  drop: [source]
+  enum:
+    column_type: [text, integer, float, boolean, json, array, datetime, image, images, audio, document]
+
+rename_dataset_column:
+  title: Rename a dataset column
+  description: >
+    Change the name of one dataset column. Its ID, type and values stay, and so do the
+    evaluations that read it. A prompt that contains the old name in double braces is not
+    changed and no longer finds the column: correct it with update_dataset_prompt.
+  keywords: [header, relabel, field name, column title]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    column_id: 'ID of the column in column_config of get_dataset, not its name.'
+    new_column_name: 'New name, at most 255 characters, not used by another column of the dataset.'
+
+configure_dataset_evaluation:
+  title: Attach an evaluation to a dataset
+  description: >
+    Attach an evaluation to a dataset, so that a judge or a check can score its rows, and return the
+    evaluation ID. It scores and bills nothing unless run is true. Scores appear in get_dataset as a
+    column with this name, their reasons in a second one. To score again with an evaluation that is
+    attached already, use run_dataset_evals with its id from list_dataset_evaluations.
+  keywords: [evaluator, metric, grade, groundedness, faithfulness, pass fail, add eval, quality check]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    name: 'Name of the evaluation and its score column, not in use on the dataset: lowercase letters, digits, - and _, with a letter or digit at both ends. Example: "refund-tone".'
+    template_id: 'ID from list_eval_templates.'
+    config: 'Which column feeds each of the required_keys, by column name or ID: {"mapping": {"input": "question", "output": "answer"}}. A field of a JSON column: "order.customer.name". A code evaluation takes its settings as "params": {"k": 3}.'
+    model: 'Judge model: turing_large (default), turing_small or turing_flash, or a model whose provider key is in the workspace; a jev- model can also run on Future AGI credits. A code evaluation uses none.'
+    run: 'true scores every row now, which is billed.'
+    kb_id: 'ID of a knowledge base of this workspace that the judge may read.'
+    experiment_id: 'ID of an experiment on this dataset. Attaches the evaluation there; output in the mapping then means the answer of each variant.'
+  drop:
+    - eval_type
+    - save_as_template
+    - error_localizer
+    - pinned_version_id
+    - composite_weight_overrides
+
+list_dataset_evaluations:
+  title: List a dataset's evaluations
+  description: >
+    List the evaluations attached to one dataset: id (for run_dataset_evals), name, status,
+    template_id, mapping (the column ID behind each input) and column_id of the scores in
+    get_dataset. Status Inactive means attached and not run yet, NotStarted means waiting to start.
+  keywords: [checks, judges, attached evals, column mapping, scorers, finished]
+  require: [eval_type]
+  enum: {eval_type: [user]}
+  params:
+    dataset_id: 'ID from list_datasets.'
+    eval_type: 'Always user.'
+    search_text: 'Part of the evaluation name; spaces, _ and - count as the same.'
+    experiment_id: 'An experiment on this dataset: lists its evaluations instead.'
+  drop: [eval_categories, eval_tags, use_cases, order]
+  omit: [eval_recommendations]
+
+add_dataset_prompt:
+  title: Add a prompt column
+  description: >
+    Add a column that a model fills in: it answers a prompt for every row of the dataset.
+    It starts at once and every row is billed. Returns column_id and run_prompt_id; read
+    the answers in get_dataset. To compare prompts or models with scores use
+    create_experiment, and to fill the column again after new rows use
+    run_dataset_prompts.
+  keywords: [LLM column, generate answers, batch inference, model output, rewrite, summarize rows]
+  require: [config]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    name: 'Name of the new column, not in the dataset yet. Example: "model_answer".'
+    config: 'model and messages are required: {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Answer: {{question}}"}], "temperature": 0}'
+    config.model: 'Model name, such as gpt-4o-mini. The key of its provider must be in the workspace.'
+    config.messages: 'The prompt, starting with a system or user message. {{question}} puts in the value of the column "question" of each row; use the exact column name.'
+    config.temperature: 'Randomness, 0 to 2. Left out: the default of the provider.'
+    config.max_tokens: 'Longest answer in tokens, 1 to 65536. Left out: the default of the provider.'
+    config.top_p: 'Nucleus sampling, 0 to 1.'
+    config.frequency_penalty: 'Penalty for repeated words, -2 to 2.'
+    config.presence_penalty: 'Penalty for words that were used before, -2 to 2.'
+    config.run_prompt_config: 'Settings of special models. Reasoning: {"reasoning": {"dropdowns": {"reasoning_effort": "low"}}}. Speech, with output_format audio: {"voice": "alloy"}.'
+    config.response_format: 'text (default), json_object, or a schema: {"name": "verdict", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false}}'
+    config.output_format: 'Type of the new column: string (default), number, object, array, audio or image.'
+    config.tools: 'Tools the model may call, saved in the workspace: [{"id": "<tool ID>"}].'
+    config.tool_choice: 'auto lets the model decide; required makes it call a tool.'
+    config.concurrency: 'Rows that run at the same time, 1 to 10. Default 5.'
+
+update_dataset_prompt:
+  title: Change a prompt column
+  description: >
+    Change the text, model or settings of a prompt column and run it again; every row that
+    runs is billed. What is left out of config stays as it is. scope decides which answers
+    are lost: all first clears the whole column. To run the column again without a change
+    use run_dataset_prompts.
+  keywords: [edit prompt, rewrite instructions, regenerate, new wording, swap model]
+  require: [scope, config]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    column_id: 'ID of the prompt column: column_id from add_dataset_prompt, or a column in get_dataset with origin_type run_prompt.'
+    name: 'New column name, not used by another column. Left out or null: the name stays.'
+    config: 'Only what changes; {} keeps all settings, for example for a new name. Example: {"messages": [{"role": "user", "content": "Answer in one line: {{question}}"}]}. messages replaces the whole prompt.'
+    config.messages: 'The complete new prompt; {{question}} puts in the value of the column "question".'
+    config.model: 'New model name, such as gpt-4o-mini.'
+    config.temperature: 'Randomness, 0 to 2.'
+    config.max_tokens: 'Longest answer in tokens, 1 to 65536.'
+    config.top_p: 'Nucleus sampling, 0 to 1.'
+    config.frequency_penalty: 'Penalty for repeated words, -2 to 2.'
+    config.presence_penalty: 'Penalty for words that were used before, -2 to 2.'
+    config.response_format: 'text, json_object or a schema object, as in add_dataset_prompt.'
+    config.output_format: 'Type of the column: string, number, object, array, audio or image.'
+    config.tool_choice: 'auto lets the model decide; required makes it call a tool.'
+    config.concurrency: 'Rows that run at the same time, 1 to 10.'
+    config.run_prompt_config: 'Settings of special models, as in add_dataset_prompt. It replaces the saved ones.'
+    config.tools: 'The complete new list: [{"id": "<tool ID>"}]. An empty list removes all tools.'
+    scope: 'all: clear and rewrite every answer. changed: only answers that no longer match the prompt, settings or inputs, so every row after a new text. failed: only rows in error; the others keep their old answer.'
+
+run_dataset_prompts:
+  title: Run prompt columns again
+  description: >
+    Run prompt columns of one dataset again without changing them, for chosen rows or for
+    all rows. The old answers of these rows are replaced and every row is billed. It
+    answers at once: follow the cells in get_dataset. To change the prompt first use
+    update_dataset_prompt.
+  keywords: [re-run, regenerate, retry rows, fill new rows, only these rows]
+  params:
+    run_prompt_ids: 'At least one, all of the same dataset: run_prompt_id from add_dataset_prompt, or source_id (not id) of a column in get_dataset with origin_type run_prompt.'
+    row_ids: 'row_id values from get_dataset: the rows to run. With selected_all_rows true they are the rows to skip.'
+    selected_all_rows: 'true runs all rows except those in row_ids. Default false.'
+
+get_dataset_prompt_stats:
+  title: Show tokens and cost of prompt columns
+  description: >
+    Return averages per answer for the prompt columns of a dataset: tokens, cost in USD
+    (avg_cost) and time in milliseconds (avg_time) over all of them, and input, output and
+    total tokens for each one. For a total, multiply by the number of rows. Cost and time
+    of each single column are in get_dataset with column_config_only.
+  keywords:
+    [spend, price, slower model, token count, usage, money per column, cost per row, average reply]
+  params:
+    dataset_id: 'ID from list_datasets.'
+  drop: [split_ids, version]
+
+update_dataset_cell:
+  title: Correct a dataset value
+  description: >
+    Replace the value of one cell of a dataset, found by its row ID and column ID in
+    get_dataset. The value has to fit the type of the column. Cells that a prompt, an
+    evaluation or another computation fills in cannot be edited. On an image, audio or document
+    column send a URL that can be loaded or a data: text; anything else empties the cell. Scores are not updated:
+    run_dataset_evals scores again. To add rows use add_dataset_rows.
+  keywords:
+    [fix, overwrite, wrong expected answer, change value, redact, golden row, label, correct]
+  require: [new_value]
+  params:
+    dataset_id: 'ID from list_datasets.'
+    row_id: 'row_id from table in get_dataset, not the row number.'
+    column_id: 'ID of the column in column_config of get_dataset, not its name.'
+    new_value: 'Always as text, at most 100,000 characters: "5", "true", "2026-01-31 15:30:00", "[1, 2]", "{\"a\": 1}". For an image, audio or document: a URL or a base64 data: text. null empties the cell.'
+
+delete_datasets:
+  title: Delete datasets
+  description: >
+    Delete whole datasets, together with all their experiments and results. No tool brings
+    them back. If one ID is not found, nothing is deleted. To remove only some rows use
+    delete_dataset_rows, and for one column delete_dataset_column. If the user did not name
+    the dataset, or it holds rows they do not expect, ask first.
+  keywords: [clean up, drop table, erase, get rid of, test copies]
+  params:
+    dataset_ids: '1 to 50 IDs from list_datasets.'
+
+list_knowledge_bases:
+  title: List knowledge bases
+  description: >
+    List the knowledge bases of the workspace, the ones made from uploaded files: ID and
+    name of each. The ID goes wherever a tool asks for a knowledge base, such as kb_id in
+    configure_dataset_evaluation. It shows no files.
+  keywords: [documents, RAG, embeddings, chunks, docs, product manual]
+
+get_knowledge_base:
+  title: Show a knowledge base
+  description: >
+    Return one knowledge base from list_knowledge_bases, with the same fields: id, name,
+    embedding model, chunk size and dates. It returns no files.
+  keywords: [documents, RAG, embeddings, chunks]
+  params:
+    id: 'ID from list_knowledge_bases.'
+
+create_dataset_with_columns:
+  title: Create a dataset with columns
+  description: >
+    Create a dataset with named, typed columns and return its dataset_id. It takes no values: fill
+    it next with add_dataset_rows, which needs exactly these column names, or with
+    add_traces_to_dataset. The name must be new in the organization.
+  keywords: [test set, golden set, csv, table, schema, eval set, new dataset]
+  require: [columns, number_of_rows]
+  drop: [number_of_columns, kind, environment]
+  params:
+    dataset_name: 'For example refund-golden-set.'
+    columns: 'At most 100. Example: [{"name": "input", "type": "text", "role": "input"}, {"name": "expected", "type": "text", "role": "expected"}]'
+    columns.name: 'Unique in the dataset, whatever its letter case.'
+    columns.type: 'Type of the values.'
+    columns.role: 'input: what goes into the app. expected: the right answer. metadata: anything else.'
+    number_of_rows: 'Empty rows to add. Send 0: each empty row would stay in the dataset beside the ones you add.'
+
+delete_dataset_rows:
+  title: Delete dataset rows
+  description: >
+    Delete chosen rows of a dataset, with all their cells, and keep the rest. All or
+    nothing: one unknown row ID and no row is deleted. No tool brings the rows back.
+    Take the row IDs from get_dataset. To delete the whole dataset use delete_datasets.
+  keywords: [remove rows, duplicates, junk rows, bad examples, drop row, clean up]
+  require: [row_ids]
+  drop: [selected_all_rows, selection, confirmed_count]
+  params:
+    dataset_id: Dataset ID from list_datasets.
+    row_ids: 'The row_id values from get_dataset, each one once; not row numbers.'
+
+delete_dataset_column:
+  title: Delete a dataset column
+  description: >
+    Delete one column of a dataset with all its values. For an evaluation column this also
+    removes that evaluation from the dataset, and for a prompt column the prompt. No tool
+    brings it back. To change only the name use rename_dataset_column.
+  keywords: [remove column, drop column, drop field, detach evaluation, clean up]
+  params:
+    dataset_id: Dataset ID from list_datasets.
+    column_id: The id of the column in column_config of get_dataset, not its name.
+
+change_dataset_column_type:
+  title: Change a column's data type
+  description: >
+    Change the data type of a dataset column that holds plain values. With preview true,
+    the default, nothing changes: the answer shows sample conversions and the values that
+    do not fit, and values that do not fit make it an error. With preview false the values
+    are rewritten in place in the background, for example 1.7 becomes 1 as an integer; an
+    empty value stays empty, and a value that does not fit stays as it is and is marked as
+    an error.
+    Prompt and evaluation columns are refused.
+  keywords: [convert column, cast, text to number, column format, string to json]
+  drop: [force_update]
+  enum:
+    new_column_type: [text, integer, float, boolean, json, array, datetime, image, images, audio, document]
+  params:
+    dataset_id: Dataset ID from list_datasets.
+    column_id: The id of the column in column_config of get_dataset, not its name.
+    new_column_type: 'The new data type. The preview reads every value for integer, float and boolean, only 100 for json, array, datetime, image and images, and none for audio and document.'
+    preview: true (default) only checks. Send false to make the change, also when the check found values that do not fit; there is no force_update here.
+
+stop_dataset_evaluation:
+  title: Stop an evaluation on a dataset
+  description: >
+    Stop one evaluation that is running on a dataset, so that no further rows are scored
+    or billed. Scores that are ready stay; the unfinished cells are marked as an error with
+    the reason. The evaluation stays attached; start it again with run_dataset_evals. The answer
+    is the same when nothing was running. It does not stop prompt columns. For an experiment use stop_experiment.
+  keywords: [cancel, kill, abort, halt, eval run, burning credits]
+  drop: [experiment_id]
+  params:
+    dataset_id: Dataset ID from list_datasets.
+    eval_id: ID of the attached evaluation from list_dataset_evaluations, not the template ID.
+
+add_traces_to_dataset:
+  title: Add traces to a dataset
+  description: >
+    Copy production traces, single spans or whole sessions into an existing dataset, one row for each
+    trace or span, for example to turn failures into test cases. create_dataset_with_columns makes a
+    new dataset first. Send one kind of ID, and all columns in one call: with bulk_sync true a trace
+    that was copied before is skipped, not updated. The answer then counts the rows added and
+    skipped.
+  keywords: [turn traces into test cases, export traces, golden set, failures to dataset, save conversations]
+  require: [bulk_sync]
+  drop: [select_all, filters, source_kind, list_topic, project]
+  params:
+    dataset_id: 'ID from list_datasets or create_dataset_with_columns.'
+    trace_ids: 'IDs from search_traces, all from one project. A row takes the values of the first span of its trace. Unknown IDs are left out without a word: compare added + skipped with what you sent. If all are unknown, the call is refused.'
+    span_ids: 'IDs from get_trace or list_spans, all from one project. Use these to copy one model or tool call.'
+    session_ids: 'IDs from list_sessions. Every trace of the session becomes one row.'
+    mapping_config: 'Fill columns that exist: [{"col_name": "input", "span_field": "input"}]. span_field is input, output, model, name, status, latency_ms, cost, total_tokens, metadata, span_attributes, trace_id or start_time.'
+    new_mapping_config: 'Create these columns and fill them: [{"col_name": "answer", "span_field": "output", "data_type": "text"}]. data_type is required.'
+    bulk_sync: 'true copies now, at most 200 rows, and skips what was copied before. false, for more rows, copies in the background; look at get_dataset later.'

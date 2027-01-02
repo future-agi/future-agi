@@ -301,16 +301,21 @@ def test_top_models_restricted_to_org_usable_models():
             ),
         ],
     }
+    from agentcc.services.gateway_client import GatewayClientError
+
+    def _no_managed(self, oid):
+        raise GatewayClientError("off", 404, error_code="managed_models_disabled")
+
     fake_client = type(
         "FakeClient",
         (),
         {
-            "get_org_credits": lambda self, oid: {"balance_usd": 20.0},
+            "get_org_credits": _no_managed,
             "get_catalog": lambda self: catalog,
         },
     )()
 
-    # Org only serves gpt-5.5 via BYOK and credits are OFF: newer catalog models must not appear.
+    # Org only serves gpt-5.5 via BYOK on a deployment with no managed models: newer catalog models must not appear.
     with (
         patch(
             "agentcc.services.console_models.get_gateway_client",

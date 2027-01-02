@@ -41,6 +41,22 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from mcp_server.public_url import absolute_mcp_public_url, mcp_public_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from mcp_server.surface import (
+    DEFAULT_SURFACE,
+    INSTRUCTIONS,
+    META_GROUP,
+    META_TOOLS,
+    RUN_READ_TOOL,
+    RUN_WRITE_TOOL,
+    SEARCH_TOOL,
+    Surface,
+    SurfaceError,
+    listed_tools,
+    nearest,
+    run_search,
+    searchable,
+    surface_from_request,
+)
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -50,7 +66,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.routers import primary_required
-from tfc.utils.api_errors import ApiErrorCode
+from tfc.utils.api_errors import ApiErrorCode, first_error_code
 from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
@@ -64,15 +80,13 @@ _request_session_id: ContextVar[str | None] = ContextVar(
     "mcp_request_session_id", default=None
 )
 
-# Create the low-level MCP server so inputSchema comes directly from OpenAPI.
-mcp = Server(
-    "Future AGI",
-    instructions=(
-        "You are connected to the Future AGI platform. "
-        "Use the available tools, resources, and prompts to explore "
-        "evaluations, datasets, traces, prompt templates, and workspace context."
-    ),
+# The tool list this request asked for, from its URL or headers (see surface.py).
+_request_surface: ContextVar[Surface] = ContextVar(
+    "mcp_request_surface", default=DEFAULT_SURFACE
 )
+
+# Create the low-level MCP server so inputSchema comes directly from OpenAPI.
+mcp = Server("Future AGI", instructions=INSTRUCTIONS)
 
 
 def _transport_security_settings() -> TransportSecuritySettings:
@@ -383,7 +397,8 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         return None
 
     oauth_scopes = _parse_oauth_scopes(payload.get("scope"))
-    if payload.get("scope_version") is None:
+    pre_split = payload.get("scope_version") is None
+    if pre_split:
         oauth_scopes = frozenset(widen_pre_split_scopes(oauth_scopes))
     return _bind_context(
         MCPRequestContext(
@@ -391,6 +406,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             organization=organization,
             workspace=workspace,
             oauth_scopes=oauth_scopes,
+            pre_split_scopes=pre_split,
         )
     )
 
@@ -413,7 +429,20 @@ def _parse_oauth_scopes(raw) -> frozenset[str]:
 
 def _tool_in_token_scope(context: MCPRequestContext, tool) -> bool:
     """Whether the caller's OAuth token, if any, was granted the tool's group."""
-    return context.oauth_scopes is None or tool.group in context.oauth_scopes
+    if context.oauth_scopes is None:
+        return True
+    return tool.group in context.oauth_scopes and not _needs_new_sign_in(context, tool)
+
+
+def _needs_new_sign_in(context: MCPRequestContext, tool) -> bool:
+    """Whether the tool joined its group after this token's sign-in was approved."""
+    from mcp_server.oauth_utils import PRE_SPLIT_EVAL_WRITES
+
+    return (
+        context.pre_split_scopes
+        and tool.group == "observability_eval_writes"
+        and tool.name not in PRE_SPLIT_EVAL_WRITES
+    )
 
 
 def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
@@ -429,6 +458,7 @@ def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
 def _clear_context() -> None:
     _request_context.set(None)
     _request_session_id.set(None)
+    _request_surface.set(DEFAULT_SURFACE)
     clear_workspace_context()
 
 
@@ -495,9 +525,97 @@ async def list_generated_tools():
     if context is None:
         return []
     _, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
-    return [
-        tool.to_mcp_tool() for tool in registry.list_all() if tool.name in enabled_names
-    ]
+    return listed_tools(_request_surface.get(), enabled_names)
+
+
+CLIENT_ARGUMENT = "wait_for_previous"
+
+
+def _unwrap_run(runner: str, arguments: dict):
+    """The tool and arguments inside a run_* call, or the error to answer with."""
+    name = arguments.get("name")
+    inner = arguments.get("arguments")
+    if isinstance(inner, str):
+        # Some clients send nested objects as JSON text.
+        try:
+            inner = json.loads(inner) if inner.strip() else {}
+        except (ValueError, RecursionError):
+            pass  # Still a text, which is refused below.
+    if not isinstance(name, str) or not name.strip():
+        problem = "name is required: the tool name that search_tools returned."
+    elif name in META_TOOLS:
+        problem = f"{name} cannot be run through {runner}. Call it directly."
+    elif inner is not None and not isinstance(inner, dict):
+        problem = "arguments must be an object that matches the tool's input_schema."
+    elif stray := sorted(set(arguments) - {"name", "arguments"}):
+        problem = f"Put {', '.join(stray)} inside arguments, next to name."
+    else:
+        return name.strip(), inner or {}, None
+    return None, {}, _error_result(problem, code="HTTP_400")
+
+
+def _without_client_argument(arguments: dict, input_schema: dict) -> dict:
+    """Gemini CLI adds ``wait_for_previous`` to every tool, for its own scheduler, and
+    sends the value on. A tool that has no such input ignores it."""
+    if CLIENT_ARGUMENT in (input_schema.get("properties") or {}):
+        return arguments
+    return {name: item for name, item in arguments.items() if name != CLIENT_ARGUMENT}
+
+
+async def _tool_not_found(context: MCPRequestContext, name: str) -> CallToolResult:
+    _, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
+    offered = searchable(_request_surface.get(), enabled_names)
+    close = nearest(name, [tool["name"] for tool in offered])
+    hint = f" Did you mean {', '.join(close)}?" if close else ""
+    return _error_result(
+        f"Tool not found: {name[:100]}.{hint} Use search_tools to find a tool.",
+        code="NOT_FOUND",
+        data={"similar": close},
+    )
+
+
+async def _search_catalog(
+    context: MCPRequestContext, arguments: dict
+) -> CallToolResult:
+    """Answer search_tools: only tools this caller could run right now."""
+    from mcp_server.exceptions import RateLimitExceededError, SessionRevokedError
+    from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
+    from mcp_server.usage_helpers import get_or_create_session, is_session_revoked
+
+    connection, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
+    session_id = _request_session_id.get()
+    if await sync_to_async(is_session_revoked)(
+        connection, session_id, transport="streamable_http"
+    ):
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
+    started_at = time.time()
+    try:
+        tier = await sync_to_async(get_rate_limit_tier)(context.organization)
+        await sync_to_async(check_rate_limit)(str(context.organization.id), tier)
+        payload = run_search(_request_surface.get(), enabled_names, arguments)
+        session = await sync_to_async(get_or_create_session)(
+            connection, session_id=session_id, transport="streamable_http"
+        )
+    except RateLimitExceededError as exc:
+        return _error_result(str(exc), code="RATE_LIMITED")
+    except SessionRevokedError:
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
+    except SurfaceError as exc:
+        return _error_result(str(exc), code="HTTP_400")
+    await _record_mcp_operation_usage(
+        session=session,
+        tool_name=SEARCH_TOOL,
+        tool_group=META_GROUP,
+        params=arguments,
+        started_at=started_at,
+    )
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
+        ],
+        structuredContent=payload,
+        isError=False,
+    )
 
 
 # The executor validates with a cached validator on its Django worker thread.
@@ -507,13 +625,46 @@ async def call_generated_tool(name: str, arguments: dict):
     if context is None:
         return _error_result("Not authenticated", code="UNAUTHENTICATED")
 
+    if name in META_TOOLS:
+        arguments = _without_client_argument(arguments, {})
+    if name == SEARCH_TOOL:
+        return await _search_catalog(context, arguments)
+    runner = name if name in META_TOOLS else None
+    if runner is not None:
+        # From here on the call is the inner tool's: its scope, settings, plan,
+        # rate limit and usage record, exactly as if the client had named it.
+        name, arguments, refusal = _unwrap_run(runner, arguments)
+        if refusal is not None:
+            return refusal
+
     tool = registry.get(name)
     if tool is None:
-        return _error_result(f"Tool not found: {name}", code="NOT_FOUND")
+        return await _tool_not_found(context, name)
+    reads = bool(tool.annotations.get("readOnlyHint"))
+    arguments = _without_client_argument(arguments, tool.input_schema)
+    if _request_surface.get().read_only and not reads:
+        return _error_result(
+            f"{name} changes data, and this connection is read-only (read_only=true "
+            "in the MCP URL).",
+            code="READ_ONLY",
+        )
+    if runner is not None and reads != (runner == RUN_READ_TOOL):
+        right = RUN_READ_TOOL if reads else RUN_WRITE_TOOL
+        return _error_result(
+            f"{name} {'only reads' if reads else 'changes data'}: run it with {right}.",
+            code="WRONG_RUNNER",
+            data={"run_with": right},
+        )
     # Refuse out-of-scope tools before any bookkeeping, rate limiting or dispatch.
     if not _tool_in_token_scope(context, tool):
+        message = f"Tool is outside the token's granted scopes: {name}"
+        if _needs_new_sign_in(context, tool):
+            message += (
+                ". This sign-in is older than the tool. Sign in to the MCP server "
+                "again to approve it."
+            )
         return _error_result(
-            f"Tool is outside the token's granted scopes: {name}",
+            message,
             code="FORBIDDEN",
             data={"required_scope": tool.group},
         )
@@ -529,7 +680,13 @@ async def call_generated_tool(name: str, arguments: dict):
 
     connection, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
     if name not in enabled_names:
-        return _error_result(f"Tool is disabled: {name}", code="FORBIDDEN")
+        return _error_result(
+            f"Tool is disabled: {name}. Its group ({tool.group}) or the tool is off "
+            "for this connection, or the plan does not include it. A person can "
+            "change this in Settings > MCP Server.",
+            code="FORBIDDEN",
+            data={"group": tool.group},
+        )
 
     request_session_id = _request_session_id.get()
     if await sync_to_async(is_session_revoked)(
@@ -576,6 +733,7 @@ async def call_generated_tool(name: str, arguments: dict):
         payload = _json_safe(data if isinstance(data, dict) else {"result": data})
         is_error = False
         error_message = ""
+        error_code = ""
         result = CallToolResult(
             content=[
                 TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
@@ -587,17 +745,24 @@ async def call_generated_tool(name: str, arguments: dict):
         is_error = True
         # Stored text matches the stdio path: 5xx detail stays out of the record.
         error_message = exc.public_message
+        error_code = first_error_code(exc.data, "")
         if exc.status_code >= 500:
             # The tool and status only: the detail can quote the arguments.
             logger.warning(
                 "mcp_generated_tool_server_error", tool=name, status=exc.status_code
             )
         result = _error_result(str(exc), code=f"HTTP_{exc.status_code}", data=exc.data)
-    except Exception as exc:
+    except Exception:
         logger.exception("mcp_generated_tool_failed", tool=name)
         is_error = True
         error_message = "Tool execution failed"
-        result = _error_result(str(exc), code="INTERNAL_ERROR")
+        error_code = ""
+        # The text of an unexpected failure can quote queries or records.
+        result = _error_result(
+            "The tool failed on our side. Retrying once is safe for reads; before "
+            "repeating a write, check whether it applied.",
+            code="INTERNAL_ERROR",
+        )
 
     latency_ms = int((time.time() - started_at) * 1000)
     # Bookkeeping must never turn a finished tool call into an error, and
@@ -612,6 +777,7 @@ async def call_generated_tool(name: str, arguments: dict):
             status="error" if is_error else "success",
             error_msg=error_message,
             latency_ms=latency_ms,
+            error_code=error_code,
         )
     except Exception:
         logger.exception("usage_recording_failed", tool=name)
@@ -1301,6 +1467,21 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             await response(scope, receive, send)
             return
 
+    try:
+        surface = surface_from_request(
+            scope.get("query_string", b""), scope.get("headers", [])
+        )
+    except (SurfaceError, ValueError) as exc:
+        response = StarletteResponse(
+            content=json.dumps(
+                {"error": "invalid_request", "error_description": str(exc)}
+            ),
+            status_code=400,
+            headers={"Content-Type": "application/json"},
+        )
+        await response(scope, receive, send)
+        return
+    _request_surface.set(surface)
     _request_session_id.set(headers_str.get("mcp-session-id") or None)
     logger.debug(
         "mcp_request_authenticated",

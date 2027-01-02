@@ -56,6 +56,7 @@ def principal_for_actor(*, skill: HubSkill, actor: Actor) -> SkillPrincipal:
         user_id=user_id,
         api_key_id=key.pk if key else None,
         kind=kind,
+        agent=actor.agent,
     )
 
 

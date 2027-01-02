@@ -26,6 +26,8 @@ class FileRef(TypedDict):
 class Actor:
     user: User | None
     api_key: OrgApiKey | None
+    # The caller is a model: MCP or the in-app agent.
+    agent: bool = False
 
 
 MISSING = object()

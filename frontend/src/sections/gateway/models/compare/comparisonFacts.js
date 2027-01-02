@@ -1,6 +1,6 @@
 import { formatExactMoney } from "src/sections/common/format/money";
 import { CAPABILITIES, formatTokenCount, hasOnlyRequestPrice } from "../catalog";
-import { ACCESS } from "../catalogRows";
+import { ACCESS, ACCESS_LABELS } from "../catalogRows";
 import { hasInclusivePrice, inclusivePriceRows } from "../inclusivePricing";
 import { perRequestPrices, pricingRows } from "../detail/modelFacts";
 import { MANAGED_MODE_LABEL, OWN_KEY_LABEL } from "../../utils/providerLabel";
@@ -80,7 +80,7 @@ function priceFacts(row) {
 function accessFact(row) {
   const modes = [];
   if (soldOnCredits(row)) {
-    modes.push(`${MANAGED_MODE_LABEL} · ${row.managedOn === true ? "on" : "off"}`);
+    modes.push(MANAGED_MODE_LABEL);
   }
   const verified = (row.providerAccessState ?? "ready") === "ready";
   if (verified && [ACCESS.OWN_KEY, ACCESS.BOTH].includes(row.access)) modes.push(OWN_KEY_LABEL);
@@ -88,7 +88,9 @@ function accessFact(row) {
     const reason = "Own-key access is not verified. Try the provider read again in the catalog.";
     return modes.length ? known(modes.join(" + "), reason) : unknown(reason);
   }
-  return modes.length ? known(modes.join(" + "), row.accessReason) : known("Not callable", row.accessReason);
+  return modes.length
+    ? known(modes.join(" + "), row.accessReason)
+    : known(row.accessLabel || ACCESS_LABELS[ACCESS.NONE], row.accessReason);
 }
 
 // Only loaded catalog facts. Catalog state is NOT an observed-health verdict;

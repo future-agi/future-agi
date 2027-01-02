@@ -1,0 +1,234 @@
+list_eval_tasks:
+  title: List online evaluation tasks
+  description: >
+    List the online evaluation tasks: evaluations that score traces, spans or sessions
+    automatically. Returns project_name, status (pending, running, paused, completed or
+    failed), failure_reason, run_type, sampling_rate in percent, the evaluations and
+    filters, and last_run for each, newest first. The id is what get_eval_task,
+    pause_eval_task, resume_eval_task and update_eval_task take. Evaluations on a dataset
+    are in list_dataset_evaluations.
+  keywords:
+    [live scoring, monitor production, eval judge, pause, stopped, automatic scoring, live traffic,
+     online evaluation, sampling, wipe results]
+  params:
+    project_id: 'Project ID from list_projects. Without it, tasks of every project in the workspace.'
+    name: 'Part of the task name, in any letter case.'
+    filters: 'JSON text. Example: [{"column_id":"status","filter_config":{"filter_type":"text","filter_op":"equals","filter_value":"running"}}]. Columns: status, name (text), sampling_rate (number), created_at, last_run (datetime).'
+    sort_params: 'JSON text, such as [{"column_id":"last_run","direction":"desc"}]. Columns: name, status, sampling_rate, created_at, last_run.'
+    page_number: 'Page number, starting at 0.'
+    page_size: 'Rows per page, 1 to 100.'
+  omit: [config]
+
+get_eval_task:
+  title: Get an online evaluation task
+  description: >
+    Get one online evaluation task: status, failure_reason, run_type, row_type,
+    sampling_rate in percent, filters, spend limit, last_run, and progress for a
+    historical task (dispatched, completed, skipped, missing = still open, percent). Completed counts
+    rows that ended in an error too; skipped rows lacked a mapped attribute, and
+    list_eval_task_errors says why. The evaluations, their input mapping and judge
+    model are in list_eval_configs with task_id. Scores are read with search_traces or
+    run_sql.
+  keywords:
+    [finished, stuck, no new scores, backfill progress, rows covered, online eval, sampling,
+     paused, live scoring, result old]
+  params:
+    id: 'Task ID from list_eval_tasks or create_eval_task.'
+
+create_eval_task:
+  title: Start online evaluation
+  description: >
+    Start scoring a project's spans, traces or sessions with saved evaluations: run_type
+    continuous scores new data from now on; historical scores existing data once and needs
+    spans_limit. Every scored row is billed once per evaluation, so sampling_rate and
+    spans_limit set the cost. evals takes IDs from list_eval_configs of the same project
+    (create_eval_config makes a missing one). Returns the task ID for get_eval_task, which
+    shows the progress.
+  keywords: [live scoring, monitor production, score traffic, backfill, sample traces, automatic evals, schedule judge]
+  params:
+    project: 'Project ID from list_projects.'
+    name: 'Name of the task, such as "prod-groundedness".'
+    evals: 'Eval config IDs from list_eval_configs or create_eval_config, all of this project. IDs from list_eval_templates are refused.'
+    run_type: 'continuous = score new data from now on. historical = score existing data once.'
+    sampling_rate: 'Percent of the matching rows to score, from 1 to 100. 10 means 10%; 0.1 is refused.'
+    spans_limit: 'The most rows to score, 1 to 1000000. Needed for historical; a continuous task ignores it.'
+    row_type: 'What one result is about: spans (default), traces, sessions or voiceCalls. It cannot be changed later, and it decides the paths of an eval config''s mapping.'
+    weekly_spend_limit_usd: 'Stop new runs once the task has spent this many US dollars in a week (Monday to Sunday, UTC). Decimal text, such as "25". Runs in progress finish.'
+    reuse_existing: 'true returns a matching live task, with matched_status, instead of starting a second one. Continuous tasks only.'
+    filters: 'Which rows to score; leave out for all. Example: {"observation_type": ["llm"]}. An object, not text; unknown keys are refused.'
+    filters.date_range: 'Start and end for a historical task: ["2026-12-24T00:00:00Z", "2026-12-31T00:00:00Z"]. A continuous task ignores it.'
+    filters.observation_type: 'Span types to score, such as ["llm"], ["retriever"] or ["tool"].'
+    filters.trace_id: 'Only these trace IDs.'
+    filters.span_id: 'Only these span IDs.'
+    filters.session_id: 'Only these session IDs.'
+    filters.filters: 'Conditions that must all match. Example: [{"column_id": "customer.tier", "filter_config": {"col_type": "SPAN_ATTRIBUTE", "filter_type": "text", "filter_op": "equals", "filter_value": "gold"}}].'
+    filters.filters.column_id: 'Attribute or field name from list_trace_properties.'
+    filters.filters.filter_config: 'The test on that column: col_type, filter_type, filter_op and filter_value.'
+    filters.filters.filter_config.col_type: 'Always send it: SPAN_ATTRIBUTE for an attribute, SYSTEM_METRIC for a built-in field such as model or latency_ms.'
+    filters.filters.filter_config.filter_type: 'text, number or boolean. datetime only for a built-in field such as start_time.'
+    filters.filters.filter_config.filter_op: 'Such as equals, not_equals, contains, in, greater_than, less_than, between or is_not_null.'
+    filters.filters.filter_config.filter_value: 'The value to compare with; a list for in and between.'
+  drop:
+    - filters.project_id
+    - filters.date_preset
+    - filters.created_at
+    - filters.span_attributes_filters
+    - filters.filters.property_id
+    - filters.filters.display_name
+    - filters.filters.source
+    - filters.filters.output_type
+    - filters.filters.group
+    - filters.filters.filter_config.attribute_value_types
+    - sampling_policy
+    - run_condition
+    - webhook_url
+    - webhook_condition
+    - last_run
+    - status
+    - evals_details
+    - failed_spans
+
+update_eval_task:
+  title: Change and rerun an evaluation task
+  description: >
+    Change an online evaluation task and run it again; every call reruns it and can cost
+    credits. pause_eval_task and resume_eval_task stop and continue one without a change.
+    A running task is refused until it is paused. edit_type edit_rerun keeps all results and scores only what
+    is missing; fresh_run deletes every earlier result and scores again, and is needed to
+    change evals together with filters, sampling_rate or spans_limit.
+  keywords: [raise sampling, edit online eval, rescore, change filter, swap judge, wipe results, start over]
+  require: [eval_task_id, edit_type]
+  params:
+    eval_task_id: 'Task ID from list_eval_tasks.'
+    edit_type: 'edit_rerun = keep results, score what is missing. fresh_run = delete all results of the task and score again; they cannot be restored.'
+    name: 'New name of the task.'
+    evals: 'The complete new list of eval config IDs; one that is left out is removed from the task. Leave this field out to keep the current ones.'
+    eval_config_updates: 'Changes to eval configs of this task, such as [{"id": "<eval config ID>", "mapping": {"output": "output.value"}}]. A config that another task uses too cannot be changed here.'
+    eval_config_updates.id: 'Eval config ID from list_eval_configs with task_id.'
+    eval_config_updates.name: 'New name, unique in the project.'
+    eval_config_updates.model: 'New judge model, such as turing_flash.'
+    eval_config_updates.mapping: 'The complete new mapping, in the form of create_eval_config.'
+    sampling_rate: 'Percent of the matching rows to score, from 1 to 100.'
+    spans_limit: 'The most rows a historical task scores, 1 to 1000000.'
+    run_type: 'continuous or historical. A change to historical needs spans_limit; a change to continuous needs edit_rerun.'
+    weekly_spend_limit_usd: 'Stop new runs once the task has spent this many US dollars in a week. Decimal text, such as "25"; null removes the limit.'
+    filters: 'The complete new filters; they replace the saved ones. Same form as in create_eval_task, such as {"observation_type": ["llm"]}.'
+    filters.date_range: 'Start and end for a historical task: ["2026-12-24T00:00:00Z", "2026-12-31T00:00:00Z"].'
+    filters.observation_type: 'Span types to score, such as ["llm"] or ["tool"].'
+    filters.trace_id: 'Only these trace IDs.'
+    filters.span_id: 'Only these span IDs.'
+    filters.session_id: 'Only these session IDs.'
+    filters.filters: 'Conditions that must all match. Example: [{"column_id": "customer.tier", "filter_config": {"col_type": "SPAN_ATTRIBUTE", "filter_type": "text", "filter_op": "equals", "filter_value": "gold"}}].'
+    filters.filters.column_id: 'Attribute or field name from list_trace_properties.'
+    filters.filters.filter_config: 'The test on that column: col_type, filter_type, filter_op and filter_value.'
+    filters.filters.filter_config.col_type: 'Always send it: SPAN_ATTRIBUTE for an attribute, SYSTEM_METRIC for a built-in field such as model or latency_ms.'
+    filters.filters.filter_config.filter_type: 'text, number or boolean. datetime only for a built-in field such as start_time.'
+    filters.filters.filter_config.filter_op: 'Such as equals, not_equals, contains, in, greater_than, less_than, between or is_not_null.'
+    filters.filters.filter_config.filter_value: 'The value to compare with; a list for in and between.'
+  drop:
+    - filters.project_id
+    - filters.date_preset
+    - filters.created_at
+    - filters.span_attributes_filters
+    - filters.filters.property_id
+    - filters.filters.display_name
+    - filters.filters.source
+    - filters.filters.output_type
+    - filters.filters.group
+    - filters.filters.filter_config.attribute_value_types
+    - sampling_policy
+    - run_condition
+    - webhook_url
+    - webhook_condition
+    - eval_config_updates.eval_template
+    - eval_config_updates.config
+    - eval_config_updates.error_localizer
+    - eval_config_updates.pinned_version
+    - row_type
+    - status
+
+pause_eval_task:
+  title: Pause an evaluation task
+  description: >
+    Pause a running online evaluation task, so that it scores nothing more and costs
+    nothing more. All results stay. Only a task with status running can be paused, and
+    evaluations already in progress may still finish. resume_eval_task continues it.
+  keywords:
+    [stop scoring, hold, halt, too expensive, turn off judge, disable, live online eval, nightly,
+     sandbox]
+  params:
+    eval_task_id: 'Task ID from list_eval_tasks.'
+
+resume_eval_task:
+  title: Resume an evaluation task
+  description: >
+    Continue a paused or failed online evaluation task. It scores the rows still open, and
+    a continuous task also catches up on everything that arrived while it was stopped,
+    which can cost credits; from_now true skips that backlog. get_eval_task shows
+    the progress.
+  keywords: [unpause, switch back on, restart, turn on, recover failed task, pick up]
+  params:
+    eval_task_id: 'Task ID from list_eval_tasks, with status paused or failed.'
+    from_now: 'Continuous tasks only. true = score only what arrives from now on; what came in while it was stopped stays unscored. Default false.'
+
+list_eval_configs:
+  title: List eval configs
+  description: >
+    List eval configs: evaluations set up for one project, each with its input mapping,
+    judge model and settings. The id is what create_eval_task takes in evals, within the
+    same project; eval_template is the evaluation it runs. task_id gives what one online
+    task scores with, project_id everything set up on a project. create_eval_config adds
+    a missing one.
+  keywords:
+    [attached judge, project evaluator, model grader, configured checks, live scoring, online eval
+     set, traces automatically, sample, every span, traffic]
+  params:
+    project_id: 'Project ID from list_projects. Without it, configs of every project in the workspace.'
+    task_id: 'Task ID from list_eval_tasks: only the configs this task uses.'
+  drop: [fresh]
+  omit: [filters, eval_group]
+
+create_eval_config:
+  title: Set up an evaluation on a project
+  description: >
+    Set up an evaluation for one project and return its config ID, which create_eval_task
+    takes in evals. It says which evaluation from list_eval_templates runs and where each
+    input comes from, and scores nothing by itself. Names are unique in a project;
+    list_eval_configs shows the existing ones. get_span shows the attributes a span really has; rows without
+    a mapped attribute are skipped.
+  keywords:
+    [attach judge, attachable, map inputs, configure evaluator, live traces, online check, score
+     span, traffic, sampling]
+  require: [name, mapping]
+  params:
+    eval_template: 'Evaluation ID from list_eval_templates.'
+    project: 'Project ID from list_projects. It cannot be changed later.'
+    name: 'Name of the config, unique in the project, such as "groundedness-prod".'
+    mapping: 'A path for each input (required_keys, or the parameters of evaluate() in own code), never literal text. Spans: {"input": "input.value", "output": "output.value"}. Traces: input, output, spans.0.output.value. Sessions: transcript. {} if none.'
+    model: 'Judge model for this config. Leave it out to use the model of the evaluation.'
+    config: 'Settings of a code evaluation that has some, as {"params": {"case_insensitive": false}} for fuzzy_match. Leave it out for a judge.'
+    kb_id: 'Knowledge base ID from list_knowledge_bases that the judge may read.'
+  drop: [filters, error_localizer, pinned_version]
+
+delete_eval_task:
+  title: Delete online evaluation tasks
+  description: >
+    Delete online evaluation tasks together with every score they gave to traces, spans and
+    sessions. No tool brings them back. A running task is refused until it is paused.
+    pause_eval_task alone stops the scoring and keeps the scores. IDs that do not exist
+    are ignored as long as one does.
+  keywords: [remove monitor, remove eval task, stop scoring traces, clean up, delete scores]
+  params:
+    eval_task_ids: 'Task IDs from list_eval_tasks. Example with one: ["<task ID>"]'
+
+list_eval_task_errors:
+  title: Why an online evaluation failed
+  description: >
+    Explain why an online evaluation task has no, few or failed results: its status and
+    failure_reason, how many results succeeded, failed or were skipped, and the errors
+    grouped by cause with a count and an example. A total_count of 0 means that no trace matched
+    its filters or sampling yet, or that it has not started. counts_sampled
+    true means that only the newest results are counted. Settings are in get_eval_task.
+  keywords: [no scores, eval not running, missing results, eval logs, debug evaluator, skipped]
+  params:
+    eval_task_id: Task ID from list_eval_tasks.

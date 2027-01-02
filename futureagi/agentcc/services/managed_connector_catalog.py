@@ -454,25 +454,62 @@ def _render_managed_provider_canonical_url(provider: Mapping[str, Any]) -> str |
     return raw_url
 
 
-def canonical_managed_provider_url(
+def managed_provider_auth_placement(
+    provider: Mapping[str, Any] | None,
+) -> dict[str, str] | None:
+    """Return upstream credential placement for a ``vendor_mcp``
+    ``managed_vendor`` provider that declares ``auth.credentialParts``.
+
+    Returns ``None`` for ``rest`` providers (``restmcp`` expects
+    ``Authorization: Bearer <platform_key>`` to enforce the managed tool
+    allowlist via ``managedBearerFallback``) and for providers without explicit
+    ``credentialParts`` (default ``Authorization: Bearer``).
+    """
+    if not isinstance(provider, Mapping) or not is_managed_vendor_provider(provider):
+        return None
+    if str(provider.get("kind") or "").strip().lower() != "vendor_mcp":
+        return None
+    auth = provider.get("auth")
+    if not isinstance(auth, Mapping):
+        return None
+    raw_parts = auth.get("credentialParts")
+    if not isinstance(raw_parts, list) or not raw_parts:
+        return None
+    secret_parts = [
+        p for p in raw_parts if isinstance(p, Mapping) and p.get("secret") is True
+    ]
+    if len(secret_parts) != 1:
+        return None
+    part = secret_parts[0]
+    where = str(part.get("in") or "").strip().lower()
+    name = str(part.get("name") or "").strip()
+    if not name or where not in ("header", "query"):
+        return None
+    if where == "query":
+        return {"in": "query", "name": name}
+    raw_prefix = part.get("prefix")
+    prefix = raw_prefix if isinstance(raw_prefix, str) else ""
+    return {"in": "header", "name": name, "prefix": prefix}
+
+
+def _canonical_managed_provider(
     app_id: str, provider_id: str
-) -> tuple[str | None, str | None]:
-    """Return ``(canonical_url, canonical_app_id)`` for a ``managed_vendor``
-    provider in the active connector catalog, or ``(None, None)`` if the
-    catalog does not declare a managed provider for ``app_id/provider_id``."""
+) -> tuple[str | None, str | None, Mapping[str, Any] | None]:
+    """Return ``(canonical_url, canonical_app_id, provider)`` for a
+    ``managed_vendor`` provider in the active connector catalog."""
     from agentcc.services.connector_catalog_filter import resolve_app_alias
     from agentcc.views import connector_catalog as catalog_views
 
     bundle = catalog_views._load_catalog_bundle()
     apps = bundle.get("apps") if isinstance(bundle, Mapping) else None
     if not isinstance(apps, list):
-        return None, None
+        return None, None, None
     apps_by_id = {
         app["id"]: app for app in apps if isinstance(app, Mapping) and app.get("id")
     }
     raw_app, _chain = resolve_app_alias(app_id, apps_by_id)
     if not isinstance(raw_app, Mapping):
-        return None, None
+        return None, None, None
     canonical_app_id = str(raw_app.get("id") or "")
     providers = raw_app.get("providers") or []
     provider = next(
@@ -480,14 +517,26 @@ def canonical_managed_provider_url(
         None,
     )
     if provider is None or not is_managed_vendor_provider(provider):
-        return None, None
+        return None, None, None
     lifecycle = provider.get("lifecycle")
     if isinstance(lifecycle, Mapping) and lifecycle.get("status") == "sunset":
-        return None, None
+        return None, None, None
     rendered = _render_managed_provider_canonical_url(provider)
     if not rendered:
-        return None, None
-    return rendered, canonical_app_id
+        return None, None, None
+    return rendered, canonical_app_id, provider
+
+
+def canonical_managed_provider_url(
+    app_id: str, provider_id: str
+) -> tuple[str | None, str | None]:
+    """Return ``(canonical_url, canonical_app_id)`` for a ``managed_vendor``
+    provider in the active connector catalog, or ``(None, None)`` if the
+    catalog does not declare a managed provider for ``app_id/provider_id``."""
+    canonical_url, canonical_app_id, _provider = _canonical_managed_provider(
+        app_id, provider_id
+    )
+    return canonical_url, canonical_app_id
 
 
 def _is_saved_managed_entry(entry: Any) -> bool:
@@ -698,7 +747,7 @@ def resolve_gateway_managed_credential(
         return {"error": "forbidden"}, 403
     ref_app, ref_provider, _ref_version = parsed_ref
 
-    canonical_url, canonical_app_id = canonical_managed_provider_url(
+    canonical_url, canonical_app_id, provider = _canonical_managed_provider(
         ref_app, ref_provider
     )
     if not canonical_url or not canonical_app_id or canonical_app_id != app_id:
@@ -715,20 +764,21 @@ def resolve_gateway_managed_credential(
     secret, source = resolve_platform_vendor_key(canonical_app_id)
     if not secret:
         return {"error": "vendor_key_not_configured", "app_id": canonical_app_id}, 503
-    return (
-        {
-            "vendor": "futureagi_managed",
-            "app_id": canonical_app_id,
-            "api_key": secret,
-            "endpoint": canonical_url,
-            "source": source,
-            "auth_mode": MANAGED_VENDOR_AUTH_KIND,
-            "managed_by_platform": True,
-            "billing_model": MANAGED_BILLING_MODEL,
-            "credential_version": 1,
-        },
-        200,
-    )
+    payload: dict[str, Any] = {
+        "vendor": "futureagi_managed",
+        "app_id": canonical_app_id,
+        "api_key": secret,
+        "endpoint": canonical_url,
+        "source": source,
+        "auth_mode": MANAGED_VENDOR_AUTH_KIND,
+        "managed_by_platform": True,
+        "billing_model": MANAGED_BILLING_MODEL,
+        "credential_version": 1,
+    }
+    auth_placement = managed_provider_auth_placement(provider)
+    if auth_placement is not None:
+        payload["auth_placement"] = auth_placement
+    return payload, 200
 
 
 MANAGED_PROVIDER_PREFIX = "managed_vendor:"

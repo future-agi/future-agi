@@ -239,7 +239,9 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
 from agentcc.services.managed_models_default import (
+    enforce_managed_models_enabled,
     ensure_first_org_config,
+    hosted_managed_models_deployment,
     initial_managed_models,
 )
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
@@ -1906,6 +1908,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         validate_inline_key_policies(
                             submitted, organization=org, lookups=lookups
                         )
+                    if field == "managed_models" and hosted_managed_models_deployment():
+                        value = enforce_managed_models_enabled(value)
                     setattr(cfg, field, value)
                 if "privacy" in config_patch:
                     cfg.privacy = without_cleared_days(

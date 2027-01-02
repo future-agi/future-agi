@@ -586,15 +586,24 @@ def list_console_models(organization, workspace=None, *, user=None):
     }
     catalog_models = []
     try:
+        from agentcc.services.managed_models_default import (
+            hosted_managed_models_deployment,
+        )
+
         credits = client.get_org_credits(org_id)
+        effective_enabled = hosted_managed_models_deployment() or credits_on
         managed.update(
             available=True,
+            enabled=effective_enabled,
             balance_usd=_number(credits.get("balance_usd")),
             markup_percent=_number(credits.get("markup_percent")),
         )
+        credits_on = effective_enabled
         catalog = _catalog(client)
         if catalog.get("available") is False:
             managed["available"] = False
+            managed["enabled"] = False
+            credits_on = False
         else:
             catalog_models = [
                 m for m in catalog.get("models") or [] if isinstance(m, dict)
@@ -607,6 +616,8 @@ def list_console_models(organization, workspace=None, *, user=None):
             managed["error"] = _source_error(error)
         else:
             managed["available"] = False
+            managed["enabled"] = False
+            credits_on = False
 
     catalog_by_id = {
         m.get("id"): m for m in catalog_models if isinstance(m.get("id"), str)

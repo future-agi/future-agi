@@ -299,9 +299,9 @@ def test_publish_skill_allowlist_is_the_tools_own_non_file_fields():
         "acknowledge_warnings",
         "expected_digest",
         "expected_release_revision",
-        "evidence_run_id",
         "expected_head_version",
         "expected_head_digest",
+        "evidence_run_id",
     }
 
 
@@ -319,9 +319,9 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
         "acknowledge_warnings": False,
         "expected_digest": digest,
         "expected_release_revision": 0,
-        "evidence_run_id": str(uuid.uuid4()),
         "expected_head_version": None,
         "expected_head_digest": digest,
+        "evidence_run_id": "00000000-0000-4000-8000-000000000001",
     }
     record_usage(
         mcp_session,
@@ -341,7 +341,8 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
         mcp_session,
         "publish_skill",
         "skills",
-        {"bundle": {"SKILL.md": marker}},
+        # Text in the place of an ID is not an ID: the name stays, the text goes.
+        {"bundle": {"SKILL.md": marker}, "evidence_run_id": marker},
         "success",
         "",
         10,
@@ -355,7 +356,10 @@ def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
     assert "documents" not in stored
     assert stored[FILTERED_NAMES_KEY] == 2
     assert stored["files"][0]["path"] == "SKILL.md"
-    assert without_files.request_params == {FILTERED_NAMES_KEY: 1}
+    assert without_files.request_params == {
+        FILTERED_NAMES_KEY: 1,
+        "evidence_run_id": "[Filtered]",
+    }
     for record in (with_files, without_files):
         assert marker not in json.dumps(record.request_params)
 
@@ -626,7 +630,6 @@ def test_usage_stores_no_unknown_publish_argument_name(mcp_session):
         ("expected_digest", "PRIVATE-SKILL-TEXT-MARKER"),
         ("expected_head_digest", "sha256:PRIVATE-SKILL-TEXT-MARKER"),
         ("dry_run", "PRIVATE-SKILL-TEXT-MARKER"),
-        ("evidence_run_id", "PRIVATE-SKILL-TEXT-MARKER"),
     ],
 )
 def test_usage_redacts_publish_values_that_fail_their_schema(mcp_session, key, value):
@@ -678,18 +681,17 @@ def test_usage_redacts_publish_values_when_the_schema_cannot_be_evaluated(
 
 @pytest.mark.django_db
 def test_usage_keeps_publish_values_that_fit_their_schema(mcp_session):
-    from mcp_server.usage_helpers import record_usage
+    from mcp_server.usage_helpers import MAX_KEPT_CHARS, record_usage
 
     digest = "sha256:" + "a" * 64
     sent = {
-        "note": "n" * 2000,
+        "note": "n" * MAX_KEPT_CHARS,
         "labels": ["prod", "stable-1"],
         "tags": ["a.b"],
         "dry_run": False,
         "acknowledge_warnings": True,
         "expected_digest": digest,
         "expected_release_revision": 3,
-        "evidence_run_id": str(uuid.uuid4()),
         "expected_head_version": 2,
         "expected_head_digest": digest,
     }
@@ -1361,26 +1363,37 @@ def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
     assert _versions(template).count() == 1
 
 
+def _assert_shortened_description(result, template):
+    """An agent that has only MCP cannot read a refused prompt anywhere else."""
+    assert result["id"] == str(template.id)
+    assert result["name"] == template.name
+    assert "characters left out" in result["description"]
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["shortened_text"] == ["/description"]
+    assert "Do not save such a text back" in result["_mcp"]["message"]
+    template.refresh_from_db()
+    assert template.description == "x" * 70000
+
+
 @pytest.mark.django_db
-def test_oversized_saved_template_read_remains_a_size_error(user, workspace):
+def test_oversized_saved_template_read_is_shortened(user, workspace):
     template = _template(user.organization, workspace, "Large saved", saved=True)
     template.description = "x" * 70000
     template.save(update_fields=["description"])
     load_urlconf_outside_workspace()
 
-    with pytest.raises(APIExecutionError) as error:
-        executor.execute_sync(
-            registry.get("get_prompt_template"),
-            {"id": str(template.id)},
-            MCPRequestContext(user, user.organization, workspace),
-        )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(user, user.organization, workspace),
+    )
 
-    assert error.value.status_code == 413
+    _assert_shortened_description(result, template)
     assert _versions(template).count() == 1
 
 
 @pytest.mark.django_db
-def test_oversized_read_of_an_existing_draft_remains_a_size_error(user, workspace):
+def test_oversized_read_of_an_existing_draft_is_shortened(user, workspace):
     from model_hub.models.run_prompt import PromptVersion
 
     template = _template(user.organization, workspace, "Large draft", saved=False)
@@ -1394,14 +1407,13 @@ def test_oversized_read_of_an_existing_draft_remains_a_size_error(user, workspac
     template.save(update_fields=["description"])
     load_urlconf_outside_workspace()
 
-    with pytest.raises(APIExecutionError) as error:
-        executor.execute_sync(
-            registry.get("get_prompt_template"),
-            {"id": str(template.id)},
-            MCPRequestContext(user, user.organization, workspace),
-        )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(user, user.organization, workspace),
+    )
 
-    assert error.value.status_code == 413
+    _assert_shortened_description(result, template)
     assert _versions(template).count() == 1
 
 
@@ -1654,7 +1666,7 @@ def test_oversized_invalid_must_pass_amend_through_real_view_keeps_refusal_count
 
 
 @pytest.mark.django_db
-def test_oversized_parked_build_cancel_reports_canceled_through_real_view(
+def test_parked_build_cancel_with_large_stage_output_reports_canceled(
     user, workspace, settings
 ):
     from simulate.models import HostedHarnessJob, HostedHarnessStageOutput
@@ -1686,12 +1698,13 @@ def test_oversized_parked_build_cancel_reports_canceled_through_real_view(
 
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.CANCELED
-    assert result["_mcp"]["truncated"] is True
-    assert result["_mcp"]["http_status"] == 200
-    assert "cancellation" in result["_mcp"]["message"].lower()
-    assert "may or may not" not in result["_mcp"]["message"]
-    assert result["status"] == {"state": "canceled", "cancel_status": "requested"}
-    assert result["job"] == {"job_id": str(job.id), "run_id": str(job.run_id)}
+    # A coding agent gets the build without its stage outputs, so the answer fits.
+    assert "_mcp" not in result
+    assert "x" * 1000 not in json.dumps(result, default=str)
+    assert result["status"]["state"] == "canceled"
+    assert result["status"]["cancel_status"] == "requested"
+    assert result["job"]["job_id"] == str(job.id)
+    assert result["job"]["run_id"] == str(job.run_id)
     assert "stage_outputs" not in result
     assert "receipts" not in result
     assert "receipt_counts" not in result
@@ -1819,10 +1832,47 @@ def test_oversized_unknown_write_names_verification_read(execute_write_response)
 
 
 @pytest.mark.django_db
-def test_oversized_read_post_remains_a_size_error(user, workspace):
+def test_oversized_read_post_is_shortened(user, workspace):
     # List-eval-templates is a read even though its filters use a POST body.
     with patch.object(
         executor, "_normalize_response", return_value={"items": ["x" * 100000]}
+    ):
+        result = executor.execute_sync(
+            registry.get("list_eval_templates"),
+            {},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+    assert "characters left out" in result["items"][0]
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["shortened_text"] == ["/items/0"]
+    assert "succeeded" not in result["_mcp"]["message"]
+
+
+@pytest.mark.django_db
+def test_oversized_read_says_which_rows_had_to_go_and_how_to_read_them(user, workspace):
+    rows = [{"id": i, "text": "x" * 200, "n": [i] * 300} for i in range(100)]
+    with patch.object(executor, "_normalize_response", return_value={"items": rows}):
+        result = executor.execute_sync(
+            registry.get("list_eval_templates"),
+            {"search": "tone"},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+    kept = len(result["items"])
+    assert 0 < kept < 100
+    assert result["items"] == rows[:kept]
+    assert result["_mcp"]["left_out"] == [
+        {"path": "/items", "kept": kept, "total": 100}
+    ]
+    assert result["_mcp"]["retry_arguments"] == {"search": "tone", "page_size": kept}
+
+
+@pytest.mark.django_db
+def test_oversized_read_that_cannot_be_shortened_remains_a_size_error(user, workspace):
+    # Thousands of small fields: no long text and no list to cut.
+    with patch.object(
+        executor,
+        "_normalize_response",
+        return_value={f"field_{i}": i for i in range(10000)},
     ):
         with pytest.raises(APIExecutionError) as error:
             executor.execute_sync(

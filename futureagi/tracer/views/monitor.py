@@ -54,6 +54,7 @@ from tracer.models.monitor import (
 from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
 from tracer.serializers.monitor import (
+    AgentAlertLogSerializer,
     UserAlertMonitorBulkMuteRequestSerializer,
     UserAlertMonitorBulkSelectionFilterSerializer,
     UserAlertMonitorCreateResponseSerializer,
@@ -92,6 +93,7 @@ from tracer.utils.monitor_graphs import (
 )
 from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.validators import validate_slack_webhook_url
+from tracer.views.agent_answers import for_agent
 
 logger = structlog.get_logger(__name__)
 
@@ -194,6 +196,36 @@ def _monitor_list_status(monitor) -> str:
     if monitor.project_id is None:
         return "needs_project"
     return "triggered" if monitor.has_unresolved_logs else "healthy"
+
+
+def _agent_monitor_row(monitor, row) -> dict:
+    """One rule for an agent: what it watches, where, and at which threshold."""
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "project_id": monitor.project_id,
+        "project_name": monitor.project.name if monitor.project else None,
+        # The value the metric_type filter takes, and the name people see.
+        "metric_type": monitor.metric_type,
+        "metric_name": row["metric_name"],
+        "filters": row.get("filters"),
+        "threshold_type": monitor.threshold_type,
+        "threshold_rule": row["threshold_rule"],
+        "threshold_operator": monitor.threshold_operator,
+        "critical_threshold_value": monitor.critical_threshold_value,
+        "warning_threshold_value": monitor.warning_threshold_value,
+        "check_every_minutes": monitor.alert_frequency,
+        "is_mute": monitor.is_mute,
+        "status": _monitor_list_status(monitor),
+        "no_of_alerts": monitor.no_of_alerts,
+        "last_triggered": (
+            monitor.last_triggered.isoformat() if monitor.last_triggered else None
+        ),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        # The response contract requires it; an agent reads list_fired_alerts.
+        "trends": [],
+    }
 
 
 def _unchanged_destinations(definition, original) -> dict[str, str]:
@@ -746,11 +778,35 @@ class UserAlertMonitorView(
     @action(detail=False, methods=["get"], pagination_class=None)
     def list_monitors(self, request, *args, **kwargs):
         page_size = request.validated_query_data["page_size"]
+        if for_agent(request):
+            known = MonitorMetricTypeChoices.values
+            wrong = set(request.validated_query_data.get("metric_type", [])) - set(
+                known
+            )
+            if wrong:
+                return self._gm.bad_request(
+                    f"{sorted(wrong)[0]!r} is not a metric_type. "
+                    f"Use one of: {', '.join(known)}."
+                )
         try:
             queryset, total_records = self.get_queryset()
             monitor_objs = list(queryset)
             serializer = self.get_serializer(monitor_objs, many=True)
             monitors = serializer.data
+            if for_agent(request):
+                return self._gm.success_response(
+                    {
+                        "column_config": [],
+                        "table": [
+                            _agent_monitor_row(monitor, row)
+                            for monitor, row in zip(monitor_objs, monitors, strict=True)
+                        ],
+                        "metadata": {
+                            "total_rows": total_records,
+                            "total_pages": math.ceil(total_records / page_size),
+                        },
+                    }
+                )
             trends_by_id = self._get_batch_trend_data(monitor_objs)
             response = {}
             column_config = [
@@ -1421,6 +1477,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def get_serializer_class(self):
         if self.action in {"create", "update", "partial_update"}:
             return UserAlertMonitorLogWriteSerializer
+        if self.action == "list" and for_agent(getattr(self, "request", None)):
+            return AgentAlertLogSerializer
         return super().get_serializer_class()
 
     def get_serializer(self, *args, **kwargs):
@@ -1444,6 +1502,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
                 alert__organization=organization,
             )
         )
+        if for_agent(self.request):
+            queryset = queryset.select_related("alert__project")
         return queryset
 
     @validated_request(

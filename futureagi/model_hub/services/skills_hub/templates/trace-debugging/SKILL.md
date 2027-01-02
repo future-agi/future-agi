@@ -47,7 +47,7 @@ meaning and input mapping before interpreting a low or high score.
 
 Propose a minimal regression case from redacted or synthetic inputs. Only with
 approval to execute an evaluation and incur any associated cost, use
-`test_evaluation` with an existing template and schema-valid test inputs. Do not
+`run_evaluation` with an existing template and schema-valid test inputs. Do not
 create online tasks, rerun workloads, or overwrite results during read-only triage.
 
 ## Return an actionable diagnosis

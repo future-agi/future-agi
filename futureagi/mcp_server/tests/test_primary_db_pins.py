@@ -215,7 +215,7 @@ def test_mcp_executor_pins_workspace_and_write_checks_to_primary(
         "WorkspaceMembership",
     ]
     lagging_replica.freeze()
-    view = Mock(return_value=Response({"result": {"ok": True}}))
+    view = Mock(return_value=Response({"ok": True}))
     # Model a function view. A bare Mock synthesizes a class for any lookup.
     view.cls = None
     match = SimpleNamespace(func=view, args=(), kwargs={})

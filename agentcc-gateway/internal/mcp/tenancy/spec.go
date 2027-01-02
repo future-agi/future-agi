@@ -50,10 +50,11 @@ type spec struct {
 	// server; "" for a server reached through Deps.ClientFactory.
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
-	builtinIDs    []string
-	managed       bool
-	managedVendor bool
-	perUser       bool
+	builtinIDs       []string
+	managed          bool
+	managedVendor    bool
+	managedPlacement *managedAuthPlacement
+	perUser          bool
 	// sharedOAuth: the client pins the org's signed-in OAuth grant from
 	// Deps.SharedCredentials. signedIn means the pushed config names
 	// that account as active, so the server can connect.
@@ -251,6 +252,14 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	}
 	if sp.managedVendor {
 		fp["managed_vendor"] = true
+		if placement := catalogManagedPlacement(cat, s.CatalogRef); placement != nil {
+			sp.managedPlacement = placement
+			fp["managed_placement"] = map[string]string{
+				"in":     placement.in,
+				"name":   placement.name,
+				"prefix": placement.prefix,
+			}
+		}
 	}
 	sp.fp = fingerprint(fp)
 	return sp, nil
@@ -445,4 +454,56 @@ func uniq(ids ...string) []string {
 		}
 	}
 	return out
+}
+
+type managedAuthPlacement struct {
+	in     string
+	name   string
+	prefix string
+}
+
+type providerKindCatalog interface {
+	ProviderKind(app, provider string) string
+}
+
+// catalogManagedPlacement returns the single secret header or query placement
+// declared on a vendor_mcp managed_vendor provider's manifest, or nil when
+// absent or for non-vendor_mcp providers (e.g. REST managed providers served
+// through restmcp, which must keep Authorization: Bearer).
+func catalogManagedPlacement(cat credtemplate.Catalog, catalogRef string) *managedAuthPlacement {
+	if cat == nil || catalogRef == "" {
+		return nil
+	}
+	app, rest, ok := strings.Cut(catalogRef, "/")
+	if !ok || app == "" {
+		return nil
+	}
+	provider, _, _ := strings.Cut(rest, "@")
+	if provider == "" {
+		return nil
+	}
+	kc, ok := cat.(providerKindCatalog)
+	if !ok || kc.ProviderKind(app, provider) != "vendor_mcp" {
+		return nil
+	}
+	_, declared, ok := cat.CredentialParts(app, provider)
+	if !ok || len(declared) != 1 {
+		return nil
+	}
+	d := &declared[0]
+	if !d.Secret || d.Customer || d.Host != nil || d.Name == "" {
+		return nil
+	}
+	if d.In != credtemplate.InHeader && d.In != credtemplate.InQuery {
+		return nil
+	}
+	prefix := ""
+	if d.In == credtemplate.InHeader {
+		prefix = d.Prefix
+	}
+	return &managedAuthPlacement{
+		in:     string(d.In),
+		name:   d.Name,
+		prefix: prefix,
+	}
 }

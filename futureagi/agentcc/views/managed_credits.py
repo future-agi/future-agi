@@ -129,6 +129,7 @@ from agentcc.services.auto_reload_consent import (
 from agentcc.services.gateway_admin import credits as gateway_credits
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.managed_credit_entries import credit_entries, credit_entries_page
+from agentcc.services.managed_models_default import hosted_managed_models_deployment
 from tfc.ee_gating import wallet_after_current_month
 from tfc.logging.checkout_format import SESSION_ID as CHECKOUT_SESSION_ID
 from tfc.utils.api_contracts import validated_request
@@ -494,18 +495,27 @@ def _gateway_account(org: Organization) -> tuple[dict | None, str | None]:
         return None, "unreachable"
 
 
-def _gateway_lacks_account(state: dict, account: "_AccountLike | None") -> bool:
+def _gateway_lacks_account(
+    state: dict,
+    account: "_AccountLike | None",
+    *,
+    allow_uncreated_zero: bool = False,
+) -> bool:
     """Whether the gateway holds no account for an org the ledger knows.
 
     The admin GET has no "exists" field: an org with no account hash reads as
     zeros at version 0, as a freshly pushed zero account does. Zeros count as
-    missing only when the ledger disagrees: the org has no ledger account yet,
-    or the ledger has a credit-side version or a settled spend the gateway
-    would hold after any push.
+    missing only when the ledger disagrees: the org has a credit-side version
+    or settled spend the gateway would hold after any push (or, on non-hosted
+    opt-in orgs, no ledger account yet). When ``allow_uncreated_zero`` is True
+    (hosted always-on orgs before any purchase/grant), an absent ledger account
+    with an all-zero gateway balance is in agreement at $0.00, not syncing.
     """
     if any(state[name] != 0 for name in _UNPUSHED_ACCOUNT_FIELDS):
         return False
-    return account is None or account.version > 0 or account.settled_spend_micros > 0
+    if account is None:
+        return not allow_uncreated_zero
+    return account.version > 0 or account.settled_spend_micros > 0
 
 
 def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
@@ -571,10 +581,16 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
     ledger account already reads as zero totals and default settings below.
     """
     config = _active_config(org)
-    opted_in = _opted_in(config)
     account = ledger.get_account(org)
     state, warning = _gateway_account(org)
-    if state is not None and opted_in and _gateway_lacks_account(state, account):
+    hosted = hosted_managed_models_deployment()
+    stored_enabled = _managed_models(config).get("enabled") is True
+    opted_in = hosted or _opted_in(config)
+    if (
+        state is not None
+        and opted_in
+        and _gateway_lacks_account(state, account, allow_uncreated_zero=hosted)
+    ):
         # Preserve the warning without writing an account or pushing gateway state.
         state, warning = None, "syncing"
 
@@ -590,7 +606,10 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         # behind the ledger is drift, which the reconciler reports, not credit.
         pending = usd(max(state["spent_micros"] - balance.settled_spend_micros, 0))
     settings = _settings(account, _min_topup_usd(config))
-    managed_enabled = _managed_models(config).get("enabled") is True
+    if warning == "managed_models_disabled":
+        managed_enabled = False
+    else:
+        managed_enabled = hosted or stored_enabled
     # The wallet stays visible where credits cannot be bought.
     wallet_enabled = bool(
         managed_enabled

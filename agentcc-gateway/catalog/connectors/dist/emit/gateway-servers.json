@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2027.01.01.0",
-    "sha256": "830611b00ed73c5c39cb13895302526bcc0e108c8cd6deb1d7808d8534b0d610"
+    "version": "2027.01.01.1",
+    "sha256": "be9ce8f11054f3f5c7329dca327126129bc446bf26c9c0b889a40c06dc9a3d4d"
   },
   "servers": [
     {
@@ -11486,17 +11486,25 @@
       }
     },
     {
-      "catalogRef": "browserbase/managed@1.0.0",
+      "catalogRef": "browserbase/managed@1.1.0",
       "app": "browserbase",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "query",
+          "name": "browserbaseApiKey",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.browserbase.com/mcp",
         "transport": "http",
-        "catalog_ref": "browserbase/managed@1.0.0"
+        "catalog_ref": "browserbase/managed@1.1.0"
       }
     },
     {
@@ -17257,17 +17265,25 @@
       }
     },
     {
-      "catalogRef": "comfy-cloud/managed@1.0.0",
+      "catalogRef": "comfy-cloud/managed@1.1.0",
       "app": "comfy-cloud",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "X-API-Key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://cloud.comfy.org/mcp",
         "transport": "http",
-        "catalog_ref": "comfy-cloud/managed@1.0.0"
+        "catalog_ref": "comfy-cloud/managed@1.1.0"
       }
     },
     {
@@ -24334,17 +24350,25 @@
       }
     },
     {
-      "catalogRef": "dune/managed@1.0.0",
+      "catalogRef": "dune/managed@1.1.0",
       "app": "dune",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "x-dune-api-key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://api.dune.com/mcp/v1",
         "transport": "http",
-        "catalog_ref": "dune/managed@1.0.0"
+        "catalog_ref": "dune/managed@1.1.0"
       }
     },
     {
@@ -26964,17 +26988,25 @@
       }
     },
     {
-      "catalogRef": "exa/managed@1.0.0",
+      "catalogRef": "exa/managed@1.1.0",
       "app": "exa",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "x-api-key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.exa.ai/mcp",
         "transport": "http",
-        "catalog_ref": "exa/managed@1.0.0"
+        "catalog_ref": "exa/managed@1.1.0"
       }
     },
     {
@@ -43744,17 +43776,25 @@
       }
     },
     {
-      "catalogRef": "lusha/managed@1.0.0",
+      "catalogRef": "lusha/managed@1.1.0",
       "app": "lusha",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "x-api-key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.lusha.com",
         "transport": "http",
-        "catalog_ref": "lusha/managed@1.0.0"
+        "catalog_ref": "lusha/managed@1.1.0"
       }
     },
     {
@@ -47251,17 +47291,25 @@
       }
     },
     {
-      "catalogRef": "mixpanel/managed@1.0.0",
+      "catalogRef": "mixpanel/managed@1.1.0",
       "app": "mixpanel",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.mixpanel.com/mcp",
         "transport": "http",
-        "catalog_ref": "mixpanel/managed@1.0.0"
+        "catalog_ref": "mixpanel/managed@1.1.0"
       }
     },
     {
@@ -48287,17 +48335,25 @@
       }
     },
     {
-      "catalogRef": "mux/managed@1.0.0",
+      "catalogRef": "mux/managed@1.1.0",
       "app": "mux",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.mux.com",
         "transport": "http",
-        "catalog_ref": "mux/managed@1.0.0"
+        "catalog_ref": "mux/managed@1.1.0"
       }
     },
     {
@@ -59071,17 +59127,25 @@
       }
     },
     {
-      "catalogRef": "ref/managed@1.0.0",
+      "catalogRef": "ref/managed@1.1.0",
       "app": "ref",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "x-ref-api-key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://api.ref.tools/mcp",
         "transport": "http",
-        "catalog_ref": "ref/managed@1.0.0"
+        "catalog_ref": "ref/managed@1.1.0"
       }
     },
     {
@@ -66635,17 +66699,25 @@
       }
     },
     {
-      "catalogRef": "statsig/managed@1.0.0",
+      "catalogRef": "statsig/managed@1.1.0",
       "app": "statsig",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "statsig-api-key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://api.statsig.com/v3/mcp",
         "transport": "http",
-        "catalog_ref": "statsig/managed@1.0.0"
+        "catalog_ref": "statsig/managed@1.1.0"
       }
     },
     {
@@ -67507,17 +67579,25 @@
       }
     },
     {
-      "catalogRef": "surfer-seo/managed@1.0.0",
+      "catalogRef": "surfer-seo/managed@1.1.0",
       "app": "surfer-seo",
       "provider": "managed",
       "default": false,
       "kind": "vendor_mcp",
       "auth": "managed_vendor",
       "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "X-API-Key",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
       "server": {
         "url": "https://mcp.surferseo.com/mcp",
         "transport": "http",
-        "catalog_ref": "surfer-seo/managed@1.0.0"
+        "catalog_ref": "surfer-seo/managed@1.1.0"
       }
     },
     {
