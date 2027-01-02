@@ -189,16 +189,8 @@ def _full_generation_refusal(gm, dataset):
     return None
 
 
-def _remove_unstarted_rows(
-    dataset,
-    new_rows_id,
-    generated_names,
-    *,
-    unstarted_new_column_ids=None,
-    existing_row_ids=None,
-    keep_running_column_ids=None,
-):
-    """Take back rows (and unstarted new-column cells) of a failed dispatch."""
+def _remove_unstarted_rows(dataset, new_rows_id, generated_names):
+    """Take back the rows of an append whose job was never started."""
     now = timezone.now()
     with transaction.atomic():
         Cell.objects.filter(dataset=dataset, row_id__in=new_rows_id).update(
@@ -207,33 +199,12 @@ def _remove_unstarted_rows(
         Row.objects.filter(dataset=dataset, id__in=new_rows_id).update(
             deleted=True, deleted_at=now
         )
-        if unstarted_new_column_ids:
-            existing_cells = Cell.objects.filter(
-                dataset=dataset,
-                column_id__in=list(unstarted_new_column_ids),
-                status=CellStatus.RUNNING.value,
-                deleted=False,
-            )
-            if existing_row_ids:
-                existing_cells = existing_cells.filter(
-                    row_id__in=list(existing_row_ids)
-                )
-            existing_cells.update(
-                value="",
-                status=CellStatus.PASS.value,
-                updated_at=now,
-            )
-        cols_to_complete = Column.objects.filter(
+        Column.objects.filter(
             dataset=dataset,
             name__in=generated_names,
             status=StatusType.RUNNING.value,
             deleted=False,
-        )
-        if keep_running_column_ids:
-            cols_to_complete = cols_to_complete.exclude(
-                id__in=list(keep_running_column_ids)
-            )
-        cols_to_complete.update(status=StatusType.COMPLETED.value)
+        ).update(status=StatusType.COMPLETED.value)
 
 
 class AddSyntheticData(APIView):
@@ -382,9 +353,9 @@ class AddSyntheticData(APIView):
                                 dataset=dataset,
                                 column=column,
                                 row_id=row_id,
-                                value=None if column.name in generated_names else "",
+                                value=None if gen_new_columns else "",
                                 status=CellStatus.RUNNING.value
-                                if column.name in generated_names
+                                if gen_new_columns
                                 else CellStatus.PASS.value,
                             )
                             for row_id in row_ids
@@ -427,26 +398,17 @@ class AddSyntheticData(APIView):
                     pk__in=[c.pk for c in fill_columns if c.name in generated_names]
                 ).update(status=StatusType.RUNNING.value)
 
-            generated_new_column_ids = [
-                c.id for c in generated_columns if c.name in generated_names
-            ]
-            new_cols_dispatched = False
             try:
-                if (
-                    validated_data["fill_existing_rows"]
-                    and gen_new_columns
-                    and generated_new_column_ids
-                ):
+                if validated_data["fill_existing_rows"] and gen_new_columns:
                     generate_new_columns.delay(
                         dataset_id=dataset_id,
                         row_ids=row_ids,
                         validated_data=validated_data,
                         new_columns_required_info=gen_new_columns,
-                        new_column_db_model_ids=generated_new_column_ids,
+                        new_column_db_model_ids=[c.id for c in generated_columns],
                         gen_columns=gen_columns,
                         max_order=max_order,
                     )
-                    new_cols_dispatched = True
                 generate_new_rows.delay(
                     dataset_id,
                     {**validated_data, "append_only": True},
@@ -457,18 +419,7 @@ class AddSyntheticData(APIView):
                 logger.exception(
                     "synthetic_append_dispatch_failed", dataset_id=str(dataset_id)
                 )
-                _remove_unstarted_rows(
-                    dataset,
-                    new_rows_id,
-                    generated_names,
-                    unstarted_new_column_ids=(
-                        None if new_cols_dispatched else generated_new_column_ids
-                    ),
-                    existing_row_ids=row_ids,
-                    keep_running_column_ids=(
-                        generated_new_column_ids if new_cols_dispatched else None
-                    ),
-                )
+                _remove_unstarted_rows(dataset, new_rows_id, generated_names)
                 return self._gm.internal_server_error_response(
                     get_error_message("FAILED_TO_ADD_SYNTHETIC_DATA")
                 )

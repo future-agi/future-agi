@@ -26,14 +26,10 @@ from rest_framework.exceptions import (
 )
 
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import SourceChoices
+from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
-from model_hub.services.column_state_reconciler import (
-    sanitize_copied_cell_status,
-    sanitize_copied_dataset_config,
-)
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.validators.dataset_validators import available_dataset_copy_name
 from model_hub.views.develop_dataset import (
@@ -209,7 +205,7 @@ def copy_dataset(request, transfer):
         organization=source.organization,
         workspace=transfer.target,
         model_type=source.model_type,
-        dataset_config=sanitize_copied_dataset_config(source.dataset_config),
+        dataset_config=source.dataset_config,
         user=request.user,
     )
     column_ids = {}
@@ -269,7 +265,11 @@ def copy_dataset(request, transfer):
                 value=value,
                 value_infos=value_infos,
                 # A failed cell holds an error, not data.
-                status=sanitize_copied_cell_status(status),
+                status=(
+                    CellStatus.ERROR.value
+                    if status == CellStatus.ERROR.value
+                    else CellStatus.PASS.value
+                ),
             )
         )
         if len(cells) >= BATCH_SIZE:

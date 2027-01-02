@@ -37,10 +37,6 @@ from model_hub.utils.utils import (
 from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
 from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
-from model_hub.views.utils.hugginface import (
-    mark_huggingface_import_columns_failed,
-    record_huggingface_import_workflow_id,
-)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
@@ -223,7 +219,6 @@ class AddRowsFromHuggingFaceView(APIView):
 
                 column_order = dataset.column_order
                 column_config = dataset.column_config or {}
-                imported_column_ids = []
                 # Process Columns, Rows, and Cells
                 for column_info in first_row["features"]:
                     column_name = column_info["name"].strip()
@@ -235,7 +230,6 @@ class AddRowsFromHuggingFaceView(APIView):
                         )
                         column.status = StatusType.RUNNING.value
                         column.save()
-                        imported_column_ids.append(str(column.id))
 
                     except Column.DoesNotExist:
                         column = Column.objects.create(
@@ -246,7 +240,6 @@ class AddRowsFromHuggingFaceView(APIView):
                             dataset=dataset,
                             status=StatusType.RUNNING.value,
                         )
-                        imported_column_ids.append(str(column.id))
 
                         column_order.append(str(column.id))
 
@@ -313,33 +306,20 @@ class AddRowsFromHuggingFaceView(APIView):
             import tfc.temporal.background_tasks.activities  # noqa: F401
             from tfc.temporal.drop_in import start_activity
 
-            try:
-                workflow_id = start_activity(
-                    "process_huggingface_dataset_activity",
-                    args=(
-                        str(dataset.id),
-                        dataset_name,
-                        config_name,
-                        split,
-                        str(organization.id),
-                        new_rows_count,
-                        column_order,
-                        new_row_ids,
-                        revision,
-                        imported_column_ids,
-                    ),
-                    queue="tasks_l",
-                )
-            except Exception:
-                mark_huggingface_import_columns_failed(
-                    dataset_id=str(dataset.id),
-                    column_order=column_order,
-                    imported_column_ids=imported_column_ids,
-                    rows=new_row_ids,
-                )
-                raise
-            record_huggingface_import_workflow_id(
-                str(dataset.id), imported_column_ids, workflow_id
+            start_activity(
+                "process_huggingface_dataset_activity",
+                args=(
+                    str(dataset.id),
+                    dataset_name,
+                    config_name,
+                    split,
+                    str(organization.id),
+                    new_rows_count,
+                    column_order,
+                    new_row_ids,
+                    *([revision] if revision else []),
+                ),
+                queue="tasks_l",
             )
             # for index, row in data.iterrows():
             #     new_row = Row.objects.create(

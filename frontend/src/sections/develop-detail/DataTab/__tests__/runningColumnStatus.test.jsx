@@ -715,41 +715,4 @@ describe("cached dataset pages when a run ends", () => {
     expect(queryFn).toHaveBeenCalledOnce();
     unsubscribe();
   });
-
-  it("syncs status transitions for non-job (OTHERS/media/dynamic) columns into page-0 cache", () => {
-    const othersCol = (id, status) => ({
-      id,
-      name: "Column 1",
-      origin_type: "OTHERS",
-      data_type: "document",
-      status,
-    });
-    const client = clientWith([othersCol("c1", "Running")]);
-
-    const refreshing = sync(client, [othersCol("c1", "Completed")]);
-
-    expect(refreshing).toBe(false);
-    expect(
-      client.getQueryData(firstPage).data.result.column_config[0].status,
-    ).toBe("Completed");
-    expect(stalePages(client)).toEqual(Object.keys(pages));
-  });
-
-  it("syncs Uploading -> Failed transition for media OTHERS column without tracked job columns", () => {
-    const mediaCol = (status) => ({
-      id: "m1",
-      name: "image_url",
-      origin_type: "OTHERS",
-      data_type: "image",
-      status,
-    });
-    const client = clientWith([mediaCol("Uploading")]);
-
-    const refreshing = sync(client, [mediaCol("Failed")]);
-
-    expect(refreshing).toBe(false);
-    expect(
-      client.getQueryData(firstPage).data.result.column_config[0].status,
-    ).toBe("Failed");
-  });
 });

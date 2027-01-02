@@ -29,8 +29,6 @@ import { AudioPlaybackProvider } from "src/components/custom-audio/context-provi
 import { APP_CONSTANTS } from "src/utils/constants";
 import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/EvaluateCellRenderer/CompositeEvalDialog";
 
-const MAX_UNCHANGED_COMPARE_TICKS = 24;
-
 // Define status types that require refreshing
 const RefreshStatus = [
   "Running",
@@ -38,8 +36,6 @@ const RefreshStatus = [
   "Editing",
   "ExperimentEvaluation",
   "PartialRun",
-  "Uploading",
-  "Processing",
 ];
 
 const CompareData = ({
@@ -64,22 +60,7 @@ const CompareData = ({
   const [columnData, setColumnData] = useState([]);
   const [hasData, setHasData] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [hasRefreshingColumns, setHasRefreshingColumns] = useState(false);
-  const activePagesRef = useRef(new Set());
-  const pageFingerprintsRef = useRef(new Map());
-  const cycleSeenPagesRef = useRef(new Set());
-  const cycleSawChangeRef = useRef(false);
-  const unchangedPollTicksRef = useRef(0);
-  const pollCyclePendingRef = useRef(false);
-
-  const resetComparePollingState = useCallback(() => {
-    activePagesRef.current.clear();
-    pageFingerprintsRef.current.clear();
-    cycleSeenPagesRef.current.clear();
-    cycleSawChangeRef.current = false;
-    unchangedPollTicksRef.current = 0;
-    pollCyclePendingRef.current = false;
-  }, []);
+  const isRefreshingColumns = useRef(null);
 
   preventHeaderSelection();
   const [expandRow, setExpandRow] = useState(null);
@@ -119,33 +100,25 @@ const CompareData = ({
 
   // Update the interval effect to only run when there are pending items
   React.useEffect(() => {
-    if (!hasRefreshingColumns) {
-      return undefined;
-    }
+    let intervalId;
 
-    const intervalId = setInterval(() => {
-      // Never prune active/in-flight pages or increment unchangedPollTicksRef
-      // on an incomplete cycle: a cycle only counts as unchanged once ALL
-      // currently active pages have reported in the cycle with zero changes.
-      if (pollCyclePendingRef.current && cycleSawChangeRef.current) {
-        unchangedPollTicksRef.current = 0;
-      }
-      pollCyclePendingRef.current = true;
-      cycleSeenPagesRef.current.clear();
-      cycleSawChangeRef.current = false;
-      refreshGrid();
-    }, 10000);
+    // Only create the interval if there are pending columns
+    if (isRefreshingColumns.current) {
+      intervalId = setInterval(() => {
+        refreshGrid();
+      }, 10000);
+    }
 
     // Clean up function to clear the interval when component unmounts or dependencies change
     return () => {
-      clearInterval(intervalId);
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
     };
-  }, [hasRefreshingColumns, refreshGrid]); // Dependency on pending items
+  }, [isRefreshingColumns, refreshGrid]); // Dependency on pending items
 
   // Add effect to refresh grid when selectedDatasetsValues changes
   React.useEffect(() => {
-    resetComparePollingState();
-    setHasRefreshingColumns(false);
     if (compareId?.current) {
       deleteCompare(compareId.current);
       compareId.current = null;
@@ -307,7 +280,6 @@ const CompareData = ({
         // Check if selected datasets is valid
         if (!selectedDatasetsValues || selectedDatasetsValues.length <= 1) {
           setHasData(false);
-          setHasRefreshingColumns(false);
           params.success({
             rowData: [],
             rowCount: 0,
@@ -381,80 +353,13 @@ const CompareData = ({
             }
           }
 
-          // Update refreshing state across all loaded pages. Only increment
-          // unchangedPollTicks once per full poll cycle across active pages so
-          // a single unchanged or completed page never hides live progress.
+          // Update refreshing state if needed
           if (refresh.length > 0) {
-            const compareFingerprint = JSON.stringify({
-              statuses: columns.map((col) => [col?.id ?? "", col?.status ?? ""]),
-              table: result.table,
-            });
-            const prevFingerprint = pageFingerprintsRef.current.get(pageNumber);
-            pageFingerprintsRef.current.set(pageNumber, compareFingerprint);
-            activePagesRef.current.add(pageNumber);
-
-            if (
-              prevFingerprint !== undefined &&
-              prevFingerprint !== compareFingerprint
-            ) {
-              unchangedPollTicksRef.current = 0;
-              cycleSawChangeRef.current = true;
+            if (!isRefreshingColumns.current) {
+              isRefreshingColumns.current = refresh;
             }
-
-            if (pollCyclePendingRef.current) {
-              cycleSeenPagesRef.current.add(pageNumber);
-              const allActivePagesSeen = Array.from(
-                activePagesRef.current,
-              ).every((p) => cycleSeenPagesRef.current.has(p));
-              if (allActivePagesSeen) {
-                if (cycleSawChangeRef.current) {
-                  unchangedPollTicksRef.current = 0;
-                } else {
-                  unchangedPollTicksRef.current += 1;
-                }
-                cycleSeenPagesRef.current.clear();
-                cycleSawChangeRef.current = false;
-                pollCyclePendingRef.current = false;
-              }
-            }
-
-            setHasRefreshingColumns(
-              unchangedPollTicksRef.current < MAX_UNCHANGED_COMPARE_TICKS,
-            );
           } else {
-            const wasActivePage = activePagesRef.current.has(pageNumber);
-            activePagesRef.current.delete(pageNumber);
-            pageFingerprintsRef.current.delete(pageNumber);
-            cycleSeenPagesRef.current.delete(pageNumber);
-            if (wasActivePage) {
-              unchangedPollTicksRef.current = 0;
-              cycleSawChangeRef.current = true;
-            }
-            if (activePagesRef.current.size === 0) {
-              unchangedPollTicksRef.current = 0;
-              cycleSawChangeRef.current = false;
-              pollCyclePendingRef.current = false;
-              setHasRefreshingColumns(false);
-            } else {
-              if (
-                pollCyclePendingRef.current &&
-                Array.from(activePagesRef.current).every((p) =>
-                  cycleSeenPagesRef.current.has(p),
-                )
-              ) {
-                if (cycleSawChangeRef.current) {
-                  unchangedPollTicksRef.current = 0;
-                } else {
-                  unchangedPollTicksRef.current += 1;
-                }
-                cycleSeenPagesRef.current.clear();
-                cycleSawChangeRef.current = false;
-                pollCyclePendingRef.current = false;
-              }
-              setHasRefreshingColumns(
-                unchangedPollTicksRef.current < MAX_UNCHANGED_COMPARE_TICKS,
-              );
-            }
+            isRefreshingColumns.current = null;
           }
 
           Object.entries(grouping).forEach(([_, value]) => {
@@ -577,8 +482,7 @@ const CompareData = ({
           setColumnAvgs(averages);
         } catch {
           setLoadError(true);
-          resetComparePollingState();
-          setHasRefreshingColumns(false);
+          isRefreshingColumns.current = null;
           params.fail();
         }
       },
@@ -592,7 +496,6 @@ const CompareData = ({
       setColumns,
       setCompareColumnDefs,
       showSummary?.vals,
-      resetComparePollingState,
     ],
   );
 

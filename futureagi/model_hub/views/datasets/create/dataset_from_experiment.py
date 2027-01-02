@@ -23,10 +23,6 @@ from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
 )
-from model_hub.services.column_state_reconciler import (
-    sanitize_copied_cell_status,
-    sanitize_copied_column_status,
-)
 from model_hub.utils.optimizer_prompt_text import (
     OptimizerCopyRefused,
     optimizer_column_references,
@@ -346,13 +342,9 @@ class CreateDatasetFromExpView(APIView):
                                 "tools",
                                 "queued_row_ids",
                                 "queued_request_id",
-                                "status",
                             ],
                         ),
                         "messages": messages,
-                        "status": sanitize_copied_column_status(
-                            source_run_prompter.status
-                        ),
                         "organization": dataset.organization,
                         "workspace": dataset.workspace,
                     },
@@ -603,11 +595,10 @@ class CreateDatasetFromExpView(APIView):
                         else SourceChoices.EVALUATION.value
                     ),
                     source_id=source_id,
-                    status=sanitize_copied_column_status(column.status),
                     **{
                         k: v
                         for k, v in model_to_dict(column).items()
-                        if k not in ["id", "dataset", "source_id", "source", "status"]
+                        if k not in ["id", "dataset", "source_id", "source"]
                     },
                 )
                 column_order.append(str(new_column.id))
@@ -682,11 +673,10 @@ class CreateDatasetFromExpView(APIView):
                             row_id=row_id_mapping[str(cell.row.id)],
                             column_id=column_id_mapping[str(cell.column.id)],
                             dataset=new_dataset,
-                            status=sanitize_copied_cell_status(cell.status),
                             **{
                                 k: v
                                 for k, v in model_to_dict(cell).items()
-                                if k not in ["id", "row", "column", "dataset", "status"]
+                                if k not in ["id", "row", "column", "dataset"]
                             },
                         )
 
