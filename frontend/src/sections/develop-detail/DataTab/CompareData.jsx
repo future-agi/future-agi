@@ -29,6 +29,8 @@ import { AudioPlaybackProvider } from "src/components/custom-audio/context-provi
 import { APP_CONSTANTS } from "src/utils/constants";
 import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/EvaluateCellRenderer/CompositeEvalDialog";
 
+const MAX_UNCHANGED_COMPARE_TICKS = 24;
+
 // Define status types that require refreshing
 const RefreshStatus = [
   "Running",
@@ -63,7 +65,21 @@ const CompareData = ({
   const [hasData, setHasData] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [hasRefreshingColumns, setHasRefreshingColumns] = useState(false);
-  const lastCompareFingerprintsRef = useRef(new Map());
+  const activePagesRef = useRef(new Set());
+  const pageFingerprintsRef = useRef(new Map());
+  const cycleSeenPagesRef = useRef(new Set());
+  const cycleSawChangeRef = useRef(false);
+  const unchangedPollTicksRef = useRef(0);
+  const pollCyclePendingRef = useRef(false);
+
+  const resetComparePollingState = useCallback(() => {
+    activePagesRef.current.clear();
+    pageFingerprintsRef.current.clear();
+    cycleSeenPagesRef.current.clear();
+    cycleSawChangeRef.current = false;
+    unchangedPollTicksRef.current = 0;
+    pollCyclePendingRef.current = false;
+  }, []);
 
   preventHeaderSelection();
   const [expandRow, setExpandRow] = useState(null);
@@ -108,6 +124,29 @@ const CompareData = ({
     }
 
     const intervalId = setInterval(() => {
+      if (pollCyclePendingRef.current && cycleSeenPagesRef.current.size > 0) {
+        for (const page of Array.from(activePagesRef.current)) {
+          if (!cycleSeenPagesRef.current.has(page)) {
+            activePagesRef.current.delete(page);
+            pageFingerprintsRef.current.delete(page);
+          }
+        }
+        if (cycleSawChangeRef.current) {
+          unchangedPollTicksRef.current = 0;
+        } else {
+          unchangedPollTicksRef.current += 1;
+        }
+        cycleSeenPagesRef.current.clear();
+        cycleSawChangeRef.current = false;
+        pollCyclePendingRef.current = false;
+        if (unchangedPollTicksRef.current >= MAX_UNCHANGED_COMPARE_TICKS) {
+          setHasRefreshingColumns(false);
+          return;
+        }
+      }
+      pollCyclePendingRef.current = true;
+      cycleSeenPagesRef.current.clear();
+      cycleSawChangeRef.current = false;
       refreshGrid();
     }, 10000);
 
@@ -119,7 +158,8 @@ const CompareData = ({
 
   // Add effect to refresh grid when selectedDatasetsValues changes
   React.useEffect(() => {
-    lastCompareFingerprintsRef.current.clear();
+    resetComparePollingState();
+    setHasRefreshingColumns(false);
     if (compareId?.current) {
       deleteCompare(compareId.current);
       compareId.current = null;
@@ -355,26 +395,80 @@ const CompareData = ({
             }
           }
 
-          // Update refreshing state if needed. Stop polling if a static stored
-          // comparison page repeats the exact same active snapshot unchanged.
+          // Update refreshing state across all loaded pages. Only increment
+          // unchangedPollTicks once per full poll cycle across active pages so
+          // a single unchanged or completed page never hides live progress.
           if (refresh.length > 0) {
             const compareFingerprint = JSON.stringify({
               statuses: columns.map((col) => [col?.id ?? "", col?.status ?? ""]),
               table: result.table,
             });
-            const prevFingerprint =
-              lastCompareFingerprintsRef.current.get(pageNumber);
-            lastCompareFingerprintsRef.current.set(
-              pageNumber,
-              compareFingerprint,
-            );
+            const prevFingerprint = pageFingerprintsRef.current.get(pageNumber);
+            pageFingerprintsRef.current.set(pageNumber, compareFingerprint);
+            activePagesRef.current.add(pageNumber);
+
+            if (
+              prevFingerprint !== undefined &&
+              prevFingerprint !== compareFingerprint
+            ) {
+              unchangedPollTicksRef.current = 0;
+              cycleSawChangeRef.current = true;
+            }
+
+            if (pollCyclePendingRef.current) {
+              cycleSeenPagesRef.current.add(pageNumber);
+              const allActivePagesSeen = Array.from(
+                activePagesRef.current,
+              ).every((p) => cycleSeenPagesRef.current.has(p));
+              if (allActivePagesSeen) {
+                if (cycleSawChangeRef.current) {
+                  unchangedPollTicksRef.current = 0;
+                } else {
+                  unchangedPollTicksRef.current += 1;
+                }
+                cycleSeenPagesRef.current.clear();
+                cycleSawChangeRef.current = false;
+                pollCyclePendingRef.current = false;
+              }
+            }
+
             setHasRefreshingColumns(
-              prevFingerprint === undefined ||
-                prevFingerprint !== compareFingerprint,
+              unchangedPollTicksRef.current < MAX_UNCHANGED_COMPARE_TICKS,
             );
           } else {
-            lastCompareFingerprintsRef.current.delete(pageNumber);
-            setHasRefreshingColumns(false);
+            const wasActivePage = activePagesRef.current.has(pageNumber);
+            activePagesRef.current.delete(pageNumber);
+            pageFingerprintsRef.current.delete(pageNumber);
+            cycleSeenPagesRef.current.delete(pageNumber);
+            if (wasActivePage) {
+              unchangedPollTicksRef.current = 0;
+              cycleSawChangeRef.current = true;
+            }
+            if (activePagesRef.current.size === 0) {
+              unchangedPollTicksRef.current = 0;
+              cycleSawChangeRef.current = false;
+              pollCyclePendingRef.current = false;
+              setHasRefreshingColumns(false);
+            } else {
+              if (
+                pollCyclePendingRef.current &&
+                Array.from(activePagesRef.current).every((p) =>
+                  cycleSeenPagesRef.current.has(p),
+                )
+              ) {
+                if (cycleSawChangeRef.current) {
+                  unchangedPollTicksRef.current = 0;
+                } else {
+                  unchangedPollTicksRef.current += 1;
+                }
+                cycleSeenPagesRef.current.clear();
+                cycleSawChangeRef.current = false;
+                pollCyclePendingRef.current = false;
+              }
+              setHasRefreshingColumns(
+                unchangedPollTicksRef.current < MAX_UNCHANGED_COMPARE_TICKS,
+              );
+            }
           }
 
           Object.entries(grouping).forEach(([_, value]) => {
@@ -497,7 +591,7 @@ const CompareData = ({
           setColumnAvgs(averages);
         } catch {
           setLoadError(true);
-          lastCompareFingerprintsRef.current.clear();
+          resetComparePollingState();
           setHasRefreshingColumns(false);
           params.fail();
         }
@@ -512,6 +606,7 @@ const CompareData = ({
       setColumns,
       setCompareColumnDefs,
       showSummary?.vals,
+      resetComparePollingState,
     ],
   );
 

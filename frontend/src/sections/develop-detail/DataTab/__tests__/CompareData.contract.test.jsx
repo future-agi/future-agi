@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 import { APP_CONSTANTS } from "src/utils/constants";
 import CompareData from "../CompareData";
 
+const MAX_UNCHANGED_COMPARE_TICKS = 24;
+
 const { grid, drawer, post, deleteCompare } = vi.hoisted(() => ({
   grid: { props: null },
   drawer: { props: null },
@@ -308,7 +310,124 @@ describe("dataset comparison canonical response", () => {
     }
   });
 
-  it("stops polling when a static stored comparison repeats an unchanged Running snapshot", async () => {
+  it("keeps polling across multiple unchanged ticks until a live eval completes", async () => {
+    vi.useFakeTimers();
+    try {
+      const withStatus = (status, value = "Original 0") => ({
+        data: {
+          status: true,
+          result: {
+            column_config: columnConfig.map((col, idx) =>
+              idx === 0 ? { ...col, status } : { ...col, status: "Completed" },
+            ),
+            table: rows.map((row, idx) =>
+              idx === 0
+                ? { ...row, "answer-base": { cell_value: value } }
+                : row,
+            ),
+            metadata: {
+              compare_id: COMPARE_ID,
+              total_rows: rows.length,
+              total_pages: 1,
+            },
+          },
+        },
+      });
+      post.mockResolvedValue(withStatus("Running"));
+      const props = mountComparison();
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      // Five unchanged 10s ticks must NOT stop polling for a live eval.
+      for (let tick = 1; tick <= 5; tick += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(10000);
+        });
+        expect(props.api.refreshServerSide).toHaveBeenCalledTimes(tick);
+        await loadPage();
+      }
+
+      // Live eval completes on tick 6 -> polling stops cleanly.
+      post.mockResolvedValue(withStatus("Completed", "Updated 0"));
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      await loadPage();
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30000);
+      });
+      expect(props.api.refreshServerSide).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tracks multi-page progress without letting a completed page stop polling another active page", async () => {
+    vi.useFakeTimers();
+    try {
+      const makePage = (status, prefix) => ({
+        data: {
+          status: true,
+          result: {
+            column_config: columnConfig.map((col, idx) =>
+              idx === 0 ? { ...col, status } : { ...col, status: "Completed" },
+            ),
+            table: rows.map((row, idx) => ({
+              ...row,
+              row_id: `${prefix}-${idx}`,
+              "answer-base": { cell_value: `${prefix}-val-${idx}` },
+            })),
+            metadata: {
+              compare_id: COMPARE_ID,
+              total_rows: 20,
+              total_pages: 2,
+            },
+          },
+        },
+      });
+
+      post.mockResolvedValueOnce(makePage("Running", "p0"));
+      const props = mountComparison();
+      await loadPage(0);
+
+      post.mockResolvedValueOnce(makePage("Running", "p1"));
+      await loadPage(10);
+      props.api.refreshServerSide.mockClear();
+
+      // Poll tick 1: page 0 finishes, page 1 stays Running -> polling MUST continue.
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+
+      post.mockResolvedValueOnce(makePage("Completed", "p0"));
+      await loadPage(0);
+      post.mockResolvedValueOnce(makePage("Running", "p1"));
+      await loadPage(10);
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+
+      // Once page 1 also completes, polling stops.
+      post.mockResolvedValueOnce(makePage("Completed", "p1"));
+      await loadPage(10);
+      props.api.refreshServerSide.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30000);
+      });
+      expect(props.api.refreshServerSide).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling a static stored comparison after MAX_UNCHANGED_COMPARE_TICKS unchanged cycles", async () => {
     vi.useFakeTimers();
     try {
       const staticRunning = {
@@ -334,18 +453,17 @@ describe("dataset comparison canonical response", () => {
       await loadPage();
       props.api.refreshServerSide.mockClear();
 
-      // First 10s tick checks once for updates.
-      await act(async () => {
-        vi.advanceTimersByTime(10000);
-      });
-      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+      for (let tick = 1; tick <= MAX_UNCHANGED_COMPARE_TICKS; tick += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(10000);
+        });
+        expect(props.api.refreshServerSide).toHaveBeenCalledTimes(tick);
+        await loadPage();
+      }
 
-      // Identical Running snapshot arrives again -> stop polling static comparison.
-      await loadPage();
       props.api.refreshServerSide.mockClear();
-
       await act(async () => {
-        vi.advanceTimersByTime(30000);
+        vi.advanceTimersByTime(60000);
       });
       expect(props.api.refreshServerSide).not.toHaveBeenCalled();
     } finally {

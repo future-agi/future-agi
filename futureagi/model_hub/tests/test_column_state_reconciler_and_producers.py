@@ -42,6 +42,7 @@ from model_hub.services.column_state_reconciler import (
     _is_synthetic_generation_active,
     _probe_column_workflow_state,
     _settle_running_cells,
+    _settle_stuck_eval_cells,
     _tracked_workflow_id,
     _value_infos_with_reason,
     reconcile_dataset_columns,
@@ -52,8 +53,18 @@ from model_hub.services.column_state_reconciler import (
     sanitize_copied_dataset_config,
 )
 from model_hub.services.file_import_state import ACTIVE_FILE_IMPORT_STATUSES
+from model_hub.services.file_media_dispatch import (
+    MEDIA_BATCH_COUNT_KEY,
+    MEDIA_BATCH_WORKFLOW_IDS_KEY,
+    _settle_expired_media_columns,
+    refresh_media_dispatch,
+)
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from model_hub.views.datasets.create.file_upload import _media_activity_will_retry
+from model_hub.views.datasets.create.file_upload import (
+    _media_activity_will_retry,
+    process_media_batch,
+    process_media_uploads,
+)
 from model_hub.views.develop_dataset import (
     _ACTIVE_FILE_PROCESSING_STATUSES,
     GetDatasetTableView,
@@ -151,6 +162,8 @@ class TestCopySanitizationHelpers:
             "file_processing_workflow_id": "wf-1",
             "file_media_dispatch_status": "pending",
             "file_media_dispatch_attempts": 2,
+            MEDIA_BATCH_WORKFLOW_IDS_KEY: ["wf-batch-1"],
+            MEDIA_BATCH_COUNT_KEY: 1,
             "synthetic_generation_status": "failed",
             "synthetic_generation_error": "boom",
             "dataset_source_local": True,
@@ -665,6 +678,106 @@ class TestReconcilerDecisionRules:
             assert _probe_column_workflow_state(fresh_col, ds, now) == "running"
             assert _probe_column_workflow_state(conv_col, ds, now) == "terminal"
 
+    def test_probe_media_workflow_never_treats_coordinator_completion_alone_as_terminal(
+        self,
+    ):
+        now = timezone.now()
+        media_col = _col(
+            data_type=DataTypeChoices.IMAGE.value,
+            updated_at=now - timedelta(minutes=10),
+        )
+
+        # 1. Coordinator completed, but child batch workflow IDs are missing -> "unknown" (13h fallback).
+        ds_coord_only = SimpleNamespace(
+            dataset_config={"file_media_dispatch_workflow_id": "wf-coord-1"}
+        )
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            return_value="completed",
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_coord_only, now) == "unknown"
+            )
+
+        # 2. Coordinator completed, 2 batches expected, only 1 ID recorded -> "unknown".
+        ds_partial_ids = SimpleNamespace(
+            dataset_config={
+                "file_media_dispatch_workflow_id": "wf-coord-1",
+                MEDIA_BATCH_WORKFLOW_IDS_KEY: ["wf-b1"],
+                MEDIA_BATCH_COUNT_KEY: 2,
+            }
+        )
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            return_value="completed",
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_partial_ids, now)
+                == "unknown"
+            )
+
+        # 3. Coordinator completed, batch 1 completed, batch 2 still queued/running -> "running".
+        ds_two_batches = SimpleNamespace(
+            dataset_config={
+                "file_media_dispatch_workflow_id": "wf-coord-1",
+                MEDIA_BATCH_WORKFLOW_IDS_KEY: ["wf-b1", "wf-b2"],
+                MEDIA_BATCH_COUNT_KEY: 2,
+            }
+        )
+        status_map = {
+            "wf-coord-1": "completed",
+            "wf-b1": "completed",
+            "wf-b2": "running",
+        }
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            side_effect=lambda wf_id: status_map[wf_id],
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_two_batches, now)
+                == "running"
+            )
+
+        # 4. Coordinator completed, batch 1 failed, batch 2 Temporal unavailable (None) -> "unknown".
+        status_map_err = {
+            "wf-coord-1": "completed",
+            "wf-b1": "failed",
+            "wf-b2": None,
+        }
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            side_effect=lambda wf_id: status_map_err[wf_id],
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_two_batches, now)
+                == "unknown"
+            )
+
+        # 5. Coordinator completed AND ALL child batches terminal -> "terminal".
+        status_map_done = {
+            "wf-coord-1": "completed",
+            "wf-b1": "completed",
+            "wf-b2": "failed",
+        }
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            side_effect=lambda wf_id: status_map_done[wf_id],
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_two_batches, now)
+                == "terminal"
+            )
+
+        # 6. Coordinator failed before spawning any batches -> "terminal".
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            return_value="failed",
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_coord_only, now)
+                == "terminal"
+            )
+
     def test_synthetic_activity_guard_respects_status_progress_and_13h_bound(self):
         now = timezone.now()
         ds = SimpleNamespace(
@@ -937,6 +1050,11 @@ class TestReconcilerDecisionRules:
                 return_value=False,
             ),
             patch(
+                "model_hub.services.column_state_reconciler._read_batch_cursor",
+                return_value=None,
+            ),
+            patch("model_hub.services.column_state_reconciler._write_batch_cursor"),
+            patch(
                 "model_hub.services.column_state_reconciler.Column.no_workspace_objects.using",
                 return_value=col_qs,
             ),
@@ -950,6 +1068,271 @@ class TestReconcilerDecisionRules:
         col_qs.order_by.assert_called_once_with("dataset_id")
         col_qs.values_list.assert_called_once_with("dataset_id", flat=True)
         col_qs.distinct.assert_called_once_with()
+
+    def test_reconcile_stuck_columns_batch_advances_cursor_and_wraps_without_starvation(
+        self,
+    ):
+        ds1, ds2, ds3 = sorted([uuid.uuid4(), uuid.uuid4(), uuid.uuid4()], key=str)
+
+        # Pass 1: batch_size=2 returns [ds1, ds2] and persists cursor=str(ds2).
+        col_qs_1 = MagicMock()
+        col_qs_1.filter.return_value = col_qs_1
+        col_qs_1.order_by.return_value = col_qs_1
+        col_qs_1.values_list.return_value = col_qs_1
+        dist_1 = MagicMock()
+        dist_1.__getitem__.return_value = [ds1, ds2]
+        col_qs_1.distinct.return_value = dist_1
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.order_by.return_value = []
+
+        with (
+            patch(
+                "model_hub.services.column_state_reconciler._is_read_only_transaction",
+                return_value=False,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._read_batch_cursor",
+                return_value=None,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._write_batch_cursor"
+            ) as mock_write_1,
+            patch(
+                "model_hub.services.column_state_reconciler.Column.no_workspace_objects.using",
+                return_value=col_qs_1,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+        ):
+            reconcile_stuck_columns_batch(batch_size=2, apply=True, include_evals=False)
+
+        mock_write_1.assert_called_once_with(str(ds2))
+
+        # Pass 2: reads cursor=str(ds2), queries dataset_id__gt=str(ds2) -> [ds3],
+        # wraps around with dataset_id__lte=str(ds2) -> [ds1], persists cursor=str(ds1).
+        gt_qs = MagicMock()
+        gt_qs.order_by.return_value = gt_qs
+        gt_qs.values_list.return_value = gt_qs
+        gt_dist = MagicMock()
+        gt_dist.__getitem__.return_value = [ds3]
+        gt_qs.distinct.return_value = gt_dist
+
+        lte_qs = MagicMock()
+        lte_qs.order_by.return_value = lte_qs
+        lte_qs.values_list.return_value = lte_qs
+        lte_dist = MagicMock()
+        lte_dist.__getitem__.return_value = [ds1]
+        lte_qs.distinct.return_value = lte_dist
+
+        base_qs = MagicMock()
+        base_qs.filter.side_effect = [gt_qs, lte_qs]
+        using_qs = MagicMock()
+        using_qs.filter.return_value = base_qs
+
+        with (
+            patch(
+                "model_hub.services.column_state_reconciler._is_read_only_transaction",
+                return_value=False,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._read_batch_cursor",
+                return_value=str(ds2),
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._write_batch_cursor"
+            ) as mock_write_2,
+            patch(
+                "model_hub.services.column_state_reconciler.Column.no_workspace_objects.using",
+                return_value=using_qs,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+        ):
+            reconcile_stuck_columns_batch(batch_size=2, apply=True, include_evals=False)
+
+        assert base_qs.filter.call_args_list[0].kwargs == {"dataset_id__gt": str(ds2)}
+        assert base_qs.filter.call_args_list[1].kwargs == {"dataset_id__lte": str(ds2)}
+        mock_write_2.assert_called_once_with(str(ds1))
+
+    def test_settle_stuck_eval_cells_locks_rechecks_status_freshness_and_preserves_score(
+        self,
+    ):
+        now = timezone.now()
+        cutoff = now - timedelta(hours=2)
+        eval_col_id = uuid.uuid4()
+        reason_col_id = uuid.uuid4()
+
+        stale_eval = SimpleNamespace(
+            id=uuid.uuid4(),
+            column_id=eval_col_id,
+            status=CellStatus.RUNNING.value,
+            value="0.85",
+            value_infos=json.dumps({"prior_score": "0.85"}),
+            updated_at=now - timedelta(hours=3),
+        )
+        stale_reason = SimpleNamespace(
+            id=uuid.uuid4(),
+            column_id=reason_col_id,
+            status=CellStatus.RUNNING.value,
+            value="",
+            value_infos={},
+            updated_at=now - timedelta(hours=3),
+        )
+        concurrent_pass = SimpleNamespace(
+            id=uuid.uuid4(),
+            column_id=eval_col_id,
+            status=CellStatus.PASS.value,
+            value="1.0",
+            value_infos={},
+            updated_at=now - timedelta(hours=3),
+        )
+        fresh_running = SimpleNamespace(
+            id=uuid.uuid4(),
+            column_id=eval_col_id,
+            status=CellStatus.RUNNING.value,
+            value=None,
+            value_infos={},
+            updated_at=now - timedelta(minutes=5),
+        )
+
+        batch_qs = MagicMock()
+        batch_qs.select_for_update.return_value = batch_qs
+        batch_qs.filter.return_value = batch_qs
+        batch_qs.order_by.return_value = batch_qs
+        only_qs = MagicMock()
+        only_qs.__getitem__.side_effect = [
+            [stale_eval, stale_reason, concurrent_pass, fresh_running],
+            [],
+        ]
+        batch_qs.only.return_value = only_qs
+
+        with patch(
+            "model_hub.services.column_state_reconciler.Cell.no_workspace_objects.using",
+            return_value=batch_qs,
+        ):
+            updated = _settle_stuck_eval_cells(
+                [eval_col_id],
+                [reason_col_id],
+                now=now,
+                cutoff=cutoff,
+                message=INTERRUPTED_CELL_REASON,
+            )
+
+        assert updated == 2
+        updated_cells = batch_qs.bulk_update.call_args.args[0]
+        assert updated_cells == [stale_eval, stale_reason]
+        assert stale_eval.status == CellStatus.ERROR.value
+        assert stale_reason.status == CellStatus.ERROR.value
+        assert stale_reason.value == INTERRUPTED_CELL_REASON
+        assert concurrent_pass.status == CellStatus.PASS.value
+        assert fresh_running.status == CellStatus.RUNNING.value
+
+    def test_reconcile_stuck_eval_metrics_skips_terminalizing_if_running_cells_remain(
+        self,
+    ):
+        now = timezone.now()
+        ds_id = uuid.uuid4()
+        col_id = uuid.uuid4()
+        metric = SimpleNamespace(
+            id=uuid.uuid4(),
+            pk=uuid.uuid4(),
+            dataset_id=ds_id,
+            source_id=None,
+            organization_id=uuid.uuid4(),
+            status=StatusType.RUNNING.value,
+        )
+        metric_qs = MagicMock()
+        metric_qs.filter.return_value = metric_qs
+        metric_qs.order_by.return_value = metric_qs
+        metric_qs.select_for_update.return_value = metric_qs
+        metric_qs.__getitem__.return_value = [metric]
+        metric_qs.first.return_value = metric
+
+        ds_qs = MagicMock()
+        ds_qs.select_for_update.return_value = ds_qs
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.order_by.return_value = ds_qs
+        ds_qs.values_list.return_value = [ds_id]
+
+        col_qs = MagicMock()
+        col_qs.select_for_update.return_value = col_qs
+        col_qs.filter.return_value = col_qs
+        col_qs.order_by.return_value = col_qs
+        col_qs.only.return_value = [
+            SimpleNamespace(
+                id=col_id,
+                source=SourceChoices.EVALUATION.value,
+                status=StatusType.RUNNING.value,
+            )
+        ]
+
+        # Exists checks: 1) pre-lock freshness -> False, 2) locked freshness -> False,
+        # 3) post-settle remaining RUNNING check -> True (fresh cell still RUNNING!).
+        cell_qs = MagicMock()
+        cell_qs.filter.return_value = cell_qs
+        cell_qs.exists.side_effect = [False, False, True]
+
+        with (
+            patch(
+                "model_hub.services.column_state_reconciler._is_read_only_transaction",
+                return_value=False,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "tfc.utils.distributed_state.evaluation_tracker.is_reachable",
+                return_value=True,
+            ),
+            patch(
+                "tfc.utils.distributed_state.evaluation_tracker.get_running_info",
+                return_value=None,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._eval_columns_for_metric",
+                return_value=[col_id],
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._eval_target_dataset_ids",
+                return_value=[ds_id],
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.UserEvalMetric.no_workspace_objects.using",
+                return_value=metric_qs,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler.Cell.no_workspace_objects.using",
+                return_value=cell_qs,
+            ),
+            patch(
+                "model_hub.services.column_state_reconciler._settle_stuck_eval_cells",
+                return_value=2,
+            ),
+        ):
+            res = reconcile_stuck_eval_metrics(dry_run=False, now=now)
+
+        assert res == {
+            "evals_scanned": 1,
+            "evals_reconciled": 0,
+            "eval_cells_updated": 2,
+        }
+        metric_qs.update.assert_not_called()
+        col_qs.update.assert_not_called()
 
     def test_value_infos_with_reason_preserves_metadata_and_removes_note(self):
         raw = json.dumps({"note": "processing", "document_name": "report.pdf"})
@@ -1328,3 +1711,351 @@ class TestProducerFixContracts:
                 ),
             ):
                 assert _media_activity_will_retry(max_retries=3) is expected
+
+    def test_conversion_fencing_rejects_none_token_when_v2_conversion_is_active(self):
+        col_id = uuid.uuid4()
+        ds_id = uuid.uuid4()
+        fake_dataset = SimpleNamespace(
+            id=ds_id,
+            organization_id=uuid.uuid4(),
+            dataset_config={},
+        )
+        active_v2_col = SimpleNamespace(
+            id=col_id,
+            dataset=fake_dataset,
+            dataset_id=ds_id,
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.RUNNING.value,
+            metadata={"conversion_id": "v2-active-token"},
+            save=MagicMock(),
+        )
+        ds_qs = MagicMock()
+        ds_qs.select_for_update.return_value = ds_qs
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.first.return_value = fake_dataset
+
+        col_qs = MagicMock()
+        col_qs.select_for_update.return_value = col_qs
+        col_qs.filter.return_value = col_qs
+        col_qs.order_by.return_value = col_qs
+        col_qs.first.return_value = active_v2_col
+
+        with (
+            patch(
+                "model_hub.views.develop_dataset.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_object_or_404",
+                return_value=active_v2_col,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.DatatypeConverter.convert"
+            ) as mock_convert,
+        ):
+            # Legacy 2-arg (conversion_id=None) must NOT run over an active v2 conversion.
+            perform_conversion._original_func(
+                col_id, DataTypeChoices.INTEGER.value, None
+            )
+
+        mock_convert.assert_not_called()
+        active_v2_col.save.assert_not_called()
+
+        # And _settle_failed_column_conversion with conversion_id=None must NOT clobber v2.
+        settle_col_qs = MagicMock()
+        settle_col_qs.filter.return_value = settle_col_qs
+        settle_col_qs.values_list.return_value = settle_col_qs
+        settle_col_qs.select_for_update.return_value = settle_col_qs
+        settle_col_qs.order_by.return_value = settle_col_qs
+        settle_col_qs.first.side_effect = [ds_id, active_v2_col]
+        cell_qs = MagicMock()
+        with (
+            patch(
+                "model_hub.views.develop_dataset.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Column.no_workspace_objects.using",
+                return_value=settle_col_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Cell.no_workspace_objects.using",
+                return_value=cell_qs,
+            ),
+        ):
+            _settle_failed_column_conversion(col_id, "stale err", conversion_id=None)
+
+        settle_col_qs.update.assert_not_called()
+        cell_qs.select_for_update.assert_not_called()
+
+    def test_refresh_media_dispatch_skips_locking_on_read_only_transaction(self):
+        ds = SimpleNamespace(
+            id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            dataset_config={"file_media_dispatch_status": "pending"},
+        )
+        with (
+            patch(
+                "model_hub.services.file_media_dispatch._is_read_only_transaction",
+                return_value=True,
+            ),
+            patch("model_hub.services.file_media_dispatch._locked") as mock_locked,
+        ):
+            result = refresh_media_dispatch(ds)
+
+        assert result == {"file_media_dispatch_status": "pending"}
+        mock_locked.assert_not_called()
+
+    def test_settle_expired_media_columns_protects_fresh_running_cells(self):
+        now = timezone.now()
+        cutoff = now - timedelta(minutes=5)
+        col = SimpleNamespace(
+            id=uuid.uuid4(),
+            status=StatusType.RUNNING.value,
+            data_type=DataTypeChoices.IMAGE.value,
+        )
+        stale_cell = SimpleNamespace(
+            id=uuid.uuid4(),
+            status=CellStatus.RUNNING.value,
+            value_infos=json.dumps({"note": "queued"}),
+            updated_at=now - timedelta(hours=25),
+        )
+        fresh_cell = SimpleNamespace(
+            id=uuid.uuid4(),
+            status=CellStatus.RUNNING.value,
+            value_infos=json.dumps({"note": "fresh"}),
+            updated_at=now - timedelta(seconds=10),
+        )
+        col_qs = MagicMock()
+        col_qs.select_for_update.return_value = col_qs
+        col_qs.filter.return_value = col_qs
+        col_qs.order_by.return_value = [col]
+
+        cell_qs = MagicMock()
+        cell_qs.select_for_update.return_value = cell_qs
+        cell_qs.filter.return_value = cell_qs
+        cell_qs.order_by.return_value = cell_qs
+        cell_qs.only.return_value = [stale_cell, fresh_cell]
+        # Remaining RUNNING cell check returns True -> column must NOT be terminalized.
+        cell_qs.exists.return_value = True
+
+        ds = SimpleNamespace(id=uuid.uuid4())
+        with (
+            patch(
+                "model_hub.services.file_media_dispatch.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.services.file_media_dispatch.Cell.no_workspace_objects.using",
+                return_value=cell_qs,
+            ),
+        ):
+            _settle_expired_media_columns(ds, updated_before=cutoff)
+
+        updated_cells = cell_qs.bulk_update.call_args.args[0]
+        assert updated_cells == [stale_cell]
+        assert stale_cell.status == CellStatus.ERROR.value
+        assert fresh_cell.status == CellStatus.RUNNING.value
+        col_qs.update.assert_not_called()
+
+    def test_process_media_uploads_persists_batch_workflow_ids_even_on_partial_error(
+        self,
+    ):
+        ds_id = uuid.uuid4()
+        cell_ids = [uuid.uuid4() for _ in range(45)]
+        cells_qs = MagicMock()
+        cells_qs.filter.return_value = cells_qs
+        cells_qs.order_by.return_value = cells_qs
+        cells_qs.count.return_value = len(cell_ids)
+        vl_qs = MagicMock()
+        vl_qs.__getitem__.side_effect = [cell_ids[:40], cell_ids[40:]]
+        cells_qs.values_list.return_value = vl_qs
+
+        locked_ds = SimpleNamespace(
+            id=ds_id,
+            dataset_config={"file_media_dispatch_workflow_id": "wf-coord"},
+            save=MagicMock(),
+        )
+        ds_qs = MagicMock()
+        ds_qs.select_for_update.return_value = ds_qs
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.first.return_value = locked_ds
+
+        with (
+            patch("model_hub.views.datasets.create.file_upload.close_old_connections"),
+            patch(
+                "model_hub.views.datasets.create.file_upload.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell.no_workspace_objects.using",
+                return_value=cells_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.process_media_batch.delay",
+                side_effect=[
+                    SimpleNamespace(id="wf-batch-1"),
+                    RuntimeError("dispatch failed on batch 2"),
+                ],
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="dispatch failed on batch 2"):
+                process_media_uploads._original_func(str(ds_id))
+
+        assert locked_ds.dataset_config[MEDIA_BATCH_WORKFLOW_IDS_KEY] == ["wf-batch-1"]
+        assert locked_ds.dataset_config[MEDIA_BATCH_COUNT_KEY] == 1
+        locked_ds.save.assert_called_once_with(update_fields=["dataset_config"])
+
+    def test_process_media_batch_skips_concurrently_edited_cells_under_lock(self):
+        ds_id = uuid.uuid4()
+        col_id = uuid.uuid4()
+        now = timezone.now()
+        t_initial = now - timedelta(minutes=2)
+        c_ok_id = uuid.uuid4()
+        c_edited_id = uuid.uuid4()
+
+        initial_batch = [
+            SimpleNamespace(
+                id=c_ok_id,
+                column_id=col_id,
+                column=SimpleNamespace(data_type=DataTypeChoices.IMAGE.value),
+                value="https://example.com/1.png",
+                value_infos="{}",
+                status=CellStatus.RUNNING.value,
+                updated_at=t_initial,
+            ),
+            SimpleNamespace(
+                id=c_edited_id,
+                column_id=col_id,
+                column=SimpleNamespace(data_type=DataTypeChoices.IMAGE.value),
+                value="https://example.com/2.png",
+                value_infos="{}",
+                status=CellStatus.RUNNING.value,
+                updated_at=t_initial,
+            ),
+        ]
+        locked_ok = SimpleNamespace(
+            id=c_ok_id,
+            column_id=col_id,
+            value="https://example.com/1.png",
+            value_infos="{}",
+            column_metadata={},
+            status=CellStatus.RUNNING.value,
+            updated_at=t_initial,
+        )
+        # Simulates a user editing cell 2 while S3 upload was in flight.
+        locked_edited = SimpleNamespace(
+            id=c_edited_id,
+            column_id=col_id,
+            value="https://user-replacement.com/new.png",
+            value_infos="{}",
+            column_metadata={},
+            status=CellStatus.RUNNING.value,
+            updated_at=now,
+        )
+
+        read_cell_qs = MagicMock()
+        read_cell_qs.filter.return_value = read_cell_qs
+        read_cell_qs.select_related.return_value = read_cell_qs
+        read_cell_qs.order_by.return_value = initial_batch
+
+        lock_cell_qs = MagicMock()
+        lock_cell_qs.select_for_update.return_value = lock_cell_qs
+        lock_cell_qs.filter.return_value = lock_cell_qs
+        lock_cell_qs.order_by.return_value = [locked_ok, locked_edited]
+
+        bulk_cell_qs = MagicMock()
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.values_list.return_value = ds_qs
+        ds_qs.select_for_update.return_value = ds_qs
+        ds_qs.first.side_effect = [uuid.uuid4(), SimpleNamespace(id=ds_id)]
+
+        col_qs = MagicMock()
+        col_qs.select_for_update.return_value = col_qs
+        col_qs.filter.return_value = col_qs
+        col_qs.order_by.return_value = col_qs
+        col_qs.values_list.return_value = [col_id]
+
+        def fake_upload(cell_data, *_args, **_kwargs):
+            return {
+                "cell_id": cell_data["cell_id"],
+                "success": True,
+                "status": CellStatus.PASS.value,
+                "value": f"s3://bucket/{cell_data['cell_id']}.png",
+                "value_infos": {},
+                "column_metadata": {},
+            }
+
+        with (
+            patch("model_hub.views.datasets.create.file_upload.close_old_connections"),
+            patch(
+                "model_hub.views.datasets.create.file_upload.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.scheduled_activity",
+                return_value=None,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.upload_cell_media",
+                side_effect=fake_upload,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell.no_workspace_objects.using",
+                side_effect=[read_cell_qs, lock_cell_qs, bulk_cell_qs],
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload._finalize_media_columns"
+            ) as mock_finalize,
+        ):
+            process_media_batch._original_func(str(ds_id), [c_ok_id, c_edited_id])
+
+        bulk_cell_qs.bulk_update.assert_called_once()
+        updated_cells = bulk_cell_qs.bulk_update.call_args.args[0]
+        assert updated_cells == [locked_ok]
+        assert locked_ok.status == CellStatus.PASS.value
+        assert locked_ok.value == f"s3://bucket/{c_ok_id}.png"
+        assert locked_edited.value == "https://user-replacement.com/new.png"
+        mock_finalize.assert_called_once_with(str(ds_id), column_ids={col_id})

@@ -6,6 +6,7 @@ import tempfile
 import traceback
 import uuid
 from io import BytesIO
+from typing import Any
 
 import pandas as pd
 import structlog
@@ -59,7 +60,10 @@ from model_hub.services.file_import_state import (
     refresh_file_import_status,
 )
 from model_hub.services.file_media_dispatch import (
+    MEDIA_BATCH_COUNT_KEY,
+    MEDIA_BATCH_WORKFLOW_IDS_KEY,
     MEDIA_FAILURE_MESSAGE,
+    _is_read_only_transaction,
     dispatch_import_media,
     refresh_media_dispatch,
 )
@@ -72,6 +76,7 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_add_refusal,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.routers import force_primary
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
 from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
@@ -896,26 +901,36 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 str(dataset.id), data.to_dict(), column_mapping, row_mapping
             )
 
-            has_media_cells = Cell.objects.filter(
-                dataset_id=dataset.id,
-                status=CellStatus.RUNNING.value,
-                column__data_type__in=_MEDIA_COLUMN_TYPES,
-                deleted=False,
-                row__deleted=False,
-            ).exists()
-            if not has_media_cells:
-                logger.info(
-                    f"No media cells to process for dataset {dataset_id}; skipping media upload task"
+            # Pin post-insert read to primary so replica lag never falsely skips
+            # media dispatch or prematurely marks media columns Completed.
+            with force_primary():
+                has_media_cells = (
+                    Cell.no_workspace_objects.using("default")
+                    .filter(
+                        dataset_id=dataset.id,
+                        status=CellStatus.RUNNING.value,
+                        column__data_type__in=_MEDIA_COLUMN_TYPES,
+                        deleted=False,
+                        row__deleted=False,
+                    )
+                    .exists()
                 )
-                Column.objects.filter(
-                    dataset_id=dataset.id,
-                    data_type__in=_MEDIA_COLUMN_TYPES,
-                    status__in=(
-                        StatusType.RUNNING.value,
-                        StatusType.UPLOADING.value,
-                    ),
-                    deleted=False,
-                ).update(status=StatusType.COMPLETED.value, updated_at=timezone.now())
+                if not has_media_cells:
+                    logger.info(
+                        "file_upload_no_media_cells_skipping_dispatch",
+                        dataset_id=str(dataset_id),
+                    )
+                    Column.no_workspace_objects.using("default").filter(
+                        dataset_id=dataset.id,
+                        data_type__in=_MEDIA_COLUMN_TYPES,
+                        status__in=(
+                            StatusType.RUNNING.value,
+                            StatusType.UPLOADING.value,
+                        ),
+                        deleted=False,
+                    ).update(
+                        status=StatusType.COMPLETED.value, updated_at=timezone.now()
+                    )
 
             logger.info(
                 "Skipping recommendations to avoid threading conflicts with gevent"
@@ -923,11 +938,10 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             # Commit completed publication and media handoff intent atomically;
             # schedule media dispatch outside the transaction via on_commit.
-            with transaction.atomic():
+            with force_primary(), transaction.atomic(using="default"):
                 locked_dataset = (
-                    Dataset.no_workspace_objects.select_for_update(
-                        of=("self",), no_key=True
-                    )
+                    Dataset.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",), no_key=True)
                     .filter(id=dataset_id)
                     .first()
                 )
@@ -1048,44 +1062,97 @@ def process_media_uploads(dataset_id):
 
         logger.info(f"Starting media upload processing for dataset {dataset_id}")
 
-        # Get all cell IDs that need media processing
-        cells_query = Cell.objects.filter(
-            dataset_id=dataset_id,
-            status=CellStatus.RUNNING.value,
-            column__data_type__in=_MEDIA_COLUMN_TYPES,
-            deleted=False,
-            row__deleted=False,
-        ).order_by("id")
+        # Get all cell IDs that need media processing (primary-pinned)
+        cells_query = (
+            Cell.no_workspace_objects.using("default")
+            .filter(
+                dataset_id=dataset_id,
+                status=CellStatus.RUNNING.value,
+                column__data_type__in=_MEDIA_COLUMN_TYPES,
+                deleted=False,
+                row__deleted=False,
+            )
+            .order_by("id")
+        )
 
         total_cells = cells_query.count()
 
         if total_cells == 0:
-            logger.info(f"No media cells to process for dataset {dataset_id}")
+            logger.info(
+                "file_upload_no_media_cells_to_process",
+                dataset_id=str(dataset_id),
+            )
             _finalize_media_columns(dataset_id)
             return
 
-        logger.info(f"Processing {total_cells} media cells in parallel batches")
+        logger.info(
+            "file_upload_media_batches_starting",
+            dataset_id=str(dataset_id),
+            total_cells=total_cells,
+        )
 
-        # Split cells into batches and fire separate tasks for each batch
+        # Split cells into batches and fire separate tasks for each batch.
+        # Persist spawned batch workflow IDs in finally so the reconciler never
+        # treats coordinator completion alone as terminal while batches are queued.
         batch_size = 40
         batch_tasks = []
+        batch_workflow_ids: list[str] = []
 
-        for i in range(0, total_cells, batch_size):
-            # Get cell IDs for this batch
-            batch_cell_ids = list(
-                cells_query.values_list("id", flat=True)[i : i + batch_size]
-            )
-
-            if batch_cell_ids:
-                # Fire batch processing task
-                task = process_media_batch.delay(dataset_id, batch_cell_ids)
-                batch_tasks.append(task)
-                logger.info(
-                    f"Fired batch task {i // batch_size + 1} with {len(batch_cell_ids)} cells"
+        try:
+            for i in range(0, total_cells, batch_size):
+                # Get cell IDs for this batch
+                batch_cell_ids = list(
+                    cells_query.values_list("id", flat=True)[i : i + batch_size]
                 )
 
+                if batch_cell_ids:
+                    # Fire batch processing task
+                    task = process_media_batch.delay(dataset_id, batch_cell_ids)
+                    batch_tasks.append(task)
+                    wf_id = getattr(task, "id", None)
+                    if isinstance(wf_id, str) and wf_id.strip():
+                        batch_workflow_ids.append(wf_id.strip())
+                    logger.info(
+                        "file_upload_media_batch_dispatched",
+                        dataset_id=str(dataset_id),
+                        batch_index=i // batch_size + 1,
+                        cell_count=len(batch_cell_ids),
+                    )
+        finally:
+            if batch_tasks or batch_workflow_ids:
+                with force_primary(), transaction.atomic(using="default"):
+                    locked_ds = (
+                        Dataset.no_workspace_objects.using("default")
+                        .select_for_update(of=("self",), no_key=True)
+                        .filter(id=dataset_id, deleted=False)
+                        .first()
+                    )
+                    if locked_ds is not None:
+                        cfg = (
+                            dict(locked_ds.dataset_config)
+                            if isinstance(locked_ds.dataset_config, dict)
+                            else {}
+                        )
+                        existing_ids = cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY)
+                        merged_ids = (
+                            list(existing_ids) if isinstance(existing_ids, list) else []
+                        )
+                        for wf_id in batch_workflow_ids:
+                            if wf_id not in merged_ids:
+                                merged_ids.append(wf_id)
+                        cfg[MEDIA_BATCH_WORKFLOW_IDS_KEY] = merged_ids
+                        cfg[MEDIA_BATCH_COUNT_KEY] = max(
+                            int(cfg.get(MEDIA_BATCH_COUNT_KEY) or 0),
+                            len(batch_tasks),
+                            len(merged_ids),
+                        )
+                        locked_ds.dataset_config = cfg
+                        locked_ds.save(update_fields=["dataset_config"])
+
         logger.info(
-            f"Fired {len(batch_tasks)} parallel batch tasks for dataset {dataset_id}"
+            "file_upload_media_batches_dispatched",
+            dataset_id=str(dataset_id),
+            batch_count=len(batch_tasks),
         )
 
     except Exception as e:
@@ -1130,30 +1197,42 @@ def process_media_batch(dataset_id, cell_ids):
         )
 
         org_id = (
-            Dataset.objects.filter(id=dataset_id)
+            Dataset.no_workspace_objects.using("default")
+            .filter(id=dataset_id)
             .values_list("organization_id", flat=True)
             .first()
         )
 
-        # Fetch live cells for this batch with column relationship
+        # Fetch live still-RUNNING cells for this batch from primary with column relationship
         batch = list(
-            Cell.objects.filter(
-                id__in=cell_ids, deleted=False, row__deleted=False
-            ).select_related("column")
+            Cell.no_workspace_objects.using("default")
+            .filter(
+                id__in=cell_ids,
+                dataset_id=dataset_id,
+                status=CellStatus.RUNNING.value,
+                deleted=False,
+                row__deleted=False,
+            )
+            .select_related("column")
+            .order_by("id")
         )
 
         if not batch:
             logger.warning(
-                f"No cells found for batch in dataset {dataset_id}, cell_ids: {cell_ids[:10]}..."
+                "file_upload_media_batch_empty",
+                dataset_id=str(dataset_id),
+                requested_count=len(cell_ids),
             )
             _finalize_media_columns(dataset_id)
             return
 
         affected_column_ids = {cell.column_id for cell in batch}
 
-        # Prepare serialized cell data to avoid DB access in threads
+        # Prepare serialized cell data to avoid DB access in threads and
+        # snapshot expected value/updated_at so delayed uploads never clobber
+        # a concurrent user edit or already-settled cell.
         serialized_cells = []
-        cell_map = {}
+        expected_cell_state: dict[str, tuple[Any, Any]] = {}
         for cell in batch:
             serialized_cells.append(
                 {
@@ -1163,8 +1242,7 @@ def process_media_batch(dataset_id, cell_ids):
                     "data_type": cell.column.data_type,
                 }
             )
-
-            cell_map[str(cell.id)] = cell
+            expected_cell_state[str(cell.id)] = (cell.value, cell.updated_at)
 
         # Step 1: Upload all media files in parallel
         upload_results = {}
@@ -1190,7 +1268,9 @@ def process_media_batch(dataset_id, cell_ids):
                     upload_results[str(result["cell_id"])] = result
                 except Exception as e:
                     logger.error(
-                        f"Unexpected error in parallel upload for cell {cell_data['cell_id']}: {str(e)}"
+                        "file_upload_media_cell_parallel_failed",
+                        cell_id=str(cell_data["cell_id"]),
+                        error=str(e),
                     )
                     upload_results[str(cell_data["cell_id"])] = {
                         "cell_id": cell_data["cell_id"],
@@ -1199,65 +1279,107 @@ def process_media_batch(dataset_id, cell_ids):
                         "value_infos": {"reason": str(e)},
                     }
 
-        # Step 2: Update all cells in the batch using bulk operations (single DB transaction)
-        cells_to_update = []
+        # Step 2: Re-lock in canonical Dataset -> Column (id) -> Cell (id) order
+        # and update ONLY cells that are still RUNNING and unmodified since upload start.
+        now = timezone.now()
+        target_cell_ids = [cell.id for cell in batch]
+        with force_primary(), transaction.atomic(using="default"):
+            Dataset.no_workspace_objects.using("default").select_for_update(
+                of=("self",), no_key=True
+            ).filter(id=dataset_id).first()
+            list(
+                Column.no_workspace_objects.using("default")
+                .select_for_update()
+                .filter(
+                    dataset_id=dataset_id,
+                    id__in=sorted(affected_column_ids, key=str),
+                    deleted=False,
+                )
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            locked_cells = list(
+                Cell.no_workspace_objects.using("default")
+                .select_for_update()
+                .filter(
+                    dataset_id=dataset_id,
+                    id__in=target_cell_ids,
+                    status=CellStatus.RUNNING.value,
+                    deleted=False,
+                )
+                .order_by("id")
+            )
 
-        for cell_id in cell_ids:
-            # Convert UUID to string for map lookup (cell_map uses string keys)
-            cell_id_str = str(cell_id)
-            cell = cell_map.get(cell_id_str)
-            if not cell:
-                logger.warning(f"Cell {cell_id_str} not found or locked, skipping")
-                continue
+            cells_to_update = []
+            for cell in locked_cells:
+                cell_id_str = str(cell.id)
+                expected = expected_cell_state.get(cell_id_str)
+                if expected is None:
+                    continue
+                expected_value, expected_updated_at = expected
+                if (
+                    cell.status != CellStatus.RUNNING.value
+                    or cell.value != expected_value
+                    or (
+                        expected_updated_at is not None
+                        and cell.updated_at != expected_updated_at
+                    )
+                ):
+                    continue
 
-            result = upload_results.get(cell_id_str)
-            if result:
-                status_value = result.get("status")
-                if status_value is None:
+                result = upload_results.get(cell_id_str)
+                if result:
+                    status_value = result.get("status")
+                    if status_value is None:
+                        logger.warning(
+                            "file_upload_media_result_missing_status",
+                            cell_id=cell_id_str,
+                        )
+                        cell.status = CellStatus.ERROR.value
+                    else:
+                        cell.status = status_value
+
+                    if result.get("value") is not None:
+                        cell.value = result["value"]
+                    if result.get("column_metadata") is not None:
+                        cell.column_metadata = result["column_metadata"]
+                    if result.get("value_infos") is not None:
+                        cell.value_infos = json.dumps(result["value_infos"])
+                    elif "value_infos" in result:
+                        cell.value_infos = json.dumps({})
+                else:
                     logger.warning(
-                        f"Status missing in result for cell {cell_id_str}, defaulting to ERROR"
+                        "file_upload_media_result_missing",
+                        cell_id=cell_id_str,
                     )
                     cell.status = CellStatus.ERROR.value
-                else:
-                    cell.status = status_value
+                    cell.value_infos = json.dumps(
+                        {
+                            "reason": "Upload result missing - upload may have failed silently"
+                        }
+                    )
 
-                if result.get("value") is not None:
-                    cell.value = result["value"]
-                if result.get("column_metadata") is not None:
-                    cell.column_metadata = result["column_metadata"]
-                if result.get("value_infos") is not None:
-                    cell.value_infos = json.dumps(result["value_infos"])
-                elif "value_infos" in result:
-                    cell.value_infos = json.dumps({})
-
-                cells_to_update.append(cell)
-            else:
-                logger.warning(
-                    f"Missing upload result for cell {cell_id_str} in batch. Marking as ERROR."
-                )
-                cell.status = CellStatus.ERROR.value
-                cell.value_infos = json.dumps(
-                    {
-                        "reason": "Upload result missing - upload may have failed silently"
-                    }
-                )
+                cell.updated_at = now
                 cells_to_update.append(cell)
 
-        # Bulk update all cells in a single database operation within the same transaction
-        if cells_to_update:
-            with transaction.atomic():
-                Cell.objects.bulk_update(
+            if cells_to_update:
+                Cell.no_workspace_objects.using("default").bulk_update(
                     cells_to_update,
-                    ["value", "status", "value_infos", "column_metadata"],
+                    ["value", "status", "value_infos", "column_metadata", "updated_at"],
                     batch_size=50,
                 )
                 logger.info(
-                    f"Batch: Updated {len(cells_to_update)} cells for dataset {dataset_id}"
+                    "file_upload_media_batch_cells_updated",
+                    dataset_id=str(dataset_id),
+                    updated_count=len(cells_to_update),
                 )
 
         _finalize_media_columns(dataset_id, column_ids=affected_column_ids)
 
-        logger.info(f"Completed batch processing for dataset {dataset_id}")
+        logger.info(
+            "file_upload_media_batch_completed",
+            dataset_id=str(dataset_id),
+        )
 
     except Exception as e:
         logger.exception(
@@ -1655,11 +1777,10 @@ class DatasetCreationProgressView(APIView):
                     "This endpoint is only for file-based datasets"
                 )
 
-            from tfc.routers import force_primary
-
-            with force_primary():
-                refresh_file_import_status(dataset)
-                dataset_config = refresh_media_dispatch(dataset)
+            if not _is_read_only_transaction():
+                with force_primary():
+                    refresh_file_import_status(dataset)
+                    dataset_config = refresh_media_dispatch(dataset)
 
             # Extract processing status information
             status = dataset_config.get("file_processing_status", "unknown")

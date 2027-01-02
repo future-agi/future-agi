@@ -7,11 +7,17 @@ also expires abandoned pending work so exhausted workflow retries become visible
 
 import json
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from django.db import transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    OperationalError,
+    connections,
+    transaction,
+)
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -31,8 +37,42 @@ _MEDIA_DISPATCH_FAILED_FLAG = "media_dispatch_failed"
 # covers a lost worker, abandoned workflow, or pending data from before this fix.
 MAX_MEDIA_DISPATCH_ATTEMPTS = 3
 MAX_MEDIA_DISPATCH_AGE = timedelta(hours=24)
+MEDIA_EXPIRE_FRESHNESS_GRACE = timedelta(minutes=5)
 PREFIX = "file_media_dispatch_"
+MEDIA_BATCH_WORKFLOW_IDS_KEY = "file_media_batch_workflow_ids"
+MEDIA_BATCH_COUNT_KEY = "file_media_batch_count"
 MEDIA_FAILURE_MESSAGE = "Media processing failed"
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if timezone.is_naive(dt):
+        return timezone.make_aware(dt)
+    return dt
+
+
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return _aware(parse_datetime(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_read_only_transaction() -> bool:
+    """Return True when the active ``default`` PostgreSQL session is read-only."""
+    try:
+        conn = connections["default"]
+        if getattr(conn, "vendor", None) != "postgresql":
+            return False
+        with conn.cursor() as cursor:
+            cursor.execute("SHOW transaction_read_only")
+            row = cursor.fetchone()
+            return bool(row and str(row[0]).lower() == "on")
+    except (DatabaseError, InterfaceError, OperationalError, AttributeError, KeyError):
+        return False
 
 
 def _locked(dataset_id: UUID | str, organization_id: UUID | str) -> Dataset:
@@ -61,14 +101,20 @@ def _parse_value_infos(raw: Any) -> dict[str, Any]:
     return {}
 
 
-def _settle_expired_media_columns(dataset: Dataset) -> None:
-    """Mark stuck RUNNING media cells ERROR and settle RUNNING/UPLOADING media columns.
+def _settle_expired_media_columns(
+    dataset: Dataset,
+    *,
+    updated_before: datetime | None = None,
+) -> None:
+    """Mark stale RUNNING media cells ERROR and settle RUNNING/UPLOADING media columns.
 
     Caller holds the Dataset lock. Locks Column (id) -> Cell (id) in canonical
-    order and rechecks each locked cell's status so a concurrently completing
-    media upload's PASS value is never overwritten.
+    order and rechecks both ``cell.status == RUNNING`` and
+    ``cell.updated_at < cutoff`` on each locked cell so concurrently completing
+    or newly written media uploads are never overwritten.
     """
     now = timezone.now()
+    cutoff = _aware(updated_before) or (now - MEDIA_EXPIRE_FRESHNESS_GRACE)
     media_columns = list(
         Column.no_workspace_objects.using("default")
         .select_for_update()
@@ -89,6 +135,7 @@ def _settle_expired_media_columns(dataset: Dataset) -> None:
             dataset=dataset,
             column_id__in=media_col_ids,
             status=CellStatus.RUNNING.value,
+            updated_at__lt=cutoff,
             deleted=False,
         )
         .order_by("id")
@@ -97,6 +144,9 @@ def _settle_expired_media_columns(dataset: Dataset) -> None:
     verified_cells = []
     for cell in running_cells:
         if cell.status != CellStatus.RUNNING.value:
+            continue
+        cell_updated = _aware(getattr(cell, "updated_at", None))
+        if cell_updated is not None and cell_updated >= cutoff:
             continue
         infos = _parse_value_infos(cell.value_infos)
         infos.pop("note", None)
@@ -151,12 +201,14 @@ def _settle_expired_media_columns(dataset: Dataset) -> None:
         ).update(status=target_status, updated_at=now)
 
 
-def _reopen_expired_media_cells(dataset: Dataset) -> None:
+def _reopen_expired_media_cells(
+    dataset: Dataset, *, now: datetime | None = None
+) -> None:
     """Restore cells settled by media dispatch expiry when an operator retries.
 
     Caller holds the Dataset lock. Locks Column (id) -> Cell (id) in canonical order.
     """
-    now = timezone.now()
+    stamp = now or timezone.now()
     media_col_ids = list(
         Column.no_workspace_objects.using("default")
         .select_for_update()
@@ -195,7 +247,7 @@ def _reopen_expired_media_cells(dataset: Dataset) -> None:
         infos.pop("reason", None)
         cell.status = CellStatus.RUNNING.value
         cell.value_infos = json.dumps(infos)
-        cell.updated_at = now
+        cell.updated_at = stamp
         reopened_cells.append(cell)
         reopened_col_ids.add(cell.column_id)
     if reopened_cells:
@@ -206,13 +258,14 @@ def _reopen_expired_media_cells(dataset: Dataset) -> None:
         )
         Column.no_workspace_objects.using("default").filter(
             id__in=list(reopened_col_ids), deleted=False
-        ).update(status=StatusType.RUNNING.value, updated_at=now)
+        ).update(status=StatusType.RUNNING.value, updated_at=stamp)
 
 
 def _expire(dataset: Dataset, config: dict[str, Any]) -> None:
     """Caller holds the Dataset lock. Malformed age metadata fails closed."""
     if config.get(PREFIX + "status") != "pending":
         return
+    now = timezone.now()
     started = (
         config.get(PREFIX + "first_failed_at")
         or config.get(PREFIX + "last_retriggered_at")
@@ -228,19 +281,36 @@ def _expire(dataset: Dataset, config: dict[str, Any]) -> None:
             since = timezone.make_aware(since)
     except (TypeError, ValueError):
         since = None
-    expired = since is None or timezone.now() - since >= MAX_MEDIA_DISPATCH_AGE
+    expired = since is None or now - since >= MAX_MEDIA_DISPATCH_AGE
     exhausted = config.get(PREFIX + "attempts", 0) >= MAX_MEDIA_DISPATCH_ATTEMPTS
     if expired or exhausted:
         config[PREFIX + "status"] = "failed"
-        config[PREFIX + "failed_at"] = timezone.now().isoformat()
+        config[PREFIX + "failed_at"] = now.isoformat()
         _save(dataset, config)
-        _settle_expired_media_columns(dataset)
+        # Freshness cutoff protects any newer concurrent RUNNING media cells
+        # written after this dispatch batch was staged/retriggered.
+        if exhausted and not expired:
+            anchor = (
+                _parse_iso_dt(config.get(PREFIX + "last_retriggered_at"))
+                or _parse_iso_dt(config.get("file_processing_completed_at"))
+                or _parse_iso_dt(config.get(PREFIX + "first_failed_at"))
+            )
+            cutoff = (
+                min(anchor, now)
+                if anchor is not None
+                else (now - MEDIA_EXPIRE_FRESHNESS_GRACE)
+            )
+        else:
+            cutoff = now - MEDIA_EXPIRE_FRESHNESS_GRACE
+        _settle_expired_media_columns(dataset, updated_before=cutoff)
 
 
 @primary_required
 def refresh_media_dispatch(dataset: Dataset) -> dict[str, Any]:
     """Called only after tenant/workspace admission; never schedules on a GET."""
     if (dataset.dataset_config or {}).get(PREFIX + "status") != "pending":
+        return dict(dataset.dataset_config or {})
+    if _is_read_only_transaction():
         return dict(dataset.dataset_config or {})
     with transaction.atomic(using="default"):
         current = _locked(dataset.id, dataset.organization_id)
@@ -294,6 +364,8 @@ def dispatch_import_media(
                 and config.get(PREFIX + "status") == "pending"
             ):
                 config[PREFIX + "status"] = "dispatched"
+                config.pop(MEDIA_BATCH_WORKFLOW_IDS_KEY, None)
+                config.pop(MEDIA_BATCH_COUNT_KEY, None)
                 workflow_id = getattr(task_result, "id", None)
                 if isinstance(workflow_id, str) and workflow_id.strip():
                     config[PREFIX + "workflow_id"] = workflow_id.strip()
@@ -319,17 +391,22 @@ def retry_media_dispatch(
             or config.get(PREFIX + "status") != "failed"
         ):
             raise ValueError("Only failed media dispatch can be retried")
+        reopen_now = timezone.now()
+        _reopen_expired_media_cells(dataset, now=reopen_now)
         config.update(
             {
                 PREFIX + "status": "pending",
                 PREFIX + "attempts": 0,
                 PREFIX + "retrigger_count": config.get(PREFIX + "retrigger_count", 0)
                 + 1,
-                PREFIX + "last_retriggered_at": timezone.now().isoformat(),
+                PREFIX + "last_retriggered_at": (
+                    reopen_now + timedelta(microseconds=1)
+                ).isoformat(),
             }
         )
         config.pop(PREFIX + "first_failed_at", None)
         config.pop(PREFIX + "failed_at", None)
+        config.pop(MEDIA_BATCH_WORKFLOW_IDS_KEY, None)
+        config.pop(MEDIA_BATCH_COUNT_KEY, None)
         _save(dataset, config)
-        _reopen_expired_media_cells(dataset)
     dispatch_import_media(dataset_id, organization_id, schedule)

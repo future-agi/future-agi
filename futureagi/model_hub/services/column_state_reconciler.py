@@ -24,12 +24,9 @@ from typing import Any, cast
 from uuid import UUID
 
 import structlog
+from django.core.cache import cache
 from django.db import (
-    DatabaseError,
-    InterfaceError,
-    OperationalError,
     close_old_connections,
-    connections,
     transaction,
 )
 from django.db.models import Count, Max, Q
@@ -51,7 +48,18 @@ from model_hub.services.file_import_state import (
     _describe_import_workflow_status,
     refresh_file_import_status,
 )
-from model_hub.services.file_media_dispatch import refresh_media_dispatch
+from model_hub.services.file_media_dispatch import (
+    MEDIA_BATCH_COUNT_KEY,
+    MEDIA_BATCH_WORKFLOW_IDS_KEY,
+    refresh_media_dispatch,
+)
+from model_hub.services.file_media_dispatch import (
+    _is_read_only_transaction as _media_is_read_only_transaction,
+)
+from model_hub.utils.eval_cell_status import (
+    merge_error_value_infos,
+    prior_score_value,
+)
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
@@ -108,6 +116,8 @@ STALE_EVAL_THRESHOLD = timedelta(hours=2)
 SYNTHETIC_ACTIVE_MAX_AGE = timedelta(hours=13)
 CELL_UPDATE_BATCH_SIZE = 500
 DEFAULT_RECOVERY_BATCH_SIZE = 200
+_BATCH_CURSOR_CACHE_KEY = "model_hub:reconcile_stuck_columns:last_dataset_id"
+_BATCH_CURSOR_TTL_SECONDS = 86400
 
 _TERMINAL_FAILURE_WF_STATUSES = frozenset(
     {"failed", "timed_out", "terminated", "canceled"}
@@ -117,7 +127,7 @@ INTERRUPTED_CELL_REASON = "Processing was interrupted before completion. Please 
 
 _TRANSIENT_DATASET_CONFIG_PREFIXES: tuple[str, ...] = (
     "file_processing_",
-    "file_media_dispatch_",
+    "file_media_",
     "synthetic_generation_",
 )
 _TRANSIENT_DATASET_CONFIG_KEYS: frozenset[str] = frozenset(
@@ -167,16 +177,7 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 def _is_read_only_transaction() -> bool:
     """Return True when the active ``default`` DB session is read-only."""
-    try:
-        conn = connections["default"]
-        if getattr(conn, "vendor", None) != "postgresql":
-            return False
-        with conn.cursor() as cursor:
-            cursor.execute("SHOW transaction_read_only")
-            row = cursor.fetchone()
-            return bool(row and str(row[0]).lower() == "on")
-    except (DatabaseError, InterfaceError, OperationalError, AttributeError, KeyError):
-        return False
+    return _media_is_read_only_transaction()
 
 
 def _value_infos_with_reason(raw_value_infos: Any, reason: str) -> dict[str, Any]:
@@ -269,18 +270,11 @@ def _tracked_workflow_id(column: Column, dataset: Dataset | None = None) -> str 
     return None
 
 
-def _probe_column_workflow_state(
-    column: Column, dataset: Dataset | None, now: datetime
-) -> str | None:
-    """Return ``'running'``, ``'terminal'``, ``'unknown'``, or ``None`` (no workflow ID)."""
-    workflow_id = _tracked_workflow_id(column, dataset)
-    if not workflow_id:
-        return None
+def _classify_single_workflow(workflow_id: str, age: timedelta | None) -> str:
+    """Return ``'running'``, ``'terminal'``, or ``'unknown'`` for one workflow ID."""
     wf_status = _describe_import_workflow_status(workflow_id)
     if wf_status == "running":
         return "running"
-    col_updated = _aware(getattr(column, "updated_at", None))
-    age = (now - col_updated) if col_updated is not None else None
     if wf_status in _TERMINAL_FAILURE_WF_STATUSES:
         return "terminal"
     if wf_status in ("not_found", "completed"):
@@ -288,6 +282,84 @@ def _probe_column_workflow_state(
             return "terminal"
         return "running"
     return "unknown"
+
+
+def _probe_column_workflow_state(
+    column: Column, dataset: Dataset | None, now: datetime
+) -> str | None:
+    """Return ``'running'``, ``'terminal'``, ``'unknown'``, or ``None`` (no workflow ID).
+
+    For media columns coordinated via ``process_media_uploads`` -> ``process_media_batch``,
+    coordinator completion alone is NEVER treated as terminal because child batch
+    workflows run asynchronously; every spawned batch workflow must be confirmed
+    terminal (otherwise returns ``'running'`` or ``'unknown'`` so the 13h ceiling applies).
+    """
+    col_updated = _aware(getattr(column, "updated_at", None))
+    age = (now - col_updated) if col_updated is not None else None
+
+    meta = getattr(column, "metadata", None)
+    if isinstance(meta, dict):
+        for key in ("conversion_workflow_id", "active_workflow_id"):
+            val = meta.get(key)
+            if isinstance(val, str) and val.strip():
+                return _classify_single_workflow(val.strip(), age)
+
+    if dataset is not None and column.data_type in MEDIA_DATA_TYPES:
+        cfg = dataset.dataset_config if isinstance(dataset.dataset_config, dict) else {}
+        raw_coord = cfg.get("file_media_dispatch_workflow_id")
+        coord_wf_id = (
+            raw_coord.strip()
+            if isinstance(raw_coord, str) and raw_coord.strip()
+            else None
+        )
+        raw_batches = cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY)
+        batch_wf_ids = (
+            [wf.strip() for wf in raw_batches if isinstance(wf, str) and wf.strip()]
+            if isinstance(raw_batches, list)
+            else []
+        )
+        raw_batch_count = cfg.get(MEDIA_BATCH_COUNT_KEY)
+        expected_batch_count = (
+            int(raw_batch_count)
+            if isinstance(raw_batch_count, int) and raw_batch_count > 0
+            else 0
+        )
+
+        if not coord_wf_id and not batch_wf_ids:
+            return None
+
+        coord_status: str | None = None
+        if coord_wf_id:
+            coord_status = _describe_import_workflow_status(coord_wf_id)
+            if coord_status == "running":
+                return "running"
+            if coord_status is None:
+                return "unknown"
+
+        # If any batch workflows were spawned (or coordinator completed normally),
+        # verify every child batch workflow before declaring media terminal.
+        if coord_status in ("completed", "not_found") or batch_wf_ids:
+            if not batch_wf_ids or (
+                expected_batch_count and len(batch_wf_ids) < expected_batch_count
+            ):
+                # Coordinator finished (or was lost) without a complete list of
+                # child batch workflow IDs -> fall back to 13h stale ceiling.
+                return "unknown"
+            batch_states = [
+                _classify_single_workflow(wf_id, age) for wf_id in batch_wf_ids
+            ]
+            if any(state == "running" for state in batch_states):
+                return "running"
+            if any(state == "unknown" for state in batch_states):
+                return "unknown"
+            return "terminal"
+
+        # Coordinator failed/timed_out/terminated/canceled before spawning any batches.
+        if coord_status in _TERMINAL_FAILURE_WF_STATUSES:
+            return "terminal"
+        return "unknown"
+
+    return None
 
 
 def _is_quiet_since(
@@ -639,10 +711,11 @@ def _reconcile_single_column(
         return target_col, cells_updated
 
 
-def _eval_columns_for_metric(metric: UserEvalMetric) -> list[UUID]:
-    """Return column IDs for ``metric`` across the primary dataset and linked snapshots."""
-    metric_id = str(metric.id)
-    target_dataset_ids = {metric.dataset_id}
+def _eval_target_dataset_ids(metric: UserEvalMetric) -> list[UUID]:
+    """Return sorted target dataset IDs (primary + linked snapshot datasets) for ``metric``."""
+    target_dataset_ids: set[UUID] = set()
+    if metric.dataset_id is not None:
+        target_dataset_ids.add(metric.dataset_id)
     source_id = getattr(metric, "source_id", None)
     org_id = getattr(metric, "organization_id", None)
     if source_id and metric.dataset_id is not None:
@@ -660,7 +733,13 @@ def _eval_columns_for_metric(metric: UserEvalMetric) -> list[UUID]:
         for exp_id, snapshot_id in exp_qs.values_list("id", "snapshot_dataset_id"):
             if str(exp_id) == str(source_id) and snapshot_id is not None:
                 target_dataset_ids.add(snapshot_id)
+    return sorted(target_dataset_ids, key=str)
 
+
+def _eval_columns_for_metric(metric: UserEvalMetric) -> list[UUID]:
+    """Return column IDs for ``metric`` across the primary dataset and linked snapshots."""
+    metric_id = str(metric.id)
+    target_dataset_ids = set(_eval_target_dataset_ids(metric))
     return list(
         Column.no_workspace_objects.using("default")
         .filter(
@@ -684,6 +763,86 @@ def _eval_columns_for_metric(metric: UserEvalMetric) -> list[UUID]:
     )
 
 
+def _settle_stuck_eval_cells(
+    eval_col_ids: list[UUID],
+    reason_col_ids: list[UUID],
+    *,
+    now: datetime,
+    cutoff: datetime,
+    message: str,
+) -> int:
+    """Lock and fail stale RUNNING eval/reason cells in deterministic ``id`` order.
+
+    Caller holds Dataset, UserEvalMetric, and Column locks inside
+    ``transaction.atomic(using="default")``. Rechecks status and freshness on
+    every locked cell so concurrently written PASS or fresh RUNNING cells are
+    never overwritten.
+    """
+    all_col_ids = sorted(set(eval_col_ids) | set(reason_col_ids), key=str)
+    if not all_col_ids:
+        return 0
+    reason_col_set = set(reason_col_ids)
+    running_statuses = (CellStatus.RUNNING.value, StatusType.RUNNING.value)
+    reason_value_infos = json.dumps({"reason": message})
+    updated_total = 0
+    last_id: UUID | None = None
+
+    while True:
+        qs = (
+            Cell.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                column_id__in=all_col_ids,
+                status__in=running_statuses,
+                deleted=False,
+                updated_at__lt=cutoff,
+            )
+            .order_by("id")
+        )
+        if last_id is not None:
+            qs = qs.filter(id__gt=last_id)
+        batch = list(
+            qs.only("id", "column_id", "status", "value", "value_infos", "updated_at")[
+                :CELL_UPDATE_BATCH_SIZE
+            ]
+        )
+        if not batch:
+            break
+        last_id = batch[-1].id
+
+        verified: list[Cell] = []
+        for cell in batch:
+            if cell.status not in running_statuses:
+                continue
+            cell_updated = _aware(getattr(cell, "updated_at", None))
+            if cell_updated is not None and cell_updated >= cutoff:
+                continue
+            if cell.column_id in reason_col_set:
+                cell.status = CellStatus.ERROR.value
+                cell.value = message
+                cell.value_infos = reason_value_infos
+            else:
+                preserved = prior_score_value(cell)
+                cell.value = preserved if preserved is not None else message
+                cell.status = CellStatus.ERROR.value
+                cell.value_infos = merge_error_value_infos(
+                    cell.value_infos,
+                    {"reason": message},
+                    preserved_value=preserved,
+                )
+            cell.updated_at = now
+            verified.append(cell)
+
+        if verified:
+            Cell.no_workspace_objects.using("default").bulk_update(
+                verified,
+                ["status", "value", "value_infos", "updated_at"],
+                batch_size=CELL_UPDATE_BATCH_SIZE,
+            )
+            updated_total += len(verified)
+    return updated_total
+
+
 def _eval_tracker_running_strict(evaluation_tracker: Any, key: Any) -> bool:
     """Check tracker state strictly so Redis failures raise and fail closed."""
     get_info = getattr(evaluation_tracker, "get_running_info", None)
@@ -704,8 +863,9 @@ def reconcile_stuck_eval_metrics(
 
     Requires Redis ``evaluation_tracker`` reachability and fails closed on any
     Redis error so genuinely live long evaluations are never falsely failed.
+    All cell/column/metric mutations run under canonical
+    ``Dataset (id) -> UserEvalMetric -> Column (id) -> Cell (id)`` locks.
     """
-    from model_hub.tasks.user_evaluation import _fail_running_eval_cells
     from tfc.utils.distributed_state import evaluation_tracker
 
     summary = {"evals_scanned": 0, "evals_reconciled": 0, "eval_cells_updated": 0}
@@ -735,6 +895,8 @@ def reconcile_stuck_eval_metrics(
     )
     if dataset_id is not None:
         qs = qs.filter(dataset_id=dataset_id)
+
+    running_cell_statuses = (CellStatus.RUNNING.value, StatusType.RUNNING.value)
 
     for metric in list(qs[: max(1, int(batch_size))]):
         summary["evals_scanned"] += 1
@@ -772,18 +934,24 @@ def reconcile_stuck_eval_metrics(
                     Cell.no_workspace_objects.using("default")
                     .filter(
                         column_id__in=col_ids,
-                        status__in=(CellStatus.RUNNING.value, StatusType.RUNNING.value),
+                        status__in=running_cell_statuses,
                         deleted=False,
+                        updated_at__lt=cutoff,
                     )
                     .count()
                 )
             continue
 
+        target_dataset_ids = _eval_target_dataset_ids(metric)
         with transaction.atomic(using="default"):
-            if metric.dataset_id is not None:
-                Dataset.no_workspace_objects.using("default").select_for_update(
-                    of=("self",), no_key=True
-                ).filter(id=metric.dataset_id).first()
+            if target_dataset_ids:
+                list(
+                    Dataset.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",), no_key=True)
+                    .filter(id__in=target_dataset_ids)
+                    .order_by("id")
+                    .values_list("id", flat=True)
+                )
             locked = (
                 UserEvalMetric.no_workspace_objects.using("default")
                 .select_for_update()
@@ -810,11 +978,25 @@ def reconcile_stuck_eval_metrics(
                     metric_id=str(locked.id),
                 )
                 return summary
+
+            locked_col_ids = _eval_columns_for_metric(locked)
+            locked_cols = (
+                list(
+                    Column.no_workspace_objects.using("default")
+                    .select_for_update()
+                    .filter(id__in=locked_col_ids, deleted=False)
+                    .order_by("id")
+                    .only("id", "source", "status")
+                )
+                if locked_col_ids
+                else []
+            )
+            all_locked_col_ids = [col.id for col in locked_cols]
             if (
-                col_ids
+                all_locked_col_ids
                 and Cell.no_workspace_objects.using("default")
                 .filter(
-                    column_id__in=col_ids,
+                    column_id__in=all_locked_col_ids,
                     deleted=False,
                     updated_at__gte=cutoff,
                 )
@@ -822,31 +1004,53 @@ def reconcile_stuck_eval_metrics(
             ):
                 continue
 
-            if col_ids:
-                list(
-                    Column.no_workspace_objects.using("default")
-                    .select_for_update()
-                    .filter(id__in=col_ids, deleted=False)
-                    .order_by("id")
-                    .values_list("id", flat=True)
-                )
+            eval_col_ids = [
+                col.id
+                for col in locked_cols
+                if col.source != SourceChoices.EVALUATION_REASON.value
+            ]
+            reason_col_ids = [
+                col.id
+                for col in locked_cols
+                if col.source == SourceChoices.EVALUATION_REASON.value
+            ]
 
-            cells_updated = _fail_running_eval_cells(
-                locked, message=INTERRUPTED_CELL_REASON
+            cells_updated = _settle_stuck_eval_cells(
+                eval_col_ids,
+                reason_col_ids,
+                now=current_time,
+                cutoff=cutoff,
+                message=INTERRUPTED_CELL_REASON,
             )
+
+            # Final verification: if any RUNNING cell remains (e.g. concurrently
+            # refreshed), do not terminalize the metric or its columns.
+            if (
+                all_locked_col_ids
+                and Cell.no_workspace_objects.using("default")
+                .filter(
+                    column_id__in=all_locked_col_ids,
+                    status__in=running_cell_statuses,
+                    deleted=False,
+                )
+                .exists()
+            ):
+                summary["eval_cells_updated"] += cells_updated
+                continue
+
             UserEvalMetric.no_workspace_objects.using("default").filter(
                 pk=locked.pk,
                 status=StatusType.RUNNING.value,
             ).update(status=StatusType.FAILED.value, updated_at=current_time)
-            if col_ids:
+            if all_locked_col_ids:
                 Column.no_workspace_objects.using("default").filter(
-                    id__in=col_ids,
+                    id__in=all_locked_col_ids,
                     status__in=ACTIVE_COLUMN_STATUSES,
                     deleted=False,
                 ).update(status=StatusType.FAILED.value, updated_at=current_time)
 
             summary["evals_reconciled"] += 1
-            summary["eval_cells_updated"] += int(cells_updated or 0)
+            summary["eval_cells_updated"] += cells_updated
             logger.info(
                 "reconciled_stuck_user_eval_metric",
                 metric_id=str(locked.id),
@@ -968,6 +1172,30 @@ def reconcile_dataset_columns(
     return summary
 
 
+def _read_batch_cursor() -> str | None:
+    try:
+        raw = cache.get(_BATCH_CURSOR_CACHE_KEY)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    except Exception:  # noqa: BLE001 - cache outage degrades cleanly to start of sweep
+        logger.debug("reconcile_batch_cursor_read_failed")
+    return None
+
+
+def _write_batch_cursor(next_cursor: str | None) -> None:
+    try:
+        if next_cursor is None:
+            cache.delete(_BATCH_CURSOR_CACHE_KEY)
+        else:
+            cache.set(
+                _BATCH_CURSOR_CACHE_KEY,
+                next_cursor,
+                timeout=_BATCH_CURSOR_TTL_SECONDS,
+            )
+    except Exception:  # noqa: BLE001 - best-effort cursor persistence
+        logger.debug("reconcile_batch_cursor_write_failed")
+
+
 @primary_required
 def reconcile_stuck_columns_batch(
     *,
@@ -975,9 +1203,16 @@ def reconcile_stuck_columns_batch(
     apply: bool = True,
     include_evals: bool = True,
     dataset_id: UUID | str | None = None,
+    after_dataset_id: UUID | str | None = None,
+    use_cursor: bool = True,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Scan active stuck columns across datasets in bounded primary-pinned batches."""
+    """Scan active stuck columns across datasets in bounded primary-pinned batches.
+
+    Advances a lightweight cursor over ``dataset_id`` (with wrap-around) so
+    datasets beyond ``batch_size`` are never starved when earlier datasets hold
+    active workflows.
+    """
     current_time = now or timezone.now()
     dry_run = not apply
     totals: dict[str, int] = {
@@ -1019,20 +1254,45 @@ def reconcile_stuck_columns_batch(
         SourceChoices.OTHERS.value,
         *DYNAMIC_AND_ANNOTATION_SOURCES,
     )
+    limit = max(1, int(batch_size))
+    cursor: UUID | str | None = after_dataset_id
+    if cursor is None and use_cursor:
+        cursor = _read_batch_cursor()
+
     # Clear BaseModel's default -created_at ordering so DISTINCT dataset_id
-    # never returns duplicates or starves older datasets.
-    dataset_ids = list(
-        Column.no_workspace_objects.using("default")
-        .filter(
-            deleted=False,
-            dataset__deleted=False,
-            status__in=ACTIVE_COLUMN_STATUSES,
-            source__in=candidate_sources,
-        )
-        .order_by("dataset_id")
-        .values_list("dataset_id", flat=True)
-        .distinct()[: max(1, int(batch_size))]
+    # never returns duplicates, and paginate via cursor with wrap-around.
+    base_qs = Column.no_workspace_objects.using("default").filter(
+        deleted=False,
+        dataset__deleted=False,
+        status__in=ACTIVE_COLUMN_STATUSES,
+        source__in=candidate_sources,
     )
+    first_qs = base_qs.filter(dataset_id__gt=cursor) if cursor is not None else base_qs
+    dataset_ids = list(
+        first_qs.order_by("dataset_id")
+        .values_list("dataset_id", flat=True)
+        .distinct()[:limit]
+    )
+
+    next_cursor: str | None = None
+    if len(dataset_ids) >= limit:
+        next_cursor = str(dataset_ids[-1])
+    elif cursor is not None:
+        remaining = limit - len(dataset_ids)
+        wrap_ids = list(
+            base_qs.filter(dataset_id__lte=cursor)
+            .order_by("dataset_id")
+            .values_list("dataset_id", flat=True)
+            .distinct()[:remaining]
+        )
+        dataset_ids.extend(wrap_ids)
+        if wrap_ids and len(dataset_ids) >= limit:
+            next_cursor = str(wrap_ids[-1])
+        else:
+            next_cursor = None
+
+    if use_cursor and not dry_run:
+        _write_batch_cursor(next_cursor)
 
     datasets = (
         Dataset.no_workspace_objects.using("default")

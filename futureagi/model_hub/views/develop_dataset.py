@@ -3316,12 +3316,17 @@ class GetDatasetTableView(APIView):
                     if isinstance(dataset.dataset_config, dict)
                     else {}
                 )
-                if _is_active_file_import_status(initial_config):
-                    with force_primary():
-                        initial_config = refresh_file_import_status(dataset)
-                if initial_config.get("file_media_dispatch_status") == "pending":
-                    with force_primary():
-                        refresh_media_dispatch(dataset)
+                from model_hub.services.file_media_dispatch import (
+                    _is_read_only_transaction,
+                )
+
+                if not _is_read_only_transaction():
+                    if _is_active_file_import_status(initial_config):
+                        with force_primary():
+                            initial_config = refresh_file_import_status(dataset)
+                    if initial_config.get("file_media_dispatch_status") == "pending":
+                        with force_primary():
+                            refresh_media_dispatch(dataset)
 
             # ``order`` is not unique.  The UUID tie-breaker makes adjacent
             # bounded pages deterministic instead of allowing equal-order rows
@@ -8201,6 +8206,22 @@ class UpdateColumnTypeView(APIView):
             raise ValueError(f"Validation failed: {str(e)}")  # noqa: B904
 
 
+def _conversion_token_matches(
+    metadata: dict[str, Any], conversion_id: str | None
+) -> bool:
+    """Return True iff ``conversion_id`` matches the column's active token.
+
+    When ``metadata`` carries a non-empty ``conversion_id`` (v2 conversion),
+    a legacy 2-arg call with ``conversion_id=None`` is rejected as stale so
+    it can never clobber a newer conversion. ``conversion_id=None`` is only
+    accepted when the column also has no active ``conversion_id``.
+    """
+    active_conversion_id = metadata.get("conversion_id")
+    if isinstance(active_conversion_id, str) and active_conversion_id.strip():
+        return conversion_id == active_conversion_id
+    return conversion_id is None
+
+
 def _settle_failed_column_conversion(
     column_id,
     error_message: str,
@@ -8210,8 +8231,8 @@ def _settle_failed_column_conversion(
     """Restore still-RUNNING cells to PASS and mark the column FAILED.
 
     Locks in canonical ``Dataset -> Column (id) -> Cell (id)`` order and fences
-    on ``conversion_id`` (when provided) and ``status == RUNNING`` so a delayed
-    marker never clobbers a completed or newer conversion.
+    on ``conversion_id`` and ``status == RUNNING`` so a delayed marker or v1
+    activity never clobbers a completed or newer conversion.
     """
     now = timezone.now()
     with force_primary(), transaction.atomic(using="default"):
@@ -8236,7 +8257,7 @@ def _settle_failed_column_conversion(
         if column is None or column.status != StatusType.RUNNING.value:
             return
         metadata = dict(column.metadata) if isinstance(column.metadata, dict) else {}
-        if conversion_id is not None and metadata.get("conversion_id") != conversion_id:
+        if not _conversion_token_matches(metadata, conversion_id):
             return
 
         running_cell_ids = list(
@@ -8303,10 +8324,7 @@ def perform_conversion(column_id, new_data_type, conversion_id=None):
             metadata = (
                 dict(column.metadata) if isinstance(column.metadata, dict) else {}
             )
-            if (
-                conversion_id is not None
-                and metadata.get("conversion_id") != conversion_id
-            ):
+            if not _conversion_token_matches(metadata, conversion_id):
                 logger.info(
                     "column_conversion_superseded",
                     column_id=str(column_id),
