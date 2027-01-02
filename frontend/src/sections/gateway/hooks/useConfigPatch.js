@@ -485,6 +485,12 @@ export const isConfigConflict = (err) =>
 // A config write's `warnings[]` entry as a sentence. The server sends either
 // a message or a code, e.g. {code: "managed_models_change", from, to}.
 export function configWarningMessage(warning) {
+  const message = configWarningText(warning);
+  const param = typeof warning?.param === "string" ? warning.param.trim() : "";
+  return param ? `${param}: ${message}` : message;
+}
+
+function configWarningText(warning) {
   if (typeof warning === "string") return warning;
   if (warning?.message) return warning.message;
   if (warning?.code === "managed_models_change") {
