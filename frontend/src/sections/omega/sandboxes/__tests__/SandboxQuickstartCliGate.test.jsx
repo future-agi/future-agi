@@ -85,5 +85,8 @@ describe("SandboxesListPage quickstart CLI tab release gating", () => {
     expect(modal.textContent).toContain(
       'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
     );
+    expect(modal.textContent).toContain("futureagi-py sandbox create");
+    expect(modal.textContent).toContain("futureagi-py sandbox exec");
+    expect(modal.textContent).not.toContain("futureagi sandbox ");
   });
 });

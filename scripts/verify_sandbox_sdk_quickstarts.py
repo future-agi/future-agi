@@ -513,10 +513,10 @@ def validate_contract(
                     f"{snippet.source} ({snippet.mode}/{snippet.lang}) bash -n failed: {check.stderr.strip()}"
                 )
             if snippet.lang == "bash":
-                cmd_idx = snippet.code.find("futureagi sandbox ")
+                cmd_idx = snippet.code.find("futureagi-py sandbox ")
                 if cmd_idx == -1:
                     errors.append(
-                        f"{snippet.source} ({snippet.mode}/bash) missing 'futureagi sandbox' command"
+                        f"{snippet.source} ({snippet.mode}/bash) missing 'futureagi-py sandbox' command"
                     )
                 for var in ("FI_BASE_URL", "FI_API_KEY", "FI_SECRET_KEY"):
                     var_idx = snippet.code.find(var)
@@ -526,7 +526,7 @@ def validate_contract(
                         )
                     elif cmd_idx != -1 and var_idx > cmd_idx:
                         errors.append(
-                            f"{snippet.source} ({snippet.mode}/bash) must export {var} before calling futureagi sandbox"
+                            f"{snippet.source} ({snippet.mode}/bash) must export {var} before calling futureagi-py sandbox"
                         )
 
     for snippet in sdk_md_snippets or []:
@@ -700,9 +700,9 @@ def run_published_checks(
             env["FI_API_KEY"] = api_key
             env["FI_SECRET_KEY"] = secret_key
 
-            # Verify futureagi sandbox --help works in clean venv
+            # Verify futureagi-py sandbox --help works in clean venv
             cli_help = subprocess.run(
-                [str(venv_bin / "futureagi"), "sandbox", "--help"],
+                [str(venv_bin / "futureagi-py"), "sandbox", "--help"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -710,7 +710,7 @@ def run_published_checks(
             )
             if cli_help.returncode != 0:
                 raise RuntimeError(
-                    f"'futureagi sandbox --help' failed in clean venv:\n{cli_help.stdout}\n{cli_help.stderr}"
+                    f"'futureagi-py sandbox --help' failed in clean venv:\n{cli_help.stdout}\n{cli_help.stderr}"
                 )
 
             executed_python = 0
@@ -730,7 +730,7 @@ def run_published_checks(
                             f"STDOUT: {res.stdout}\nSTDERR: {res.stderr}"
                         )
                     executed_python += 1
-                elif snippet.lang == "bash" and "futureagi sandbox" in snippet.code:
+                elif snippet.lang == "bash" and "futureagi-py sandbox" in snippet.code:
                     res = subprocess.run(
                         ["bash", "-euo", "pipefail", "-c", snippet.code],
                         env=env,
