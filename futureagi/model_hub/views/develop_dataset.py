@@ -1317,16 +1317,19 @@ class AddRowsFromFile(CreateAPIView):
                 try:
                     if kind == DataTypeChoices.DOCUMENT.value:
                         raw_doc = str(value).strip()
-                        _maybe_validate(raw_doc, "document")
-                        key = f"documents/{dataset_id}/{uuid.uuid4()}"
-                        doc_url = upload_document_to_s3(raw_doc, bucket, key)
-                        values[cache_key] = doc_url
-                        infos_by_key[cache_key] = json.dumps(
-                            {
-                                "document_url": doc_url,
-                                "document_name": _extract_document_name(raw_doc),
-                            }
-                        )
+                        if not raw_doc:
+                            values[cache_key] = ""
+                        else:
+                            _maybe_validate(raw_doc, "document")
+                            key = f"documents/{dataset_id}/{uuid.uuid4()}"
+                            doc_url = upload_document_to_s3(raw_doc, bucket, key)
+                            values[cache_key] = doc_url
+                            infos_by_key[cache_key] = json.dumps(
+                                {
+                                    "document_url": doc_url,
+                                    "document_name": _extract_document_name(raw_doc),
+                                }
+                            )
                     else:
                         # The two uploaders take different optional arguments; both are
                         # called with the same three here.
@@ -1344,7 +1347,11 @@ class AddRowsFromFile(CreateAPIView):
                         media_kind=kind,
                         dataset_id=str(dataset_id),
                     )
-                    values[cache_key] = None
+                    values[cache_key] = (
+                        str(value).strip()
+                        if kind == DataTypeChoices.DOCUMENT.value
+                        else None
+                    )
             return values[cache_key]
 
         def resolve_value_infos(index, column):
