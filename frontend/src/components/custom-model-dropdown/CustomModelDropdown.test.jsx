@@ -86,3 +86,27 @@ describe("CustomModelDropdown — P1-1 searchDropdown & single-select safety", (
     });
   });
 });
+
+import ModelButtonField from "./ModelButtonField";
+
+describe("ModelButtonField — P2-2/P2-3 disabledClick hover preservation", () => {
+  it("keeps button hoverable (not native disabled) when disabledClick is true while ignoring clicks", () => {
+    const setOpenDropdown = vi.fn();
+    render(
+      <ModelButtonField
+        value="gpt-4o"
+        modelDetail={{ model_name: "gpt-4o", providers: "openai" }}
+        disabledClick
+        disabledHover={false}
+        openDropdown={false}
+        setOpenDropdown={setOpenDropdown}
+        buttonTitle="Select Model"
+      />,
+    );
+    const btn = screen.getByRole("button");
+    expect(btn).not.toBeDisabled();
+    expect(btn).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(btn);
+    expect(setOpenDropdown).not.toHaveBeenCalled();
+  });
+});

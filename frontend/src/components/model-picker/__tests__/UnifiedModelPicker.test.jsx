@@ -195,4 +195,22 @@ describe("UnifiedModelPicker (Option A: Inline Provider Chips)", () => {
     expect(screen.getByTestId("provider-chips-bar")).toBeInTheDocument();
   });
 
+
+  it("renders virtualized rows immediately on first open with 80 preloaded models (P1-7)", () => {
+    const manyModels = Array.from({ length: 80 }, (_, idx) => ({
+      model_name: `model-${idx}`,
+      providers: idx % 2 === 0 ? "openai" : "anthropic",
+      is_available: true,
+    }));
+    render(
+      <UnifiedModelPicker
+        models={manyModels}
+        value="model-0"
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("unified-model-picker-trigger"));
+    expect(screen.getByTestId("model-picker-row-model-0")).toBeInTheDocument();
+  });
+
 });

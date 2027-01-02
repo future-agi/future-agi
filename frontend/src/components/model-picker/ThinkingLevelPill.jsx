@@ -103,9 +103,16 @@ export default function ThinkingLevelPill({
   const pillLabel = reasoningLevelLabel(normalizedValue, { compact });
   const open = Boolean(anchorEl);
 
+  const hasRawValue =
+    value !== null && value !== undefined && String(value).trim() !== "";
+
   const handleSelect = (nextLevel) => {
     setAnchorEl(null);
-    if (nextLevel !== normalizedValue) {
+    if (
+      nextLevel === null
+        ? normalizedValue !== null || hasRawValue
+        : nextLevel !== normalizedValue
+    ) {
       onChange?.(nextLevel);
     }
   };

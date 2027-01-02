@@ -20,6 +20,8 @@ const ModelButtonField = ({
   onClick,
 }) => {
   const hasSelectedValue = typeof value === "string" && value.length > 0;
+  const tooltipModelName =
+    (typeof value === "string" && value) || modelDetail?.model_name || "";
   const logoModel =
     modelDetail && typeof modelDetail === "object" && !Array.isArray(modelDetail)
       ? { ...modelDetail, model_name: modelDetail.model_name || value }
@@ -32,7 +34,7 @@ const ModelButtonField = ({
       <Iconify
         icon="solar:graph-linear"
         width={14}
-        sx={{ cursor: "pointer", color: "text.primary", flexShrink: 0 }}
+        sx={{ cursor: disabledClick ? "default" : "pointer", color: "text.primary", flexShrink: 0 }}
       />
     )
   );
@@ -50,21 +52,24 @@ const ModelButtonField = ({
       }}
     >
       <CustomTooltip
-        show={!disabledHover && !openDropdown && hasSelectedValue}
-        title={
-          <ModelHoverState
-            modelName={typeof value === "string" ? value : ""}
-            modelDetail={modelDetail}
-          />
-        }
+        card
+        show={!disabledHover && !openDropdown && Boolean(tooltipModelName)}
+        title={<ModelHoverState modelName={tooltipModelName} />}
         placement={hoverPlacement}
-        arrow={false}
-        size="large"
+        enterDelay={300}
+        enterNextDelay={300}
+        sx={{
+          "& .MuiTooltip-tooltip": {
+            padding: 0,
+            width: "400px",
+          },
+        }}
       >
         {isModalContainer ? (
           <Box
             role="button"
             tabIndex={disabledClick ? -1 : 0}
+            aria-disabled={disabledClick || undefined}
             aria-haspopup="menu"
             aria-expanded={openDropdown}
             onClick={() => {
@@ -120,7 +125,7 @@ const ModelButtonField = ({
             size="small"
             variant="outlined"
             color="inherit"
-            disabled={disabledClick}
+            aria-disabled={disabledClick || undefined}
             onClick={() => {
               if (!disabledClick) {
                 setOpenDropdown(true);
@@ -132,6 +137,7 @@ const ModelButtonField = ({
               backgroundColor: "background.paper",
               borderColor: "divider",
               minWidth: 0,
+              cursor: disabledClick ? "default" : "pointer",
             }}
           >
             <Typography

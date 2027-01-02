@@ -293,11 +293,7 @@ export function resolveOptionBadge(option) {
 export function handleUnifiedMenuKeyDown(event, onClose) {
   if (event.key === "Escape") {
     event.preventDefault();
-    onClose?.();
-    return;
-  }
-  if (event.key === "Tab") {
-    event.preventDefault();
+    event.stopPropagation();
     onClose?.();
     return;
   }

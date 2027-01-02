@@ -1,3 +1,4 @@
+import { injectReasoningEffortIntoSnippets } from "./tryParams";
 import React, {
   useCallback,
   useEffect,
@@ -712,41 +713,6 @@ ResponsePane.propTypes = {
   outputPerM: PropTypes.number,
   testId: PropTypes.string,
 };
-
-function injectReasoningEffortIntoSnippets(snippets, reasoningEffort) {
-  if (!reasoningEffort || !snippets) return snippets;
-  const level = JSON.stringify(reasoningEffort);
-  return {
-    ...snippets,
-    curl: snippets.curl
-      ? {
-          ...snippets.curl,
-          code: snippets.curl.code.replace(
-            /("stream":\s*(?:true|false))/,
-            `$1,\n    "reasoning_effort": ${level}`,
-          ),
-        }
-      : snippets.curl,
-    python: snippets.python
-      ? {
-          ...snippets.python,
-          code: snippets.python.code.replace(
-            /(stream=(?:True|False),)/,
-            `$1\n    reasoning_effort=${level},`,
-          ),
-        }
-      : snippets.python,
-    typescript: snippets.typescript
-      ? {
-          ...snippets.typescript,
-          code: snippets.typescript.code.replace(
-            /(stream:\s*(?:true|false),)/,
-            `$1\n  reasoning_effort: ${level},`,
-          ),
-        }
-      : snippets.typescript,
-  };
-}
 
 function ViewApiModal({
   open,

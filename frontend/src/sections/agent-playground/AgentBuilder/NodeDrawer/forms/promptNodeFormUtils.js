@@ -1,4 +1,3 @@
-import { parseReasoningEffort } from "src/components/model-picker/reasoningCapabilities";
 import {
   normalizeResponseFormat,
   resolveResponseSchema,
@@ -189,106 +188,6 @@ export function buildPatchPayload(nodeUpdate, config) {
       ) ?? cfg.modelConfig?.responseSchema,
     );
 
-    const rawReasoning = promptPayloadConfig?.reasoning;
-    const rawDropdowns =
-      rawReasoning?.dropdowns && typeof rawReasoning.dropdowns === "object"
-        ? rawReasoning.dropdowns
-        : {};
-    const hasCamelEffort = Object.prototype.hasOwnProperty.call(
-      rawDropdowns,
-      "reasoningEffort",
-    );
-    const hasSnakeEffort = Object.prototype.hasOwnProperty.call(
-      rawDropdowns,
-      "reasoning_effort",
-    );
-    let rawDropdownEffort;
-    let effortExplicitlyCleared = false;
-    if (hasCamelEffort && hasSnakeEffort) {
-      // Never resurrect a stale duplicate key if either was explicitly reset to Auto (null/"")
-      if (
-        rawDropdowns.reasoningEffort === null ||
-        rawDropdowns.reasoning_effort === null ||
-        rawDropdowns.reasoningEffort === "" ||
-        rawDropdowns.reasoning_effort === ""
-      ) {
-        rawDropdownEffort = null;
-        effortExplicitlyCleared = true;
-      } else {
-        rawDropdownEffort =
-          rawDropdowns.reasoning_effort ?? rawDropdowns.reasoningEffort;
-      }
-    } else if (hasSnakeEffort) {
-      rawDropdownEffort = rawDropdowns.reasoning_effort;
-      effortExplicitlyCleared =
-        rawDropdowns.reasoning_effort === null ||
-        rawDropdowns.reasoning_effort === "";
-    } else if (hasCamelEffort) {
-      rawDropdownEffort = rawDropdowns.reasoningEffort;
-      effortExplicitlyCleared =
-        rawDropdowns.reasoningEffort === null ||
-        rawDropdowns.reasoningEffort === "";
-    } else if (
-      promptPayloadConfig &&
-      Object.prototype.hasOwnProperty.call(
-        promptPayloadConfig,
-        "reasoning_effort",
-      )
-    ) {
-      rawDropdownEffort = promptPayloadConfig.reasoning_effort;
-      effortExplicitlyCleared =
-        promptPayloadConfig.reasoning_effort === null ||
-        promptPayloadConfig.reasoning_effort === "";
-    } else if (
-      promptPayloadConfig &&
-      Object.prototype.hasOwnProperty.call(
-        promptPayloadConfig,
-        "reasoningEffort",
-      )
-    ) {
-      rawDropdownEffort = promptPayloadConfig.reasoningEffort;
-      effortExplicitlyCleared =
-        promptPayloadConfig.reasoningEffort === null ||
-        promptPayloadConfig.reasoningEffort === "";
-    }
-
-    const parsedEffort = effortExplicitlyCleared
-      ? null
-      : parseReasoningEffort(rawDropdownEffort);
-    const hasReasoningSliders =
-      rawReasoning?.sliders && Object.keys(rawReasoning.sliders).length > 0;
-    const hasReasoningDropdowns = Object.keys(rawDropdowns).length > 0;
-    const hasExplicitReasoning =
-      Boolean(parsedEffort) ||
-      effortExplicitlyCleared ||
-      hasReasoningSliders ||
-      hasReasoningDropdowns ||
-      rawReasoning?.showReasoningProcess === false ||
-      rawReasoning?.show_reasoning_process === false;
-
-    const cleanDropdowns = { ...rawDropdowns };
-    delete cleanDropdowns.reasoningEffort;
-    delete cleanDropdowns.reasoning_effort;
-    if (parsedEffort) {
-      cleanDropdowns.reasoning_effort = parsedEffort;
-    } else if (hasCamelEffort || hasSnakeEffort || effortExplicitlyCleared) {
-      cleanDropdowns.reasoning_effort = null;
-    }
-
-    const resolvedReasoning = hasExplicitReasoning
-      ? {
-          sliders: rawReasoning?.sliders || {},
-          dropdowns: cleanDropdowns,
-          show_reasoning_process:
-            rawReasoning?.show_reasoning_process ??
-            rawReasoning?.showReasoningProcess ??
-            true,
-        }
-      : null;
-    const resolvedReasoningEffort = hasExplicitReasoning
-      ? parsedEffort ?? null
-      : undefined;
-
     patch.prompt_template = {
       prompt_template_id: config?.prompt_template_id,
       prompt_version_id: config?.prompt_version_id,
@@ -324,10 +223,6 @@ export function buildPatchPayload(nodeUpdate, config) {
           "presencePenalty",
           "presence_penalty",
         ) ?? null,
-      ...(resolvedReasoning ? { reasoning: resolvedReasoning } : {}),
-      ...(resolvedReasoningEffort !== undefined
-        ? { reasoning_effort: resolvedReasoningEffort }
-        : {}),
       tools: promptPayloadConfig?.tools ?? cfg.modelConfig?.tools ?? [],
       tool_choice:
         readConfigValue(promptPayloadConfig, "toolChoice", "tool_choice") ??
@@ -409,41 +304,6 @@ export function mapPatchResponseToStoreData(response) {
               topP: pt.top_p,
               frequencyPenalty: pt.frequency_penalty,
               presencePenalty: pt.presence_penalty,
-              ...(pt.reasoning || pt.reasoning_effort
-                ? (() => {
-                    const dropdowns = { ...(pt.reasoning?.dropdowns || {}) };
-                    const hasPtEffort = Object.prototype.hasOwnProperty.call(
-                      pt,
-                      "reasoning_effort",
-                    );
-                    if (hasPtEffort) {
-                      delete dropdowns.reasoningEffort;
-                      dropdowns.reasoning_effort = pt.reasoning_effort ?? null;
-                    } else if (
-                      Object.prototype.hasOwnProperty.call(
-                        dropdowns,
-                        "reasoningEffort",
-                      ) &&
-                      !Object.prototype.hasOwnProperty.call(
-                        dropdowns,
-                        "reasoning_effort",
-                      )
-                    ) {
-                      dropdowns.reasoning_effort = dropdowns.reasoningEffort;
-                      delete dropdowns.reasoningEffort;
-                    }
-                    return {
-                      reasoning: {
-                        sliders: pt.reasoning?.sliders || {},
-                        dropdowns,
-                        showReasoningProcess:
-                          pt.reasoning?.showReasoningProcess ??
-                          pt.reasoning?.show_reasoning_process ??
-                          true,
-                      },
-                    };
-                  })()
-                : {}),
               tools: pt.tools || [],
               toolChoice: pt.tool_choice || "auto",
               output_format: outputFormat,

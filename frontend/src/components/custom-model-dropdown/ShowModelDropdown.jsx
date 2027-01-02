@@ -65,11 +65,14 @@ const ShowModelDropdown = forwardRef(
       setIsFocus,
       searchQuery = "",
       searchedValue,
+      debouncedSearch,
       setSearchQuery,
       onChange,
       options = [],
       value,
       isLoadingModelList,
+      isFetchingModelList = false,
+      hasNextPage = false,
       fetchNextPage,
       isFetchingNextPage,
       onConfigOpen,
@@ -95,8 +98,24 @@ const ShowModelDropdown = forwardRef(
     const [validationError, setValidationError] = useState("");
     const [activeProvider, setActiveProvider] = useState(ALL_PROVIDER_CHIP);
     const voicesRef = useRef([]);
+    const listScrollRef = useRef(null);
+    const autoFillCountRef = useRef(0);
+    const validationTimerRef = useRef(null);
 
     const effectiveSearch = searchedValue ?? searchQuery ?? "";
+    const isSearchPending =
+      Boolean(isFetchingModelList) ||
+      (debouncedSearch !== undefined &&
+        String(effectiveSearch).trim() !== String(debouncedSearch).trim());
+
+    useEffect(
+      () => () => {
+        if (validationTimerRef.current) {
+          clearTimeout(validationTimerRef.current);
+        }
+      },
+      [],
+    );
 
     useEffect(() => {
       if (showButtons && open) {
@@ -161,10 +180,10 @@ const ShowModelDropdown = forwardRef(
     const visibleOptions = useMemo(
       () =>
         filterModelsByQueryAndProvider(realOptions, {
-          search: "",
+          search: isSearchPending ? effectiveSearch : "",
           activeProvider: effectiveProvider,
         }),
-      [realOptions, effectiveProvider],
+      [realOptions, isSearchPending, effectiveSearch, effectiveProvider],
     );
 
     const groupedRows = useMemo(() => {
@@ -367,7 +386,13 @@ const ShowModelDropdown = forwardRef(
       if (allowSelectingVoices) {
         if (!Array.isArray(localValue) || localValue.length === 0) {
           setValidationError(MODEL_DROPDOWN_MESSAGES.MIN_MODEL_SELECTION_ERROR);
-          setTimeout(() => setValidationError(""), 4000);
+          if (validationTimerRef.current) {
+            clearTimeout(validationTimerRef.current);
+          }
+          validationTimerRef.current = setTimeout(() => {
+            validationTimerRef.current = null;
+            setValidationError("");
+          }, 4000);
           return;
         }
         setValidationError("");
@@ -463,17 +488,59 @@ const ShowModelDropdown = forwardRef(
       [displayValue],
     );
 
+    useEffect(() => {
+      autoFillCountRef.current = 0;
+    }, [open, effectiveSearch, effectiveProvider]);
+
+    useEffect(() => {
+      if (
+        !open ||
+        currentStep !== MODEL_DROPDOWN_STEPS.MODELS ||
+        !hasNextPage ||
+        !fetchNextPage ||
+        isFetchingNextPage ||
+        isLoadingModelList ||
+        autoFillCountRef.current >= 5
+      ) {
+        return undefined;
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        const el = listScrollRef.current;
+        if (
+          el &&
+          el.clientHeight > 0 &&
+          el.scrollHeight <= el.clientHeight + 16 &&
+          autoFillCountRef.current < 5
+        ) {
+          autoFillCountRef.current += 1;
+          fetchNextPage();
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }, [
+      open,
+      currentStep,
+      hasNextPage,
+      fetchNextPage,
+      isFetchingNextPage,
+      isLoadingModelList,
+      groupedRows.length,
+      effectiveSearch,
+      effectiveProvider,
+    ]);
+
     const handleEnterFirst = useCallback(() => {
+      if (isSearchPending) return;
       const firstRow = groupedRows.find(
         (item) => item.kind === "row" && !item.disabled,
       );
       if (firstRow) {
         handleOnClick(null, firstRow.option, firstRow);
       }
-    }, [groupedRows, handleOnClick]);
+    }, [isSearchPending, groupedRows, handleOnClick]);
 
     const handleScroll = (e) => {
-      if (!fetchNextPage || isFetchingNextPage) return;
+      if (!hasNextPage || !fetchNextPage || isFetchingNextPage) return;
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
       if (scrollHeight - scrollTop - clientHeight < 60) {
         fetchNextPage();
@@ -497,7 +564,6 @@ const ShowModelDropdown = forwardRef(
           setIsFocus?.(false);
         }}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => handleUnifiedMenuKeyDown(e, onClose)}
         anchorOrigin={{
           vertical: searchDropdown && rest?.error ? 40 : "bottom",
           horizontal: "left",
@@ -516,6 +582,10 @@ const ShowModelDropdown = forwardRef(
         slotProps={{
           paper: {
             "data-testid": "show-model-dropdown-popover",
+            onKeyDown: (e) =>
+              handleUnifiedMenuKeyDown(e, () => {
+                if (!(disableClickOutside || customAudioDialogOpen)) onClose();
+              }),
             sx: {
               width: popoverWidth,
               maxWidth: "calc(100vw - 24px)",
@@ -564,6 +634,7 @@ const ShowModelDropdown = forwardRef(
 
           {/* Single scroll container — compact 32px rows */}
           <Box
+            ref={listScrollRef}
             role="menu"
             aria-label="Models"
             data-testid="show-model-dropdown-list"
@@ -652,11 +723,29 @@ const ShowModelDropdown = forwardRef(
               })
             )}
 
-            {isFetchingNextPage && (
+            {isFetchingNextPage ? (
               <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
                 <CircularProgress size={16} />
               </Box>
-            )}
+            ) : hasNextPage && fetchNextPage ? (
+              <Box sx={{ display: "flex", justifyContent: "center", py: 0.75 }}>
+                <ButtonBase
+                  data-testid="show-model-dropdown-load-more"
+                  onClick={() => fetchNextPage()}
+                  sx={{
+                    px: 1.5,
+                    py: 0.5,
+                    borderRadius: "6px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "primary.main",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  Load more models
+                </ButtonBase>
+              </Box>
+            ) : null}
           </Box>
         </ShowComponent>
 
@@ -798,7 +887,10 @@ ShowModelDropdown.propTypes = {
   onChange: PropTypes.func,
   options: PropTypes.array,
   value: PropTypes.oneOfType([PropTypes.string, PropTypes.array]),
+  debouncedSearch: PropTypes.string,
   isLoadingModelList: PropTypes.bool,
+  isFetchingModelList: PropTypes.bool,
+  hasNextPage: PropTypes.bool,
   fetchNextPage: PropTypes.func,
   isFetchingNextPage: PropTypes.bool,
   onConfigOpen: PropTypes.func,

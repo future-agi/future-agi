@@ -43,9 +43,59 @@ export function takes(row, field) {
 
 /** Reasoning effort capabilities for a Gateway catalog row (#18566). */
 export function reasoningEffortCapabilities(row) {
-  const id = row?.id || row?.model?.id || row?.model?.model_name || "";
+  const modelInput = row?.model
+    ? {
+        ...row.model,
+        model_name: row.model.model_name || row.model.id || row?.id || "",
+      }
+    : row?.id || "";
   const supportedParameters = row?.model?.supported_parameters;
-  return resolveModelReasoningCapabilities(id, { supportedParameters });
+  return resolveModelReasoningCapabilities(modelInput, { supportedParameters });
+}
+
+/** Inject validated reasoning_effort into cURL, Python, TypeScript, and Omega CLI snippets. */
+export function injectReasoningEffortIntoSnippets(snippets, reasoningEffort) {
+  if (!reasoningEffort || !snippets) return snippets;
+  const level = JSON.stringify(reasoningEffort);
+  return {
+    ...snippets,
+    curl: snippets.curl
+      ? {
+          ...snippets.curl,
+          code: snippets.curl.code.replace(
+            /("stream":\s*(?:true|false))/,
+            `$1,\n    "reasoning_effort": ${level}`,
+          ),
+        }
+      : snippets.curl,
+    python: snippets.python
+      ? {
+          ...snippets.python,
+          code: snippets.python.code.replace(
+            /(stream=(?:True|False),)/,
+            `$1\n    reasoning_effort=${level},`,
+          ),
+        }
+      : snippets.python,
+    typescript: snippets.typescript
+      ? {
+          ...snippets.typescript,
+          code: snippets.typescript.code.replace(
+            /(stream:\s*(?:true|false),)/,
+            `$1\n  reasoning_effort: ${level},`,
+          ),
+        }
+      : snippets.typescript,
+    cli: snippets.cli
+      ? {
+          ...snippets.cli,
+          code: snippets.cli.code.replace(
+            /(omega chat --model [^\n]+\\)/,
+            `$1\n  --reasoning-effort ${reasoningEffort} \\`,
+          ),
+        }
+      : snippets.cli,
+  };
 }
 
 const rangeText = (min, max) => `${min} to ${max.toLocaleString("en-US")}`;

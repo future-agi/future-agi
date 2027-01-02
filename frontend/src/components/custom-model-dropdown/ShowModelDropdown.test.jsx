@@ -274,3 +274,88 @@ describe("ShowModelDropdown & CustomModelDropdown — P1-1 regression coverage",
     expect(getByText("gpt-4o")).toBeInTheDocument();
   });
 });
+
+describe("ShowModelDropdown — P1-3 pagination, P1-4 debounce Enter, P1-6 Tab focus", () => {
+  const makeAnchor = () => {
+    const anchor = document.createElement("div");
+    document.body.appendChild(anchor);
+    Object.defineProperty(anchor, "offsetWidth", { value: 380 });
+    anchor.getBoundingClientRect = () => ({
+      bottom: 40,
+      top: 0,
+      left: 0,
+      right: 380,
+      width: 380,
+      height: 32,
+    });
+    return anchor;
+  };
+
+  it("renders a clickable Load more models button when hasNextPage is true (P1-3)", () => {
+    const fetchNextPage = vi.fn();
+    render(
+      <ShowModelDropdown
+        ref={{ current: makeAnchor() }}
+        open
+        onClose={vi.fn()}
+        options={[
+          { model_name: "gpt-4o", providers: "openai", is_available: true, isAvailable: true },
+        ]}
+        value=""
+        onChange={vi.fn()}
+        hasNextPage
+        fetchNextPage={fetchNextPage}
+        isFetchingNextPage={false}
+      />,
+    );
+    const loadMoreBtn = screen.getByTestId("show-model-dropdown-load-more");
+    fireEvent.click(loadMoreBtn);
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores fast Enter-to-select while search is still debouncing or fetching (P1-4)", () => {
+    const onChange = vi.fn();
+    render(
+      <ShowModelDropdown
+        ref={{ current: makeAnchor() }}
+        open
+        onClose={vi.fn()}
+        options={[
+          { model_name: "gpt-4o", providers: "openai", is_available: true, isAvailable: true },
+          { model_name: "claude-opus-4-6", providers: "anthropic", is_available: true, isAvailable: true },
+        ]}
+        value=""
+        searchedValue="claude"
+        debouncedSearch=""
+        isFetchingModelList={false}
+        onChange={onChange}
+        setSearchQuery={vi.fn()}
+      />,
+    );
+    const input = screen.getByTestId("unified-model-picker-search");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not close the dropdown on Tab, while Escape still closes it (P1-6)", () => {
+    const onClose = vi.fn();
+    render(
+      <ShowModelDropdown
+        ref={{ current: makeAnchor() }}
+        open
+        onClose={onClose}
+        options={[
+          { model_name: "gpt-4o", providers: "openai", is_available: true, isAvailable: true },
+        ]}
+        value=""
+        onChange={vi.fn()}
+      />,
+    );
+    const input = screen.getByTestId("unified-model-picker-search");
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

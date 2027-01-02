@@ -90,6 +90,8 @@ const CustomModelDropdown = ({
   const {
     data: modelList,
     isLoading: isLoadingModelList,
+    isFetching: isFetchingModelList,
+    hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
   } = useInfiniteQuery({
@@ -331,11 +333,14 @@ const CustomModelDropdown = ({
           searchDropdown={searchDropdown}
           setIsFocus={setIsFocus}
           searchedValue={searchQuery}
+          debouncedSearch={search}
           setSearchQuery={setSearchQuery}
           onChange={handleOnChange}
           options={options}
           value={rest?.multiple ? value : value || ""}
           isLoadingModelList={isLoadingModelList}
+          isFetchingModelList={isFetchingModelList}
+          hasNextPage={hasNextPage}
           fetchNextPage={fetchNextPage}
           isFetchingNextPage={isFetchingNextPage}
           ref={rest?.modelContainerRef ?? btnRef}

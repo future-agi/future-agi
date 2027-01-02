@@ -1,3 +1,4 @@
+import { injectReasoningEffortIntoSnippets, reasoningEffortCapabilities } from "../tryParams";
 import { fireEvent } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,6 +227,33 @@ describe("TryParameters ThinkingLevelPill", () => {
         reasoning_effort: "high",
       }),
     );
+  });
+
+
+  it("forwards row.model object into resolveModelReasoningCapabilities in tryParams.js (P2-5) and injects --reasoning-effort into Omega CLI snippet (P2-6)", () => {
+    const caps = reasoningEffortCapabilities({
+      id: "acme/custom-reasoner-v1",
+      model: {
+        id: "acme/custom-reasoner-v1",
+        supports_reasoning: true,
+        reasoning_levels: ["low", "high"],
+      },
+    });
+    expect(caps).toEqual({
+      supportsReasoning: true,
+      levels: ["low", "high"],
+    });
+
+    const patched = injectReasoningEffortIntoSnippets(
+      {
+        cli: {
+          label: "Omega CLI",
+          code: "omega chat --model 'futureagi:openai/o3' \\\n  'hi'",
+        },
+      },
+      "high",
+    );
+    expect(patched.cli.code).toContain("--reasoning-effort high");
   });
 
 });

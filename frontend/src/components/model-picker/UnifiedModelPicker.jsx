@@ -448,14 +448,46 @@ UnifiedModelRow.propTypes = {
   style: PropTypes.object,
 };
 
-function VirtualizedPickerRows({ items, scrollRef, renderItem }) {
+function observePickerRect(instance, cb) {
+  const el = instance.scrollElement;
+  if (!el) return undefined;
+  const notify = () => {
+    const rect = el.getBoundingClientRect();
+    cb({
+      width: rect.width > 0 ? rect.width : 320,
+      height: rect.height > 0 ? rect.height : 320,
+    });
+  };
+  notify();
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(notify);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }
+  return undefined;
+}
+
+function VirtualizedPickerRows({ items, scrollEl, renderItem }) {
   const virtualizer = useVirtualizer({
     count: items.length,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scrollEl,
+    observeElementRect: observePickerRect,
     estimateSize: (idx) =>
       items[idx]?.kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT,
     overscan: 8,
+    initialRect: { width: 320, height: 320 },
   });
+
+  useEffect(() => {
+    if (scrollEl) {
+      virtualizer.measure();
+    }
+  }, [scrollEl, items.length, virtualizer]);
+
+  const virtualItems = virtualizer.getVirtualItems();
+  if (virtualItems.length === 0 && items.length > 0) {
+    return <Box sx={{ width: "100%" }}>{items.slice(0, 20).map(renderItem)}</Box>;
+  }
 
   return (
     <Box
@@ -465,7 +497,7 @@ function VirtualizedPickerRows({ items, scrollRef, renderItem }) {
         width: "100%",
       }}
     >
-      {virtualizer.getVirtualItems().map((vRow) => {
+      {virtualItems.map((vRow) => {
         const item = items[vRow.index];
         if (!item) return null;
         return (
@@ -489,7 +521,7 @@ function VirtualizedPickerRows({ items, scrollRef, renderItem }) {
 
 VirtualizedPickerRows.propTypes = {
   items: PropTypes.array.isRequired,
-  scrollRef: PropTypes.any.isRequired,
+  scrollEl: PropTypes.any,
   renderItem: PropTypes.func.isRequired,
 };
 
@@ -639,7 +671,7 @@ export default function UnifiedModelPicker({
   testId = "unified-model-picker",
 }) {
   const triggerRef = useRef(null);
-  const scrollRef = useRef(null);
+  const [scrollEl, setScrollEl] = useState(null);
   const [internalOpen, setInternalOpen] = useState(false);
   const [internalSearch, setInternalSearch] = useState("");
   const [activeProvider, setActiveProvider] = useState(ALL_PROVIDER_CHIP);
@@ -1010,12 +1042,13 @@ export default function UnifiedModelPicker({
         open={open && Boolean(anchorEl)}
         anchorEl={anchorEl}
         onClose={() => setOpen(false)}
-        onKeyDown={(e) => handleUnifiedMenuKeyDown(e, () => setOpen(false))}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         slotProps={{
           paper: {
             "data-testid": `${testId}-popover`,
+            onKeyDown: (e) =>
+              handleUnifiedMenuKeyDown(e, () => setOpen(false)),
             sx: {
               width: computedWidth,
               maxWidth: "calc(100vw - 24px)",
@@ -1046,7 +1079,7 @@ export default function UnifiedModelPicker({
 
         {/* Single scroll container — zero nested scroll panes */}
         <Box
-          ref={scrollRef}
+          ref={setScrollEl}
           role="menu"
           aria-label="Models"
           data-testid={`${testId}-list`}
@@ -1088,7 +1121,7 @@ export default function UnifiedModelPicker({
           ) : flatRows.length >= VIRTUALIZE_THRESHOLD ? (
             <VirtualizedPickerRows
               items={flatRows}
-              scrollRef={scrollRef}
+              scrollEl={scrollEl}
               renderItem={renderFlatItem}
             />
           ) : (

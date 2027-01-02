@@ -22,19 +22,9 @@ const INITIAL_MODEL_PARAMETERS = {
  * @param {Object} lookupObj - The object to look up saved values in (e.g. savedConfiguration, savedConfiguration?.booleans)
  * @param {*} fallback - Default value when nothing matches (null, false, item?.options?.[0])
  */
-const REASONING_EFFORT_KEYS = new Set(["reasoningEffort", "reasoning_effort"]);
-
 const resolveValue = (item, id, useSavedConfig, lookupObj, fallback) => {
   const fb = typeof fallback === "function" ? fallback(item) : fallback;
-  if (useSavedConfig && lookupObj && typeof lookupObj === "object") {
-    if (REASONING_EFFORT_KEYS.has(id)) {
-      if (Object.prototype.hasOwnProperty.call(lookupObj, item.label)) {
-        return lookupObj[item.label];
-      }
-      if (Object.prototype.hasOwnProperty.call(lookupObj, id)) {
-        return lookupObj[id];
-      }
-    }
+  if (useSavedConfig) {
     return (
       lookupObj?.[item.label] ??
       lookupObj?.[id] ??
@@ -193,72 +183,23 @@ export function useModelParameters(
 
       // Handle reasoning parameters — only present for some models
       if (modelParams?.reasoning) {
-        const savedReasoning = savedConfiguration?.reasoning;
-        const savedReasoningSliders =
-          savedReasoning?.sliders && typeof savedReasoning.sliders === "object"
-            ? { ...(savedConfiguration || {}), ...savedReasoning.sliders }
-            : savedConfiguration;
-        const savedReasoningDropdowns = (() => {
-          const nested =
-            savedReasoning?.dropdowns &&
-            typeof savedReasoning.dropdowns === "object"
-              ? savedReasoning.dropdowns
-              : {};
-          const merged = { ...(savedConfiguration || {}), ...nested };
-          const hasCamel = Object.prototype.hasOwnProperty.call(
-            nested,
-            "reasoningEffort",
-          );
-          const hasSnake = Object.prototype.hasOwnProperty.call(
-            nested,
-            "reasoning_effort",
-          );
-          if (hasSnake && !hasCamel) {
-            merged.reasoningEffort = nested.reasoning_effort;
-          } else if (hasCamel && !hasSnake) {
-            merged.reasoning_effort = nested.reasoningEffort;
-          } else if (!hasSnake && !hasCamel && savedConfiguration) {
-            if (
-              Object.prototype.hasOwnProperty.call(
-                savedConfiguration,
-                "reasoning_effort",
-              )
-            ) {
-              merged.reasoning_effort = savedConfiguration.reasoning_effort;
-              merged.reasoningEffort = savedConfiguration.reasoning_effort;
-            } else if (
-              Object.prototype.hasOwnProperty.call(
-                savedConfiguration,
-                "reasoningEffort",
-              )
-            ) {
-              merged.reasoningEffort = savedConfiguration.reasoningEffort;
-              merged.reasoning_effort = savedConfiguration.reasoningEffort;
-            }
-          }
-          return merged;
-        })();
-
         result.reasoning = {
           sliders: mergeNewParams(
             [],
             modelParams.reasoning.sliders || [],
             useSavedConfig,
-            savedReasoningSliders,
+            savedConfiguration,
             null,
           ),
           dropdowns: mergeNewParams(
             [],
             modelParams.reasoning.dropdowns || [],
             useSavedConfig,
-            savedReasoningDropdowns,
+            savedConfiguration,
             (item) => item?.options?.[0],
           ),
           showReasoningProcess: useSavedConfig
-            ? savedReasoning?.showReasoningProcess ??
-              savedReasoning?.show_reasoning_process ??
-              savedConfiguration?.showReasoningProcess ??
-              true
+            ? savedConfiguration?.showReasoningProcess ?? true
             : result.reasoning?.showReasoningProcess ?? true,
         };
       } else {

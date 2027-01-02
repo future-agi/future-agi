@@ -73,10 +73,6 @@ vi.mock("src/sections/evals/hooks/useEvalDetail", async (importOriginal) => {
   };
 });
 
-vi.mock("src/sections/evals/hooks/useGatewayConnectors", () => ({
-  useGatewayConnectors: () => ({ data: [], isLoading: false }),
-}));
-
 vi.mock("src/sections/evals/components/DatasetTestMode", () => ({
   default: () => null,
 }));
