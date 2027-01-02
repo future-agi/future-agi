@@ -120,6 +120,26 @@ describe("Connector settings — sign-in popup", () => {
     openSpy.mockRestore();
   });
 
+  it("shows the omitted tool and reason on a connected connector", async () => {
+    const warning = "Skipped orders_export: definition exceeds 16,384 bytes.";
+    mocks.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith("/conn-oauth/")
+          ? {
+              result: {
+                ...DETAIL,
+                is_verified: true,
+                discovery_warning: warning,
+              },
+            }
+          : { results: [LIST_ROW] },
+      }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByText("GitHub"));
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+  });
+
   it("shows a notice and Continue sign-in when Re-authenticate is blocked", async () => {
     renderPage();
     fireEvent.click(await screen.findByText("GitHub"));

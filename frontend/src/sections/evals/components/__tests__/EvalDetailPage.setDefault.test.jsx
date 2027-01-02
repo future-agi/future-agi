@@ -12,6 +12,10 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import {
+  announceToolDone,
+  useRefreshShownData,
+} from "src/sections/falcon-ai/helpers/falconChanges";
 import EvalDetailPage from "../EvalDetailPage";
 
 const mocks = vi.hoisted(() => ({
@@ -215,7 +219,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function renderEvalPage(route = `/dashboard/evaluations/${EVAL_ID}?v=2`) {
+function renderEvalPage(
+  route = `/dashboard/evaluations/${EVAL_ID}?v=2`,
+  layout = null,
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -224,6 +231,7 @@ function renderEvalPage(route = `/dashboard/evaluations/${EVAL_ID}?v=2`) {
   });
   return renderWithRouter(
     <QueryClientProvider client={queryClient}>
+      {layout}
       <Routes>
         <Route
           path="/dashboard/evaluations/:evalId"
@@ -674,4 +682,82 @@ describe("EvalDetailPage Set as Default for single evaluators", () => {
       ).toBeDisabled();
     },
   );
+});
+
+describe("EvalDetailPage when Falcon makes a new default version", () => {
+  const FALCON = "Falcon V3: check {{input}}";
+  const V3_VERSION = {
+    ...V2_VERSION,
+    id: "v3",
+    version_number: 3,
+    criteria: FALCON,
+    config_snapshot: { ...V2_VERSION.config_snapshot, rule_prompt: FALCON },
+  };
+  const Layout = () => {
+    useRefreshShownData();
+    return null;
+  };
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
+    });
+  const open = async (query, shown = V2_VERSION) => {
+    const answer = (detail, versions) =>
+      mocks.axios.get.mockImplementation((url) => {
+        let result = {};
+        if (url.includes("/detail/")) result = detail;
+        if (url.includes("/versions/"))
+          result = { template_id: EVAL_ID, versions, total: versions.length };
+        return Promise.resolve({ data: { result } });
+      });
+    answer(V2_DETAIL, [V2_VERSION, V1_VERSION]);
+    renderEvalPage(`/dashboard/evaluations/${EVAL_ID}${query}`, <Layout />);
+    const instructions = await screen.findByLabelText("Instructions");
+    await waitFor(() => expect(instructions).toHaveValue(shown.criteria));
+    return {
+      instructions,
+      changeByFalcon: async () => {
+        answer(
+          {
+            ...V2_DETAIL,
+            instructions: FALCON,
+            current_version: "V3",
+            config: { ...V2_DETAIL.config, rule_prompt: FALCON },
+          },
+          [V3_VERSION, { ...V2_VERSION, is_default: false }, V1_VERSION],
+        );
+        const before = mocks.axios.get.mock.calls.length;
+        act(() => announceToolDone("update_eval_template"));
+        await waitFor(
+          () =>
+            expect(mocks.axios.get.mock.calls.length).toBeGreaterThan(before),
+          { timeout: 3000 },
+        );
+      },
+    };
+  };
+
+  it.each(["", "?v=2"])("shows it on the open page (%s)", async (query) => {
+    const { instructions, changeByFalcon } = await open(query);
+    await changeByFalcon();
+    await waitFor(() => expect(instructions).toHaveValue(FALCON));
+    expect(screen.getByTestId("version-badge")).toHaveTextContent("3");
+  });
+
+  it("keeps what somebody has typed", async () => {
+    const { instructions, changeByFalcon } = await open("");
+    fireEvent.change(instructions, { target: { value: "Mine {{input}}" } });
+    await changeByFalcon();
+    await settle();
+    expect(instructions).toHaveValue("Mine {{input}}");
+  });
+
+  it("leaves an older version open that somebody looks at", async () => {
+    const { instructions, changeByFalcon } = await open("?v=1", V1_VERSION);
+    await changeByFalcon();
+    await settle();
+    expect(instructions).toHaveValue(V1_VERSION.criteria);
+  });
 });

@@ -1,0 +1,21 @@
+{
+  "name": "@future-agi/omega-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.17.2",
+    "@future-agi/omega-memory": "1.17.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

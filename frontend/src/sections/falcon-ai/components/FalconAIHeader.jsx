@@ -52,7 +52,11 @@ const CONTEXT_LABELS = {
 const CHAT_UNAVAILABLE =
   "This chat isn't available. It may have been deleted, or it may be in another workspace.";
 
-export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
+export default function FalconAIHeader({
+  onClose,
+  onResume,
+  mode = "sidebar",
+}) {
   const theme = useTheme();
   const context = useFalconContext();
 
@@ -160,7 +164,9 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
       .then((s) => {
         if (!isCurrent()) return;
         // Only "running" locks the box; any other status leaves it usable.
-        setStreaming(s.result?.stream_status === "running", null);
+        const isRunning = s.result?.stream_status === "running";
+        setStreaming(isRunning, null);
+        if (isRunning) onResume?.(conv.id);
       })
       .catch(() => {
         // Non-critical: the chat stays usable.
@@ -175,7 +181,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
         completion_card: m.completion_card || null,
         created_at: m.created_at,
       }));
-      useFalconStore.getState().setMessages(msgs);
+      useFalconStore.getState().setMessages(msgs, c.open_confirmation);
     } catch (error) {
       // Not found: the chat was deleted (or is in another workspace). Say so
       // and start a new chat, so the next message is not sent to it.
@@ -563,5 +569,6 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
 
 FalconAIHeader.propTypes = {
   onClose: PropTypes.func,
+  onResume: PropTypes.func,
   mode: PropTypes.oneOf(["sidebar", "fullpage"]),
 };

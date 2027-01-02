@@ -24,6 +24,7 @@ from model_hub.models.evals_metric import (
 )
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.models.native_experiment_runs import NativeRunBinding
+from model_hub.services.agent_engine_groups import engine_group
 from model_hub.services.evaluator_comparison_identity import (
     finalize_comparison_identities,
     with_comparison_identity,
@@ -568,7 +569,8 @@ class StoredEvaluationRunner(EvaluationRunner):
         # _process_eval_result's Column type probe must see no arbitrary paths.
         # The actual mapping always comes from the stored admission below.
         self._mapping = self.user_eval_metric.config["mapping"]
-        response, status, value = self._process_eval_result(row, {})
+        with engine_group("eval_column", self._pair["metric_id"]):
+            response, status, value = self._process_eval_result(row, {})
         explanation = response.get("reason", response.get("explanation"))
         ref = dict(self._pair)
         if isinstance(explanation, str):
@@ -644,7 +646,12 @@ class StoredEvaluationRunner(EvaluationRunner):
             self.user_eval_metric.config,
         )
         if self.eval_template.eval_type == "code":
-            mapped = preprocess_inputs(self.eval_template.name, mapped)
+            mapped = preprocess_inputs(
+                self.eval_template.name,
+                mapped,
+                evaluator=instance,
+                organization_id=self.organization_id,
+            )
         binding = self.user_eval_metric.config
         injection = (binding.get("run_config") or {}).get("data_injection")
         injection = injection or binding.get("data_injection")

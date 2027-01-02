@@ -416,9 +416,8 @@ def build_user_message(content: Sequence[ContentBlock]) -> Message:
 
 _SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
 
-_IMAGE_EXT_PAT = re.compile(
-    r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg|bmp|tiff)(\?|$)",
-    re.IGNORECASE,
+_IMAGE_ENDS = re.compile(
+    r"\.(?:png|jpg|jpeg|gif|webp|svg|bmp|tiff)(?=\?|$)", re.IGNORECASE
 )
 
 
@@ -564,6 +563,7 @@ def detect_and_build_media_blocks(
     required_keys: List[str],
     input_data_types: Optional[Dict[str, str]] = None,
     image_urls: Optional[List[str]] = None,
+    unread_links: list[str] | None = None,
 ) -> tuple:
     """
     Two-stage modality detection + content block building.
@@ -576,6 +576,8 @@ def detect_and_build_media_blocks(
         required_keys: Keys to process from inputs.
         input_data_types: Explicit modality overrides per key (from eval config).
         image_urls: Additional explicit image URLs to include.
+        unread_links: Gets the keys whose links lead to what is not sent: a page,
+            a film, a list with a document in it.
 
     Returns:
         (media_blocks, key_to_modality_map)
@@ -585,6 +587,8 @@ def detect_and_build_media_blocks(
     input_data_types = input_data_types or {}
     key_media_types: Dict[str, str] = {}
     remaining: Dict[str, Any] = {}
+
+    from agentic_eval.core.utils.linked_files import leads_to
 
     # Stage 1: fast regex + explicit types
     for key in required_keys:
@@ -616,7 +620,7 @@ def detect_and_build_media_blocks(
             continue
 
         # Fast regex for image URLs
-        if _IMAGE_EXT_PAT.search(val):
+        if leads_to(_IMAGE_ENDS, val):
             key_media_types[key] = "image"
             continue
 
@@ -624,27 +628,35 @@ def detect_and_build_media_blocks(
 
     # Stage 2: batch detect_input_type for remaining values
     if remaining:
-        from agentic_eval.core.utils.functions import detect_input_type
+        from agentic_eval.core.utils.functions import (
+            detect_input_type,
+            ends_the_run,
+            tells_of_unread_link,
+        )
 
         try:
-            detected = detect_input_type(remaining) or {}
+            detected = (
+                detect_input_type(remaining, tells_judge=unread_links is not None) or {}
+            )
         except MediaNotAccessibleError:
             raise
         except Exception:
             detected = {}
 
         for key, media_type in detected.items():
+            if unread_links is not None and tells_of_unread_link(
+                remaining[key], media_type
+            ):
+                unread_links.append(key)
             if isinstance(media_type, str) and media_type in _SUPPORTED_MEDIA:
                 key_media_types[key] = media_type
-            elif str(media_type).lower() == "file":
-                val = remaining.get(key, "") if isinstance(remaining, dict) else ""
-                if isinstance(val, str) and val.startswith(("http://", "https://")):
-                    logger.warning(
-                        "media_unreachable_stage2",
-                        key=key,
-                        url=redact_media_url(val),
-                    )
-                    raise MediaNotAccessibleError(key=key)
+            elif ends_the_run(remaining.get(key), media_type):
+                logger.warning(
+                    "media_unreachable_stage2",
+                    key=key,
+                    url=redact_media_url(remaining.get(key)),
+                )
+                raise MediaNotAccessibleError(key=key)
 
     # Build content blocks from detected types
     media_blocks: List[ContentBlock] = []
@@ -655,6 +667,18 @@ def detect_and_build_media_blocks(
         val = inputs.get(key, "")
         blocks = build_media_content_block(val, media_type, key)
         media_blocks.extend(blocks)
+
+    if unread_links:
+        from agentic_eval.core.utils.linked_files import all_attached, given_links
+
+        # The same picture can be sent for another input.
+        sent = [*(image_urls or [])]
+        for key in key_media_types:
+            # A list of pictures can come as JSON text.
+            sent += given_links(inputs.get(key))
+        unread_links[:] = [
+            key for key in unread_links if not all_attached(inputs.get(key), sent)
+        ]
 
     # Add explicit image_urls not already covered
     if image_urls:

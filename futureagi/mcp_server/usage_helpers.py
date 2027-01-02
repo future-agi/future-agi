@@ -478,7 +478,11 @@ def redact_params(value: object) -> object:
     if isinstance(value, dict):
         redacted: dict[object, object] = {}
         for key, item in value.items():
-            if _value_map_param(key):
+            if _value_map_param(key) and type(item) in (int, float, bool):
+                # ``{"environment": 1}`` is a revision of an environment. A map of
+                # values that code reads is a dict, and a secret is a text.
+                redacted[key] = item
+            elif _value_map_param(key):
                 redacted[key] = (
                     dict.fromkeys(item, REDACTED)
                     if isinstance(item, dict)

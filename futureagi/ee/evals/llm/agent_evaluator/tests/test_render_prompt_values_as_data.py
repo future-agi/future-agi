@@ -222,3 +222,25 @@ def test_agent_message_too_large_does_not_evaluate_loop_in_spaced_value():
         )
         is False
     )
+
+
+@pytest.mark.parametrize("engine", ["python", "python_v2"])
+@pytest.mark.parametrize("template_format", ["mustache", "jinja"])
+def test_a_name_with_a_hyphen_is_filled_in(engine, template_format):
+    """It could be saved, and every run of it failed: for Jinja it is a subtraction."""
+    from ee.agent_runtime.contracts import EngineChoice
+
+    judge = AgentEvaluator(
+        rule_prompt="Is {{agent-answer}} like {{ expected_answer }}?",
+        model="turing_large",
+        template_format=template_format,
+    )
+    judge._engine = EngineChoice(name=engine, reason="setting")
+
+    text = judge._render_prompt(
+        ["agent-answer", "expected_answer"],
+        {"agent-answer": "{{ 7 * 7 }}", "expected_answer": "49"},
+        [],
+    )
+
+    assert "Is {{ 7 * 7 }} like 49?" in text

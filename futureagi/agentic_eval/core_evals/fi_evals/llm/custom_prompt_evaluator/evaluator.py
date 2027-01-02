@@ -15,19 +15,26 @@ from agentic_eval.core.llm.completion_result import (
     ProviderRequestRefusalError,
     is_blank,
 )
+from agentic_eval.core.llm.judge_text_sanitizer import hide_credentials_in_messages
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.eval_judge import (
     PASS_FAIL_JUDGE_INSTRUCTIONS,
     SCORE_JUDGE_INSTRUCTIONS,
     choices_judge_instructions,
+    linked_files_note,
     response_format_schema,
 )
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
+    as_empty_texts,
     bind_spaced_placeholders,
     bind_spaced_placeholders_as_text,
+    handled_when_missing,
+    is_none,
+    is_printed_only,
+    mark_as_not_sent,
     nest_dotted_value,
     render_variables,
     replace_placeholders_literally,
@@ -36,6 +43,11 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.judged_examples import (
     is_judged_example,
     judged_examples_section,
+)
+from agentic_eval.core.utils.linked_files import (
+    given_links,
+    hides_a_link,
+    links_to_files,
 )
 from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -55,6 +67,7 @@ from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
 from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
+from agentic_eval.core_evals.fi_utils.exceptions import MissingRequiredInputError
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -221,6 +234,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             variable_end_string="}}",
             undefined=PreserveUndefined,
         )
+        self.env.tests["none"] = is_none
         self.provider = kwargs.get("provider", None)
         self.check_internet = kwargs.get("check_internet", False)
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
@@ -409,14 +423,21 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self._nest_dotted_keys(to_render, safe_context)
 
         try:
-            return self.env.from_string(to_render).render(
-                **render_variables(safe_context, bindings, self.env)
-            )
+            return self._fill_in(to_render, safe_context, bindings)
         except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
             # Sandbox rejection or parse failure: str.replace fallback so the
             # payload reaches the LLM as literal text instead of crashing.
             _log_template_fallback(template_str, part, "sent_as_literal_text")
             return replace_placeholders_literally(to_render, safe_context, bindings)
+
+    def _fill_in(self, source: str, context: dict, bindings: dict) -> str:
+        template = self.env.from_string(source)
+        try:
+            return template.render(**render_variables(context, bindings, self.env))
+        except Exception:  # noqa: BLE001 - a customer's template can raise anything
+            # "context|tojson" works with a text alone, also when nobody sent one.
+            as_texts = as_empty_texts(context)
+            return template.render(**render_variables(as_texts, bindings, self.env))
 
     @staticmethod
     def _nest_dotted_keys(template_str: str, safe_context: dict) -> None:
@@ -534,32 +555,51 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             input_keys=list(kwargs.keys()),
         )
 
-        # Create template context from kwargs with context windowing for large values
-        from .context_window import fit_to_context_with_metadata
-
         # A mapping that lacks a template variable is a configuration error a
         # retry cannot fix. Name every missing key at once, in the shape
         # failed_evaluation_reason records as the run's reason, so the cell
         # says what to map. Only the template's variable names are quoted,
         # never their values. Optional keys may be left unmapped; they
         # render as an empty string below.
+        # The check that every way in shares fills a forgotten input with an empty
+        # text, and marks it: one that was sent empty is judged, and so is one for
+        # which the template says itself what happens without it.
+        from model_hub.utils.eval_input_validation import was_given
+
+        from .context_window import fit_to_context_with_metadata
+
+        unmapped = kwargs.get("unmapped_keys") or ()
         missing = [
             key
             for key in required_keys
-            if key not in kwargs and key not in optional_keys
+            if not was_given(kwargs, key)
+            and (key in unmapped or key not in optional_keys)
         ]
         if missing:
-            mapped = [key for key in required_keys if key in kwargs]
+            handled = handled_when_missing(
+                missing,
+                [
+                    self.rule_prompt,
+                    self.system_prompt,
+                    *(
+                        message.get("content")
+                        for message in self._messages or []
+                        if isinstance(message.get("content"), str)
+                    ),
+                ],
+                {key: kwargs[key] for key in required_keys if was_given(kwargs, key)},
+                parse_json=self.template_format == "jinja",
+            )
+            missing = [key for key in missing if key not in handled]
+        if missing:
+            mapped = [key for key in required_keys if was_given(kwargs, key)]
             optional = (
                 [key for key in optional_keys if isinstance(key, str)]
                 if isinstance(optional_keys, list)
                 else []
             )
-            raise ValueError(
-                f"Missing required input(s) for eval: {', '.join(map(str, missing))}. "
-                f"Required keys: {list(required_keys)}. Optional keys: {optional}. "
-                f"Mapped inputs: {mapped}. Map each missing key to a field "
-                "in this evaluator's variable mapping."
+            raise MissingRequiredInputError.of(
+                missing, required=required_keys, optional=optional, mapped=mapped
             )
 
         template_context = {}
@@ -596,6 +636,15 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             # are not valid Jinja identifiers. Point them at generated render
             # variables so their values are data, never compiled.
             safe_context = dict(template_context)
+            # "default('NO REF')" and "is defined" ask whether it was sent.
+            mark_as_not_sent(
+                safe_context,
+                [
+                    key
+                    for key in required_keys
+                    if not was_given(kwargs, key) and not is_printed_only(key)
+                ],
+            )
             unreadable = False
             try:
                 prompt_to_render, spaced_bindings = bind_spaced_placeholders(
@@ -635,9 +684,8 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
                         prompt_to_render, safe_context, spaced_bindings
                     )
                 else:
-                    template = self.env.from_string(prompt_to_render)
-                    rendered_prompt = template.render(
-                        **render_variables(safe_context, spaced_bindings, self.env)
+                    rendered_prompt = self._fill_in(
+                        prompt_to_render, safe_context, spaced_bindings
                     )
             except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
                 # Parse failure or sandbox rejection: str.replace fallback.
@@ -696,6 +744,33 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             rendered_prompt_length=len(rendered_prompt),
         )
 
+        # Detect media types and build content blocks using shared utility.
+        # Two-stage: fast regex for image URLs, then batch detect_input_type.
+        # Supports image, images, audio, PDF.
+        input_data_types = kwargs.get("input_data_types", {})
+        unread_links: list[str] = []
+        media_blocks, detected_media_types = detect_and_build_media_blocks(
+            inputs=kwargs,
+            required_keys=required_keys,
+            input_data_types=input_data_types,
+            image_urls=kwargs.get("image_urls"),
+            unread_links=unread_links,
+        )
+        given = {key: kwargs.get(key) for key in required_keys}
+        if row_context and not required_keys:
+            given["row"] = row_context
+        sent = [*(kwargs.get("image_urls") or [])]
+        for key in detected_media_types:
+            sent += given_links(kwargs.get(key))
+        files = links_to_files(given, sent)
+        if names := [*dict.fromkeys([*unread_links, *files.unseen])]:
+            note = linked_files_note(
+                names,
+                beside_attached=not files.attached.isdisjoint(names),
+                hidden=any(hides_a_link(given.get(name)) for name in names),
+            )
+            rendered_prompt += f"\n\n{note}"
+
         # Build user message — multimodal if media present (images, audio, PDFs)
         # Uses the same pattern as DeterministicEvaluator for proven multimodal support
         user_text = (
@@ -705,16 +780,6 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             " - explanation: An explanation of the result.\n"
         )
 
-        # Detect media types and build content blocks using shared utility.
-        # Two-stage: fast regex for image URLs, then batch detect_input_type.
-        # Supports image, images, audio, PDF.
-        input_data_types = kwargs.get("input_data_types", {})
-        media_blocks, detected_media_types = detect_and_build_media_blocks(
-            inputs=kwargs,
-            required_keys=required_keys,
-            input_data_types=input_data_types,
-            image_urls=kwargs.get("image_urls"),
-        )
         effective_model = (
             ModelConfigs.resolve_turing_model_for_modalities(
                 self._model, detected_media_types
@@ -832,6 +897,8 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             **routed_log_fields,
         )
 
+        # Neither of the two ways to the model below cleans what it is given.
+        messages = hide_credentials_in_messages(messages)
         try:
             if self._is_turing:
                 try:

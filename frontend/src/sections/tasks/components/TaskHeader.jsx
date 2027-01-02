@@ -78,8 +78,10 @@ const TaskHeader = ({
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name || "");
 
+  // A new name from the server waits while somebody is typing one.
   useEffect(() => {
-    setDraftName(name || "");
+    if (!editing) setDraftName(name || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name]);
 
   const handleSaveName = () => {

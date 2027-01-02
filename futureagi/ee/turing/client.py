@@ -50,9 +50,14 @@ class TuringClient:
         }
 
     def _call_managed_gateway(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from agentic_eval.core.llm.judge_text_sanitizer import (
+            hide_credentials_in_messages,
+        )
         from ee.licensing.managed_ai import chat_completion
 
-        return chat_completion(payload)
+        # Every judge on a Turing model that asks without the agent loop comes here.
+        messages = hide_credentials_in_messages(payload["messages"])
+        return chat_completion({**payload, "messages": messages})
 
     @staticmethod
     def resolve_model(

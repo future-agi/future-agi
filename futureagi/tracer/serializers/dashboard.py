@@ -461,6 +461,18 @@ def stored_dashboard_query_for_read(config):
     return restored
 
 
+def with_used_aggregations(config: dict) -> dict:
+    """The query with the aggregation each metric gets, where it names none.
+
+    A chart of the cost shows the average of a call then. What is stored and answered
+    says so, or nobody who reads it knows. ``config`` is valid, and keeps a metric that
+    stands in it twice, as the editor writes it.
+    """
+    used = DashboardMetricSerializer().fields["aggregation"].default
+    metrics = [{"aggregation": used, **metric} for metric in config["metrics"]]
+    return {**config, "metrics": metrics}
+
+
 class DashboardWidgetSerializer(serializers.ModelSerializer):
     class Meta:
         model = DashboardWidget
@@ -534,6 +546,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             serializer = DashboardQuerySerializer(data=value)
             if not serializer.is_valid():
                 raise serializers.ValidationError(serializer.errors)
+            value = with_used_aggregations(value)
         return value
 
     def validate_chart_config(self, value):

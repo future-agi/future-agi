@@ -1,0 +1,24 @@
+# Falcon AI on the Distributed test stack, on top of docker-compose.e2e.yml:
+#   E2E_FALCON=1 bin/e2e up     and     E2E_FALCON=1 bin/e2e test flows/falcon-ai/
+# Falcon is an app of licensed installs. The test settings install it without a licence
+# (stack/backend/settings_e2e.py), on the job that migrates too, and only for licensed
+# test customers (lib/licensed-customer.ts). Start with a new database, or its tables
+# are missing. The ordinary stack does not change: there Falcon answers 402.
+x-falcon: &falcon
+  E2E_FALCON: "1"
+  DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+services:
+  postgres-schema-bootstrap:
+    environment: *falcon
+  worker:
+    environment: *falcon
+  backend:
+    environment:
+      <<: *falcon
+      # The chat's model: the operator's own provider, which is the mock behind the
+      # gateway. Future AGI's managed models need a licence key.
+      FALCON_AI_USE_PROVIDER: "true"
+      FALCON_AI_PROVIDER: openai
+      FALCON_AI_MODEL: gpt-4o-mini
+      FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}

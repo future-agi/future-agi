@@ -23,28 +23,34 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Collection, Coroutine
 from contextlib import aclosing
+from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, NamedTuple, TypeGuard, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, TypeVar, cast
 
 import httpx
 import jinja2
 import structlog
+from django.core.exceptions import ValidationError
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core.llm import protect_deadline
 from agentic_eval.core.llm.completion_result import (
     ProviderRequestRefusalError,
     extract_provider_refusal,
+    sanitize_provider_refusal_message,
 )
+from agentic_eval.core.utils.eval_judge import linked_files_note
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
     bind_spaced_placeholders,
     bind_spaced_placeholders_as_text,
+    handled_when_missing,
+    is_printed_only,
     nest_dotted_value,
     render_variables,
     replace_placeholders_literally,
@@ -53,10 +59,19 @@ from agentic_eval.core.utils.judged_examples import (
     is_judged_example,
     judged_example_text,
 )
+from agentic_eval.core.utils.linked_files import (
+    AUDIO_ENDS,
+    IMAGE_ENDS,
+    PDF_ENDS,
+    all_attached,
+    hides_a_link,
+    leads_to,
+    links_to_files,
+    mentions_link_to,
+)
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     compute_choices_failure,
-    is_valid_choices_result,
     response_format_schema,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -64,17 +79,22 @@ from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
+    EvalWithoutResultError,
     MediaNotAccessibleError,
+    MissingRequiredInputError,
     UpstreamUnavailableError,
 )
-from ee.evals.llm.agent_evaluator.context import EvalLLMClient
+from ee.agent_runtime.contracts import EngineChoice
+from ee.evals.llm.agent_evaluator.context import EvalLLMClient, JudgeModelClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
 from ee.evals.llm.agent_evaluator.context.first_message import (
+    FirstMessage,
     count_feedback_examples,
     fit_first_message,
 )
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
+    ATTACHED_MEDIA,
     CONTEXT_ACTIONS_MENU,
     CONTEXT_EXPLORATION_MANDATE,
     CONTEXT_REF_BY_ROOT,
@@ -100,6 +120,11 @@ from ee.evals.llm.agent_evaluator.prompts import (
     traversal,
     traversal_for_root,
 )
+from ee.evals.llm.agent_evaluator.verdict_rules import (
+    UnusableVerdictError,
+    refuse_unusable_verdict,
+    score_outside_range,
+)
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
@@ -108,10 +133,26 @@ from ee.licensing.activation_client import (
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
+if TYPE_CHECKING:
+    # The modules of a v2 run are loaded when one begins, never with the switch off.
+    from ee.evals.llm.agent_evaluator.answer_check import JudgeAnswerCheck, Quoted
+    from ee.evals.llm.agent_evaluator.engine_record import EvidenceGaps
+    from ee.evals.llm.agent_evaluator.inputs_v2 import (
+        FirstMessageV2,
+        MediaAsText,
+        PromptParts,
+    )
+
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
+
+# A v2 judge run (``engine_for_eval``). A result is shown up to this length and the
+# rest stays readable behind a handle; the input tokens of all its model calls
+# together stay under today's own ceiling of 15 calls at 80,000.
+JUDGE_RESULT_VIEW_CHARS = 24_000
+JUDGE_MAX_INPUT_TOKENS = 1_200_000
 
 # Wall-clock budget for one Protect check, all gateway attempts included.
 # Guardrails sit in a request path, so they fail fast instead of stacking
@@ -185,6 +226,47 @@ class GradingError(ValueError):
         self.diagnostics = diagnostics
 
 
+# Why a judge gave no result, where its user can do something about it. Words of our
+# own: nothing of a reply, an address or a key.
+_NO_RESULT_REASONS = {
+    "no_label_fits": (
+        "The judge found that none of the evaluation's labels fits, so there is no "
+        'result. Add a label for this case, for example "None of these".'
+    ),
+    "refused_by_model": (
+        "The judge's model refused to work on this text, so there is no result. "
+        "Select another model for this evaluation."
+    ),
+    "output_limit": (
+        "The judge's reply was cut off at its output limit (max_tokens) before it "
+        "gave a result. Raise max_tokens in the evaluation's model settings."
+    ),
+    "rate_limited": (
+        "The rate limit of the judge's model was reached. Wait a moment and run the "
+        "evaluation again."
+    ),
+}
+
+
+class NoResultGradingError(GradingError, EvalWithoutResultError):
+    """A ``GradingError`` whose reason is told (``_NO_RESULT_REASONS``), because a
+    plain "please retry" would not help."""
+
+    def __init__(self, code: str, **diagnostics):
+        super().__init__(code, **diagnostics)
+        self.args = (_NO_RESULT_REASONS[code],)
+
+
+def _why_no_result(finish_reason: object) -> str | None:
+    """The reason in ``_NO_RESULT_REASONS`` that the provider gave for the end of a
+    reply without a verdict."""
+    if finish_reason in ("max_tokens", "length"):
+        return "output_limit"
+    if finish_reason in ("refusal", "content_filter"):
+        return "refused_by_model"
+    return None
+
+
 class ProviderRefusedGradingError(GradingError, ProviderRequestRefusalError):
     """The judge's provider refused the request with a non-retryable 4xx.
 
@@ -218,6 +300,34 @@ def _provider_refusal_error(exc: BaseException) -> ProviderRefusedGradingError |
     return ProviderRefusedGradingError(message, status_code=status_code)
 
 
+_ARN = re.compile(r"\barn:aws[\w-]*:[^\s'\",;]+")
+
+
+def _aws_error(exc: BaseException | None) -> GradingError | None:
+    """What Amazon said about a request to Bedrock: a wrong key, no access to the
+    model, no such model, a text that is too long. None when it said nothing."""
+    from botocore.exceptions import ClientError
+
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ClientError):
+            break
+        exc = exc.__cause__ or exc.__context__
+    else:
+        return None
+    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    if status == 429:
+        return NoResultGradingError("rate_limited")
+    if not isinstance(status, int) or not 400 <= status < 500 or status == 408:
+        return GradingError("upstream_unavailable")
+    # The names of the account and of its users are nobody's business.
+    said = str(exc.response.get("Error", {}).get("Message") or "")
+    said = _ARN.sub("[resource]", said)
+    text = sanitize_provider_refusal_message(ValueError(said), status_code=status)
+    return ProviderRefusedGradingError(text, status_code=status)
+
+
 class InputTooLargeNotSent(GradingError, EvalConfigError):
     """The evaluated input alone is over the first-message cap: refused unsent.
 
@@ -228,12 +338,12 @@ class InputTooLargeNotSent(GradingError, EvalConfigError):
     ``GradingError`` it is still never a verdict.
     """
 
-    def __init__(self, **diagnostics):
+    def __init__(self, *, max_chars: int = PER_MESSAGE_CHARS_CAP, **diagnostics):
         super().__init__(INPUT_TOO_LARGE_NOT_SENT, **diagnostics)
         self.args = (
             "This evaluation's input is too large to grade, so it was not "
             f"graded and nothing was sent to the model. The filled-in prompt "
-            f"must stay under {PER_MESSAGE_CHARS_CAP:,} characters; shorten "
+            f"must stay under {max_chars:,} characters; shorten "
             "the mapped input to grade it.",
         )
 
@@ -285,6 +395,7 @@ _NON_INPUT_KWARGS = frozenset(
         "few_shots",
         "required_keys",
         "optional_keys",
+        "unmapped_keys",
         "criteria",
         "eval_name",
         "param_modalities",
@@ -434,6 +545,12 @@ SUMMARY_PROMPTS = {
 }
 
 
+def _summary_instruction(summary_type: str, summary_custom: str) -> str:
+    if summary_type == "custom" and summary_custom:
+        return summary_custom
+    return SUMMARY_PROMPTS.get(summary_type, SUMMARY_PROMPTS["concise"])
+
+
 def _build_eval_system_prompt(
     output_type: str,
     choices: list[str] | None = None,
@@ -463,9 +580,7 @@ def _build_eval_system_prompt(
         result_instruction = "Your evaluation result MUST be either 'Pass' or 'Fail'."
 
     # Summary length
-    summary_instruction = SUMMARY_PROMPTS.get(summary_type, SUMMARY_PROMPTS["concise"])
-    if summary_type == "custom" and summary_custom:
-        summary_instruction = summary_custom
+    summary_instruction = _summary_instruction(summary_type, summary_custom)
 
     # Tool usage instructions
     tool_instructions = []
@@ -573,11 +688,13 @@ def _build_openai_media_blocks(
     strict_audio: bool = False,
     kept_media: dict | None = None,
     organization_id: object = None,
+    names: dict[str, str] | None = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
     happens downstream inside ``FalconLLMClient``. A URL whose body is in
-    ``kept_media`` (from ``_sniff_and_keep_url``) is not fetched again.
+    ``kept_media`` (from ``_sniff_and_keep_url``) is not fetched again. ``names``
+    says what stands in front of a URL's block, as a text block of its own.
 
     Block shapes emitted:
         image → ``{"type": "image_url", "image_url": {"url": "data:…"}}``
@@ -609,13 +726,17 @@ def _build_openai_media_blocks(
                 )
                 if match:
                     block = _openai_media_block(url_type, *match.groups())
-                    blocks.append(_require_readable_audio(block, key, strict_audio))
+                    block = _require_readable_audio(block, key, strict_audio)
+                    blocks += [*_name_block(names, img_url), block]
                 elif strict_audio and url_type == "audio":
                     raise EvalConfigError(
                         f"Audio input '{key or 'audio'}' could not be read."
                     )
                 continue
 
+            # "Https://...", as a phone writes it, is a link as well.
+            scheme, rest = url[:8].lower(), url[8:]
+            url = f"{scheme}{rest}"
             if not url.startswith(("http://", "https://")):
                 continue
 
@@ -637,7 +758,8 @@ def _build_openai_media_blocks(
             b64_data = _base64.b64encode(body).decode("utf-8")
             content_type = content_type.split(";")[0].strip().lower()
             block = _openai_media_block(url_type, content_type, b64_data)
-            blocks.append(_require_readable_audio(block, key, strict_audio))
+            block = _require_readable_audio(block, key, strict_audio)
+            blocks += [*_name_block(names, img_url), block]
         except EvalConfigError:
             raise
         except Exception as dl_err:
@@ -652,6 +774,46 @@ def _build_openai_media_blocks(
     return blocks
 
 
+def _name_block(names: dict[str, str] | None, url: str) -> list[dict[str, str]]:
+    name = (names or {}).get(url)
+    return [{"type": "text", "text": name}] if name else []
+
+
+def _any_own_file(links: list[str]) -> bool:
+    from tfc.utils.storage import names_own_storage
+
+    return any(names_own_storage(link) for link in links)
+
+
+def _names_of_files(inputs: dict[str, Any], urls: list[str]) -> dict[str, str]:
+    """What is said in front of each file: the input it was given for.
+
+    A judge that gets two pictures cannot tell from the pictures which is which.
+    One file can be given for two inputs, and one input can hold several files.
+    """
+    names: dict[str, list[str]] = {}
+    for key, value in inputs.items():
+        if isinstance(value, str) and value.strip().startswith("["):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        given = [
+            url
+            for url in (value if isinstance(value, list) else [value])
+            if url in urls
+        ]
+        for url in dict.fromkeys(given):
+            # The same file can stand in a list more than once. It is sent once.
+            places = [str(n) for n, one in enumerate(given, start=1) if one == url]
+            place = f" ({', '.join(places)} of {len(given)})" if len(given) > 1 else ""
+            names.setdefault(url, []).append(f'"{key}"{place}')
+    return {
+        url: f"{'Input' if len(own) == 1 else 'Inputs'} {', '.join(own)}:"
+        for url, own in names.items()
+    }
+
+
 _KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
 
 # Most decoded bytes kept from one sniff response. requests decodes
@@ -661,7 +823,9 @@ _KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
 _KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
 
 
-def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
+def _sniff_and_keep_url(
+    url: str, kept_media: dict, organization_id: object = None
+) -> str | None:
     """Classify ``url`` as ``detect_input_type`` does, from one guarded GET.
 
     Uses ``safe_fetch`` with the same outbound policy as ``detect_input_type``
@@ -670,11 +834,15 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     ``_KEPT_MEDIA_MAX_BYTES``, the response bytes are kept in ``kept_media`` so
     the media blocks need no second request. A body over
     ``_KEPT_MEDIA_MAX_BYTES`` is not kept; the media blocks fetch it as before.
+
+    A file in the install's own storage, whose address the policy refuses, is read by
+    its key as the media blocks read it. If that fails the run must end: a verdict on
+    a picture that nobody could see would look like any other.
     """
     import requests
 
     from agentic_eval.core.utils import functions as _media_functions
-    from tfc.utils.ssrf_guard import SsrfBlocked
+    from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
 
     try:
         response = _media_functions.safe_fetch(
@@ -687,24 +855,44 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
             refuse_address=_media_functions.media_refuse_address(url),
         )
     except SsrfBlocked as exc:
-        logger.warning("sniff_and_keep_url_blocked", url=url[:120])
-        raise MediaNotAccessibleError(
-            "Media URL is not accessible (blocked by outbound policy)"
-        ) from exc
-    except (requests.RequestException, ValueError, OSError):
-        return "text"
+        from tfc.utils.storage import names_own_storage
 
-    if response.status_code not in (200, 206):
-        return "file"
-    content = response.content or b""
-    header = response.headers.get("Content-Type")
+        if not names_own_storage(url):
+            if isinstance(exc, HostNotResolved):
+                return _media_functions.type_of_unanswered_link(url, no_such_host=True)
+            logger.warning("sniff_and_keep_url_blocked", url=url[:120])
+            raise MediaNotAccessibleError(
+                "Media URL is not accessible (blocked by outbound policy)"
+            ) from exc
+        content, header = _read_own_file(url, organization_id)
+    except (requests.RequestException, ValueError, OSError):
+        return _media_functions.type_of_unanswered_link(url, no_such_host=False)
+    else:
+        if response.status_code not in (200, 206):
+            return _media_functions.type_of_dead_link(url)
+        content = response.content or b""
+        header = response.headers.get("Content-Type")
     header_type = (header or "").split(";")[0].strip().lower()
     kind = _media_functions.classify_sniffed_media(
-        content[: _media_functions._URL_SNIFF_BYTES], header_type
+        content[: _media_functions._URL_SNIFF_BYTES], header_type, url
     )
     if kind in _KEPT_MEDIA_TYPES and len(content) <= _KEPT_MEDIA_MAX_BYTES:
         kept_media[url] = (content, header)
     return kind
+
+
+class _OwnFileNotReadError(Exception):
+    """A file of the install's own storage could not be read."""
+
+
+def _read_own_file(url: str, organization_id: object) -> tuple[bytes, str | None]:
+    from agentic_eval.core.utils.functions import read_media_url
+
+    try:
+        return read_media_url(url, organization_id)
+    except Exception as exc:
+        logger.warning("own_file_not_read", error_type=type(exc).__name__)
+        raise _OwnFileNotReadError from exc
 
 
 def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
@@ -756,31 +944,7 @@ def _openai_media_block(url_type: str, content_type: str, b64_data: str) -> dict
 
 _EVAL_INPUT_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
-# Video extensions must fall through to content sniffing, not image attachment.
-_EVAL_INPUT_IMAGE_EXT_RE = re.compile(
-    r"https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?|$)",
-    re.IGNORECASE,
-)
-_EVAL_INPUT_AUDIO_EXT_RE = re.compile(
-    r"https?://\S+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?|$)",
-    re.IGNORECASE,
-)
-_EVAL_INPUT_PDF_EXT_RE = re.compile(r"https?://\S+\.pdf(\?|$)", re.IGNORECASE)
 _EVAL_INPUT_SUPPORTED_MEDIA = {"image", "images", "audio", "pdf"}
-
-# Anchored patterns — match when the whole value IS a media URL.
-_RENDER_AUDIO_URL_RE = re.compile(
-    r"^https?://\S+\.(mp3|wav|m4a|flac|ogg|aac|wma)(\?\S*)?$",
-    re.IGNORECASE,
-)
-_RENDER_IMAGE_URL_RE = re.compile(
-    r"^https?://\S+\.(png|jpg|jpeg|gif|webp|svg)(\?\S*)?$",
-    re.IGNORECASE,
-)
-_RENDER_PDF_URL_RE = re.compile(
-    r"^https?://\S+\.pdf(\?\S*)?$",
-    re.IGNORECASE,
-)
 
 
 # Where the direct-provider fallback sends an organization's saved OpenAI or
@@ -797,6 +961,18 @@ _DIRECT_PROVIDER_URLS = {
 
 # Other providers a saved key can call directly: their API takes OpenAI chat
 # requests, including the JSON schema an evaluation asks its verdict in.
+# Gemini 3.1 Flash-Lite never stops reading by itself: on 60 traces every run that
+# called one tool went on to the limit of 15 steps, whatever the prompt said. With
+# five it is as often right (50 against 51 of 60) and reads a third. Gemini 3.5
+# Flash-Lite and the larger models stop after two or three.
+_READS_WITHOUT_END = ("turing_flash", "gemini-3.1-flash-lite")
+_ITS_STEPS = 5
+
+
+def _reads_without_end(model: object) -> bool:
+    return str(model or "").lower().split("/")[-1].startswith(_READS_WITHOUT_END)
+
+
 _OPENAI_COMPATIBLE_PROVIDER_URLS = {
     "fireworks_ai": "https://api.fireworks.ai/inference/v1",
     "groq": "https://api.groq.com/openai/v1",
@@ -812,10 +988,21 @@ _DIRECT_CLIENT_PROVIDERS = {
     "openai": "openai",
     "text-completion-openai": "openai",
     "anthropic": "anthropic",
+    "azure": "azure",
+    "azure_ai": "azure",
     "bedrock": "bedrock",
     "gemini": "vertex_ai",
     "vertex_ai": "vertex_ai",
     **{provider: provider for provider in _OPENAI_COMPATIBLE_PROVIDER_URLS},
+}
+
+# What may stand in front of a model whose name says by itself whose it is.
+# "azure/gpt-4o" is not OpenAI's and "databricks/claude-..." not Anthropic's: for any
+# other prefix the catalog says whose key and address are meant.
+_OWN_PREFIXES = {
+    "openai": ("openai",),
+    "anthropic": ("anthropic",),
+    "vertex_ai": ("vertex_ai", "vertex", "gemini", "google"),
 }
 
 
@@ -876,6 +1063,50 @@ def _custom_provider_url(
     return f"{base}/chat/completions"
 
 
+# The maker in front of a model of Bedrock, as in "us.meta.llama3-1-70b-instruct-v1:0".
+# An ARN or the id of a profile names none.
+_BEDROCK_MAKER = re.compile(r"[a-z0-9-]+\.")
+
+
+def _azure_client_kwargs(
+    deployment: str, creds: object, invalid_key: Callable[[str, str], Exception]
+) -> dict[str, Any]:
+    """The address and key of a deployment of the customer's own Azure resource, read
+    from the saved credentials as every other run on Azure reads them."""
+    from urllib.parse import quote, urlsplit
+
+    from ee.falcon_ai.llm_client import is_azure_resource_host
+    from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+    from model_hub.utils.custom_model_credentials import (
+        AZURE_CREDENTIALS_REQUIRED,
+        is_filled_secret,
+    )
+
+    saved = normalize_azure_custom_model_config(
+        creds if isinstance(creds, dict) else {}
+    )
+    if not is_filled_secret(saved["api_key"]) or not saved["api_base"]:
+        raise invalid_key("azure", AZURE_CREDENTIALS_REQUIRED)
+    base, version = saved["api_base"], saved["api_version"]
+    host = str(urlsplit(base).hostname or "").lower()
+    if saved["azure_endpoint_type"] == "legacy" and version not in (None, "", "v1"):
+        url = (
+            f"{base}/openai/deployments/{quote(deployment, safe='')}"
+            f"/chat/completions?api-version={quote(str(version), safe='')}"
+        )
+        _custom_provider_url("azure", base, invalid_key)
+    elif is_azure_resource_host(host):
+        url = _custom_provider_url("azure", f"{base}/openai/v1", invalid_key)
+    else:
+        # A model that Azure serves on an address of its own.
+        url = _custom_provider_url("azure", f"{base}/v1", invalid_key)
+    return {
+        "api_key": saved["api_key"].strip(),
+        "api_url": url,
+        "require_explicit_credentials": True,
+    }
+
+
 def _direct_client_kwargs(
     provider: str,
     native_model: str,
@@ -898,7 +1129,21 @@ def _direct_client_kwargs(
         vertex_location,
     )
 
+    if provider == "azure":
+        for prefix in ("azure", "azure_ai"):
+            native_model = _without_provider_prefix(native_model, prefix)
+        return native_model, _azure_client_kwargs(native_model, creds, invalid_key)
+
     if provider == "bedrock":
+        if "claude" not in native_model.lower() and _BEDROCK_MAKER.match(
+            native_model.lower().split("/")[-1]
+        ):
+            # The client speaks Claude's language there and no other.
+            raise EvalConfigError(
+                f"Agent evaluations can only use Claude models on Bedrock, and "
+                f"'{native_model}' is not one of them. Select a Claude model, or a "
+                "model of another provider."
+            )
         if not isinstance(creds, dict) or not has_aws_credentials(creds):
             raise invalid_key("bedrock", AWS_CREDENTIALS_REQUIRED)
         return native_model, {
@@ -936,9 +1181,13 @@ def _direct_client_kwargs(
         sa_info = service_account_info(creds)
         if sa_info is None:
             raise invalid_key("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+        from ee.falcon_ai.llm_client import (
+            _vertex_openai_base_url,
+            default_vertex_location,
+        )
+
         loc = vertex_location(creds)
-        loc_str = str(loc).strip() if loc else "us-central1"
-        from ee.falcon_ai.llm_client import _vertex_openai_base_url
+        loc_str = str(loc).strip() if loc else default_vertex_location(native_model)
 
         try:
             vertex_url = _vertex_openai_base_url(str(sa_info["project_id"]), loc_str)
@@ -1092,12 +1341,126 @@ class AgentEvaluator:
     # media or sent as media. Off for every other caller.
     read_inputs_as_text: bool = False
 
+    # Which engine runs this evaluation, asked once at the start of each run.
+    # "python" is the loop as it always was; everything below marked v2 is new.
+    _engine: EngineChoice = EngineChoice()
+    _prompt_parts: "PromptParts | None" = None
+
+    # How many links in the inputs lead to files that are not attached.
+    _linked_files = 0
+    # The inputs that are links to what is not sent, see ``detect_eval_media``.
+    _unread_links: dict[str, bool] | None = None
+    _run_info: dict[str, Any] | None = None
+    _calibration: dict[str, Any] | None = None
+    # v2: takes the base64 of files out of every text of the first message.
+    _hide_media: "MediaAsText | None" = None
+    # v2: checks the replies of this run, and keeps a usable one that is repaired.
+    _answer_check: "JudgeAnswerCheck | None" = None
+    # v2: tells a verdict that the judge copied from what it judges.
+    _quoted: "Quoted | None" = None
+    # v2: the texts of what is judged, as its first message shows them. The criteria
+    # and the examples in it are ours: a judge that repeats them quotes nobody.
+    _read_as_text: tuple[str, ...] = ()
+    # v2: what the run had to do without, what the judge could open, and its calls.
+    _gaps: "EvidenceGaps | None" = None
+    _loaded_inputs: set[str] = set()
+    _tool_log: list[dict[str, Any]] = []
+
+    def _choose_engine(self, kwargs: dict) -> EngineChoice:
+        """The engine of this run, asked in the caller's context, where a stored
+        group of evals names itself. Protect never runs the agent loop."""
+        if self._is_protect or kwargs.get("call_type") in ("protect", "protect_flash"):
+            return EngineChoice()
+        if not self.organization_id:
+            return EngineChoice()
+        from model_hub.services.agent_engine_groups import engine_for_eval
+
+        return engine_for_eval(self.organization_id)
+
+    def _engine_record(self) -> dict[str, Any]:
+        from ee.evals.llm.agent_evaluator.engine_record import (
+            EvidenceGaps,
+            engine_record,
+        )
+
+        not_attached = self._linked_files
+        if self._hide_media is not None:
+            not_attached += len(self._hide_media.not_attached)
+        if not_attached:
+            self._note_gap("file_not_attached", not_attached)
+        return engine_record(
+            self._engine,
+            self._run_info,
+            calibration=self._calibration,
+            gaps=self._gaps or EvidenceGaps(),
+            tool_log=self._tool_log,
+            loaded=self._loaded_inputs,
+            listing_only=self._spans_behind_the_tool(),
+        )
+
+    def _spans_behind_the_tool(self) -> bool:
+        """Whether recorded spans were loaded and nothing but the tool shows them."""
+        return bool({"trace", "session"} & self._loaded_inputs) and (
+            not self._shows_spans
+        )
+
+    def _note_gap(self, code: str, detail: Any = None) -> None:
+        """Only a v2 run records what it had to do without."""
+        if self._gaps is not None:
+            self._gaps.add(code, detail)
+
+    def refuses_as_too_large(self, inputs: dict[str, str]) -> bool:
+        """Whether a v2 run of these text inputs would end in InputTooLargeNotSent.
+
+        For a caller that must know before it starts one. It uses the run's own
+        rendering, window and first-message rule, and calls no model.
+        """
+        from ee.evals.llm.agent_evaluator.inputs_v2 import (
+            fit_first_message_v2,
+            hold_in,
+            judge_window_tokens,
+        )
+        from ee.falcon_ai.toolkit import judge_toolkit
+
+        self._engine = self._choose_engine(inputs)
+        self._render_prompt(list(inputs), dict(inputs), [])
+        parts = self._prompt_parts
+        if parts is None:
+            return False
+        quick = (self.agent_mode or "").lower() == "quick"
+        override = self._build_llm_override(self._model_cfg) if self._is_turing else {}
+        return fit_first_message_v2(
+            parts,
+            window_tokens=judge_window_tokens(override.get("model")),
+            hold=None if quick else hold_in(judge_toolkit(tools=())),
+        ).refused
+
+    def _auto_context_roots(self, prompt: str) -> set[str]:
+        """The auto-context roots ``prompt`` asks for. In a v2 run, a ``row`` or
+        ``trace`` that the template itself binds, in a loop, a ``set`` or a macro,
+        is its own variable and asks for nothing."""
+        roots = _detect_auto_context_roots(prompt)
+        if roots and self._engine.v2:
+            from ee.evals.llm.agent_evaluator.inputs_v2 import template_names
+
+            names = template_names(prompt, self._jinja_env())
+            if names is not None:
+                roots &= names.from_run
+        return roots
+
+    @property
+    def _reads_context_evidence(self) -> bool:
+        """A v2 run always uses the current context handling, in tasks as well."""
+        return self.context_evidence or self._engine.v2
+
     @staticmethod
     def detect_eval_media(
         input_dict: dict,
         *,
         raise_on_unfetchable: bool = False,
         kept_media: dict | None = None,
+        organization_id: object = None,
+        unread_links: dict[str, bool] | None = None,
     ) -> tuple[list[str], dict[str, str], dict[str, str]]:
         """Classify each value in ``input_dict`` as image / audio / pdf via regex then content-sniff.
 
@@ -1105,6 +1468,9 @@ class AgentEvaluator:
         raises ``ValueError`` if an HTTP(S) URL is unreachable. With ``kept_media``, a
         single URL value is sniffed by ``_sniff_and_keep_url`` (same result) and its
         media body is kept there for ``_build_openai_media_blocks``.
+        ``unread_links`` gets the inputs that are links to what is not sent: True when
+        any judge must hear so, False when it is a list of pages, or a link of which
+        nobody knows where it leads.
         """
         image_urls: list[str] = []
         url_media_types: dict[str, str] = {}
@@ -1124,17 +1490,18 @@ class AgentEvaluator:
                 continue
             if not isinstance(val, str) or not val.strip() or val in image_urls:
                 continue
-            if _EVAL_INPUT_IMAGE_EXT_RE.search(val):
+            # Only a value that is the link: a text that ends in one is a text.
+            if leads_to(IMAGE_ENDS, val):
                 image_urls.append(val)
                 url_media_types[val] = "image"
                 url_to_key[val] = key
                 continue
-            if _EVAL_INPUT_AUDIO_EXT_RE.search(val):
+            if leads_to(AUDIO_ENDS, val):
                 image_urls.append(val)
                 url_media_types[val] = "audio"
                 url_to_key[val] = key
                 continue
-            if _EVAL_INPUT_PDF_EXT_RE.search(val):
+            if leads_to(PDF_ENDS, val):
                 image_urls.append(val)
                 url_media_types[val] = "pdf"
                 url_to_key[val] = key
@@ -1142,29 +1509,63 @@ class AgentEvaluator:
             _remaining[key] = val
 
         if _remaining:
-            from agentic_eval.core.utils.functions import detect_input_type
+            from agentic_eval.core.utils.functions import (
+                UnreadLink,
+                detect_input_type,
+                ends_the_run,
+                tells_of_unread_link,
+            )
 
             kept: dict[str, Any] = {}
             blocked_keys: set[str] = set()
             if kept_media is not None:
                 for key, val in _remaining.items():
-                    if isinstance(val, str) and val.startswith(("http://", "https://")):
+                    links = val if isinstance(val, list) else [val]
+                    if not all(
+                        isinstance(link, str)
+                        and link.startswith(("http://", "https://"))
+                        for link in links
+                    ):
+                        continue
+                    if isinstance(val, list) and not _any_own_file(links):
+                        continue
+                    if links:
                         try:
-                            kept[key] = _sniff_and_keep_url(val, kept_media)
+                            kinds = {
+                                _sniff_and_keep_url(link, kept_media, organization_id)
+                                for link in links
+                            }
+                            if isinstance(val, str):
+                                [kept[key]] = kinds
+                            elif kinds == {"image"}:
+                                kept[key] = "images"
+                        except _OwnFileNotReadError as exc:
+                            raise MediaNotAccessibleError(key=key) from exc
                         except MediaNotAccessibleError:
                             # Blocked by outbound policy: never fetch, keep, or
                             # fall back to detect_input_type (matches dev's
                             # detect_input_type catch behavior).
                             blocked_keys.add(key)
+                            if unread_links is not None:
+                                unread_links[key] = False
             rest = {
                 k: v
                 for k, v in _remaining.items()
                 if k not in kept and k not in blocked_keys
             }
-            try:
-                others = (detect_input_type(rest) or {}) if rest else {}
-            except Exception:
-                others = {}
+            others = {}
+            for key, val in rest.items():
+                # One link that the policy refuses takes no file from another input.
+                try:
+                    others.update(
+                        detect_input_type(
+                            {key: val}, tells_judge=unread_links is not None
+                        )
+                        or {}
+                    )
+                except Exception:
+                    if unread_links is not None:
+                        unread_links[key] = False
             # In input order, as one detect_input_type call would return them.
             detected = {
                 k: kept[k] if k in kept else others[k]
@@ -1172,17 +1573,18 @@ class AgentEvaluator:
                 if k in kept or k in others
             }
             for key, media_type in detected.items():
+                if unread_links is not None and (
+                    isinstance(media_type, UnreadLink)
+                    or (key in kept and media_type not in _EVAL_INPUT_SUPPORTED_MEDIA)
+                ):
+                    unread_links[key] = tells_of_unread_link(
+                        _remaining[key], media_type
+                    )
                 if media_type not in _EVAL_INPUT_SUPPORTED_MEDIA:
-                    if raise_on_unfetchable and str(media_type).lower() == "file":
-                        val = _remaining.get(key, "")
-                        if isinstance(val, str) and val.startswith(
-                            ("http://", "https://")
-                        ):
-                            raise ValueError(
-                                f"Media file is not accessible for '{key}'. "
-                                f"The file could not be downloaded — please ensure "
-                                f"the URL is valid and accessible."
-                            )
+                    if raise_on_unfetchable and ends_the_run(
+                        _remaining.get(key), media_type
+                    ):
+                        raise MediaNotAccessibleError(key=key)
                     continue
                 val = _remaining[key]
                 normalised = "image" if media_type == "images" else media_type
@@ -1196,6 +1598,15 @@ class AgentEvaluator:
                     image_urls.append(val)
                     url_media_types[val] = normalised
                     url_to_key[val] = key
+            if unread_links is not None:
+                for key, val in _remaining.items():
+                    # Our own storage is not asked what such a mixed list holds.
+                    if isinstance(val, list) and not any(
+                        isinstance(item, str) and item in url_to_key for item in val
+                    ):
+                        links = [item for item in val if isinstance(item, str)]
+                        if _any_own_file(links):
+                            unread_links[key] = True
         return image_urls, url_media_types, url_to_key
 
     @staticmethod
@@ -1420,6 +1831,14 @@ class AgentEvaluator:
         ("row", "row_context"),
     )
 
+    # The switches that say the agent is to get a context beside its inputs.
+    _CONTEXT_FLAGS = {
+        "row_context": ("full_row", "fullRow", "dataset_row", "datasetRow"),
+        "span_context": ("span_context", "spanContext"),
+        "trace_context": ("trace_context", "traceContext"),
+        "session_context": ("session_context", "sessionContext"),
+    }
+
     def _capture_target_info(self, kwargs: dict) -> None:
         """Extract target identification from incoming kwargs.
 
@@ -1601,6 +2020,27 @@ class AgentEvaluator:
         remains in kwargs and cannot change response validation.
         """
         start_time = time.time()
+        self._engine = self._choose_engine(kwargs)
+        self._prompt_parts = None
+        self._run_info = None
+        self._answer_check = None
+        self._quoted = None
+        self._read_as_text = ()
+        self._loaded_inputs = set()
+        self._roots_in_message: set[str] = set()
+        self._tool_log = []
+        # Whether the message itself shows what recorded spans hold.
+        self._shows_spans = False
+        self._linked_files = 0
+        self._unread_links = {}
+        if self._engine.v2:
+            from ee.evals.llm.agent_evaluator.engine_record import EvidenceGaps
+            from ee.evals.llm.agent_evaluator.inputs_v2 import MediaAsText
+
+            self._gaps = EvidenceGaps()
+            self._hide_media = MediaAsText()
+        else:
+            self._gaps = self._hide_media = None
 
         # Capture target identification ONCE up front so every later
         # log call (especially error paths) can carry forensic context.
@@ -1636,7 +2076,7 @@ class AgentEvaluator:
         # auto-enable the matching data_injection flag so the rest of the
         # pipeline (validation skip, context appending, tool availability)
         # behaves as if the user had toggled it manually.
-        auto_roots = _detect_auto_context_roots(self.rule_prompt)
+        auto_roots = self._auto_context_roots(self.rule_prompt)
         if auto_roots:
             _root_to_flag = {
                 "row": "full_row",
@@ -1651,45 +2091,72 @@ class AgentEvaluator:
         # Enforce truly-required keys. Optional keys are those listed in
         # optional_keys — they are allowed to be missing/empty at run time.
         # Every other key in required_keys MUST be provided.
-        # SKIP this validation entirely when a non-template context option is
-        # enabled (full_row, span_context, trace_context, session_context) —
-        # in those modes the agent has access to richer context and template
-        # variable mapping is optional.
-        has_alt_context = bool(
-            auto_roots
-            or self.data_injection.get("full_row")
-            or self.data_injection.get("fullRow")
-            or self.data_injection.get("span_context")
-            or self.data_injection.get("spanContext")
-            or self.data_injection.get("trace_context")
-            or self.data_injection.get("traceContext")
-            or self.data_injection.get("session_context")
-            or self.data_injection.get("sessionContext")
-            or self.data_injection.get("dataset_row")
-            or self.data_injection.get("datasetRow")
+        # SKIP this validation entirely when a non-template context option
+        # (full_row, span_context, trace_context, session_context) came with its
+        # data: then the agent has access to richer context and template
+        # variable mapping is optional. The switch alone shows the judge nothing: a
+        # gate passed on an answer and no reference, as no row was sent with them.
+        asked_for = {
+            payload
+            for payload, flags in self._CONTEXT_FLAGS.items()
+            if any(self.data_injection.get(flag) for flag in flags)
+        } | {
+            payload
+            for root, payload in self._CONTEXT_PAYLOAD_KEYS
+            if root in (auto_roots or ())
+        }
+        # Protect answers live traffic: it keeps its rule.
+        has_alt_context = any(
+            self._is_protect or kwargs.get(payload) for payload in asked_for
         )
         if not has_alt_context:
-            truly_required = [k for k in required_keys if k not in set(optional_keys)]
+            # Everything may be empty in an eval of a user's own in the app. What
+            # nobody mapped there is named.
+            unmapped = set(kwargs.get("unmapped_keys") or ())
+            truly_required = [
+                k for k in required_keys if k in unmapped or k not in set(optional_keys)
+            ]
             missing = [
                 k
                 for k in truly_required
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
             call = kwargs.get("call_context")
-            if (
+            reads_the_call = (
                 isinstance(call, dict)
                 and call.get("transcript")
                 and (
                     self.data_injection.get("call_context")
                     or self.data_injection.get("callContext")
                 )
-            ):
+            )
+            if reads_the_call:
                 # The call came with what was said in it, so an input nobody
                 # mapped is read from it. An ordinary simulation hands over the
                 # call without its transcript: there the input must be mapped.
                 # A mapped input that came back empty (a recording that is not
                 # kept, say) still ends the run.
                 missing = [k for k in missing if k in kwargs]
+            if self._engine.v2 or asked_for or unmapped:
+                from model_hub.utils.eval_input_validation import was_given
+
+                # An input that came back empty is part of what is judged: an agent
+                # that returned nothing must be able to fail. One that nobody sent
+                # or mapped is refused, or a gate passes without an answer, unless
+                # the criteria say themselves what happens without it. Today's loop
+                # also judged an empty one where a context is switched on.
+                missing = [k for k in missing if not was_given(kwargs, k)]
+                handled = handled_when_missing(
+                    missing,
+                    [self.rule_prompt],
+                    {k: kwargs[k] for k in required_keys if was_given(kwargs, k)},
+                    parse_json=self.template_format == "jinja",
+                )
+                if self._engine.v2:
+                    optional_keys = [*optional_keys, *handled]
+                missing = (
+                    [] if reads_the_call else [k for k in missing if k not in handled]
+                )
             if missing:
                 # Name what the mapping did supply (keys only, never values),
                 # so a mapping saved against other variable names reads as a
@@ -1700,16 +2167,29 @@ class AgentEvaluator:
                     if k not in _NON_INPUT_KWARGS
                     and kwargs.get(k) not in (None, "", [], {})
                 )
-                raise ValueError(
-                    f"Missing required input(s) for eval: {', '.join(missing)}. "
-                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}. "
-                    f"Mapped inputs: {mapped}. Map each missing key to a field "
-                    "in this evaluator's variable mapping."
+                raise MissingRequiredInputError.of(
+                    missing,
+                    required=truly_required,
+                    optional=optional_keys,
+                    mapped=mapped,
                 )
 
         # Extract few_shots before rendering (not in required_keys, so _render_prompt won't process them)
         few_shots = kwargs.pop("few_shots", None)
 
+        media = None
+        if self._engine.v2:
+            # Before the prompt is filled in, which says what is attached.
+            media = self._media_of_inputs(required_keys, kwargs)
+            from ee.evals.llm.agent_evaluator.inputs_v2 import MediaAsText
+
+            given_urls = kwargs.get("image_urls") or []
+            self._hide_media = MediaAsText(
+                [
+                    *media[0],
+                    *(given_urls if isinstance(given_urls, list) else [given_urls]),
+                ]
+            )
         rendered_prompt = self._render_prompt(required_keys, kwargs, optional_keys)
         # Stash for _failure_context() so error-path logger calls can
         # include an input_preview without re-rendering. Strictly best-
@@ -1735,6 +2215,11 @@ class AgentEvaluator:
         # where they give way first if the message would otherwise be cut.
         few_shot_sections: list[str] = []
         few_shot_count = 0
+        # v2: one text per example, so that they can give way one by one.
+        examples: list[str] = []
+        self._calibration = getattr(few_shots, "calibration", None)
+        for code in getattr(few_shots, "evidence_gaps", None) or []:
+            self._note_gap(code)
         row_data = ""
         static_few_shot_text, static_few_shot_count = _format_static_few_shot_examples(
             getattr(self, "_few_shot_examples", None)
@@ -1742,6 +2227,7 @@ class AgentEvaluator:
         if static_few_shot_text:
             few_shot_sections.append(static_few_shot_text)
             few_shot_count += static_few_shot_count
+            examples.append(static_few_shot_text.strip("\n"))
         if few_shots:
             few_shot_texts = []
             for block in few_shots if isinstance(few_shots, list) else [few_shots]:
@@ -1754,6 +2240,14 @@ class AgentEvaluator:
                 # The producer's own count; reading the blocks is the
                 # fallback for a list that lost it on the way.
                 counted = getattr(few_shots, "example_count", None)
+                if self._engine.v2:
+                    from ee.evals.llm.agent_evaluator.inputs_v2 import (
+                        split_feedback_examples,
+                    )
+
+                    examples += split_feedback_examples(
+                        few_shot_texts, counted if isinstance(counted, int) else None
+                    )
                 few_shot_count += (
                     counted
                     if isinstance(counted, int)
@@ -1787,6 +2281,35 @@ class AgentEvaluator:
             or not required_keys  # No mapping = inject full row automatically
         )
 
+        row_text = ""
+        row_is_long = False
+        if row_context and has_full_row:
+            import json as _json
+
+            if self._hide_media is not None:
+                from ee.evals.llm.agent_evaluator.inputs_v2 import input_text
+
+                row_text = self._hide_media(input_text(row_context))
+                data_size = len(row_text)
+            else:
+                data_size = (
+                    len(_json.dumps(row_context, default=str))
+                    if isinstance(row_context, dict)
+                    else len(str(row_context))
+                )
+            is_trace = isinstance(row_context, dict) and (
+                "spans" in row_context
+                or "observation_spans" in row_context
+                or "span_attributes" in row_context
+                or "observation_type" in row_context
+            )
+            row_is_long = is_trace or data_size > 20000
+        # v2: what stands whole in the message is not offered a second time. Some
+        # judges read it again and again, up to their last step.
+        in_message: set[str] = self._roots_in_message
+        if self._engine.v2 and row_context and has_full_row and not row_is_long:
+            in_message = in_message | {"row"}
+
         # Track eval_id for trace explorer tool
         self._current_eval_id = str(uuid.uuid4())
         # Stash kwargs so _run_agent's prompt-dump log can extract session/trace/span IDs
@@ -1812,12 +2335,14 @@ class AgentEvaluator:
 
             _loaded_roots_info: list[tuple[str, int]] = []
             for _root in auto_roots:
+                if _root in in_message:
+                    continue
                 _ctx_key = _AUTO_CONTEXT_KWARGS[_root]
                 _data = kwargs.get(_ctx_key)
                 if _data is None and _root == "row":
                     _data = kwargs.get("row_context")
                 if _data is None:
-                    if self.context_evidence and _root in _WARN_IF_MISSING_ROOTS:
+                    if self._reads_context_evidence and _root in _WARN_IF_MISSING_ROOTS:
                         _missing_context_roots.append(_root)
                     continue
                 load_context_data(self._current_eval_id, _root, _data)
@@ -1880,7 +2405,7 @@ class AgentEvaluator:
                     CONTEXT_ACTIONS_MENU
                     if _hosted and hosted_reads_context_only(_loaded_root_names)
                     else EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE
-                    if self.context_evidence
+                    if self._reads_context_evidence
                     else EXPLORE_TRACE_ACTIONS_MENU
                 )
                 for _root in _AUTO_CONTEXT_ROOTS:
@@ -1889,7 +2414,7 @@ class AgentEvaluator:
                             tool_scaffolding += traversal(
                                 _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
                             )
-                        elif self.context_evidence:
+                        elif self._reads_context_evidence:
                             tool_scaffolding += traversal_for_root(
                                 _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
                             )
@@ -1907,16 +2432,18 @@ class AgentEvaluator:
         # by the auto-context branch. Without it, the earlier branch runs
         # unchanged (only when the prompt references no context root, with
         # the earlier text); see _explicit_context_scaffolding_legacy.
-        if not self.context_evidence:
+        if not self._reads_context_evidence:
             if not auto_roots:
-                tool_scaffolding += self._explicit_context_scaffolding_legacy(kwargs)
+                tool_scaffolding += self._explicit_context_scaffolding_legacy(
+                    kwargs, in_message
+                )
         elif self.data_injection:
             import json as _json_explicit
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
 
             _explicit_loaded: list[tuple[str, int]] = []
-            _explicit_seen: set[str] = set(auto_roots)
+            _explicit_seen: set[str] = set(auto_roots) | in_message
             if auto_roots:
                 # Row flags keep their previous behaviour next to auto-context
                 # (the row is inlined by the full-row path further down).
@@ -2032,7 +2559,7 @@ class AgentEvaluator:
         # spans the trace section already showed, so no entry is sent twice.
         # Without ``context_evidence`` no section is added (earlier prompt).
         _shown_span_ids: set[str] = set()
-        for _root in ("trace", "session") if self.context_evidence else ():
+        for _root in ("trace", "session") if self._reads_context_evidence else ():
             if _root not in _loaded_context_roots:
                 continue
             _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
@@ -2053,6 +2580,7 @@ class AgentEvaluator:
                         for _e in _span_io["entries"]
                         if isinstance(_e, dict) and _e.get("span_id")
                     )
+        self._shows_spans = bool(_shown_span_ids)
 
         if _missing_context_roots:
             _missing = [
@@ -2073,21 +2601,13 @@ class AgentEvaluator:
             )
 
         if row_context and has_full_row:
-            import json as _json
-
-            data_size = (
-                len(_json.dumps(row_context, default=str))
-                if isinstance(row_context, dict)
-                else len(str(row_context))
+            # A quick run has no tool to read a loaded row with: in v2 it gets the
+            # row itself, or as much of it as the first message has room for.
+            unreadable = self._engine.v2 and (
+                (self.agent_mode or "").lower() == "quick"
+                and not self._has_context_data
             )
-            is_trace = isinstance(row_context, dict) and (
-                "spans" in row_context
-                or "observation_spans" in row_context
-                or "span_attributes" in row_context
-                or "observation_type" in row_context
-            )
-
-            if is_trace or data_size > 20000:
+            if row_is_long and not unreadable:
                 # Large/trace data: load into trace explorer tool for smart navigation
                 from ai_tools.tools.web.trace_explorer import load_trace_data
 
@@ -2099,6 +2619,9 @@ class AgentEvaluator:
                 tool_scaffolding += LARGE_DATA_EXPLORATION_TEMPLATE.format(
                     eval_id=self._current_eval_id
                 )
+            elif self._engine.v2:
+                # Whole: the shorter form below hides lists and nested objects.
+                row_data = f"\n\n## Row Data\n{row_text}"
             else:
                 # Small data: inline it directly
                 from ee.evals.llm.custom_prompt_evaluator.context_window import (
@@ -2114,39 +2637,63 @@ class AgentEvaluator:
         if not isinstance(image_urls, list):
             image_urls = [image_urls] if image_urls else []
 
+        if self._is_own_model_by_managed_name():
+            self._is_turing = False
         llm_override = (
             self._build_llm_override(self._model_cfg) if self._is_turing else None
         )
 
-        _input_dict = {key: kwargs.get(key, "") for key in required_keys}
-        # The sniff keeps judge media so it is fetched once. Protect and
-        # text-only reads never send media, so they skip keeping media bytes.
-        _call_kind = kwargs.get("call_type", "")
-        _protect = self._is_protect or _call_kind in ("protect", "protect_flash")
-        _kept_media: dict | None = (
-            None if (_protect or self.read_inputs_as_text) else {}
-        )
-        _detected_urls: list[str]
-        _url_media_types: dict[str, str]
-        _url_to_key: dict[str, str]
-        if self.read_inputs_as_text:
-            _detected_urls, _url_media_types, _url_to_key = [], {}, {}
-        else:
-            _detected_urls, _url_media_types, _url_to_key = (
-                AgentEvaluator.detect_eval_media(
-                    _input_dict, raise_on_unfetchable=True, kept_media=_kept_media
-                )
-            )
+        if media is None:
+            media = self._media_of_inputs(required_keys, kwargs)
+        _detected_urls, _url_media_types, _url_to_key, _kept_media = media
         for u in _detected_urls:
             if u not in image_urls:
                 image_urls.append(u)
 
+        if not (self.read_inputs_as_text or self._is_protect):
+            given = {key: kwargs.get(key) for key in required_keys}
+            if row_data:
+                given["row"] = row_context
+            # A v2 judge is also told of a file that an answer only mentions. Today's
+            # loop goes on sending the request it always sent for such a text.
+            files = links_to_files(given, image_urls, mentioned=self._engine.v2)
+            unread = [
+                key
+                for key, tell in (self._unread_links or {}).items()
+                if (tell or self._engine.v2)
+                # The same picture can be attached for another input.
+                and not all_attached(given.get(key), image_urls)
+            ]
+            if names := [*dict.fromkeys([*unread, *files.unseen])]:
+                rendered_prompt += "\n\n" + linked_files_note(
+                    names,
+                    beside_attached=not files.attached.isdisjoint(names),
+                    hidden=any(hides_a_link(given.get(name)) for name in names),
+                )
+            if self._engine.v2:
+                lost = links_to_files(given, image_urls).unseen
+                self._linked_files = len(set().union(*lost.values())) + len(
+                    [key for key in unread if key not in lost]
+                )
+
         # Switch model client for modalities that need it.
-        for media_type in _url_media_types.values():
+        needed = [kind for kind in _url_media_types.values() if kind]
+        if self._is_turing and not self._engine.v2:
+            # Today's loop takes the larger Turing model for a text that only ends in
+            # the link to a document or a recording. Such evals work, so they keep
+            # their judge. On v2, and with an own model, the chosen one judges.
+            needed += [
+                kind
+                for key in required_keys
+                if isinstance(text := kwargs.get(key), str)
+                for kind, ends in (("audio", AUDIO_ENDS), ("pdf", PDF_ENDS))
+                if mentions_link_to(ends, text)
+            ]
+        for media_type in needed:
             if media_type in {"audio", "pdf"}:
                 llm_override = self._resolve_multimodal_override(media_type)
 
-        self._media_types = sorted({v for v in _url_media_types.values() if v})
+        self._media_types = sorted(set(needed))
 
         # Auto-upgrade agent_mode from "quick" to "auto" when we've
         # loaded context data. Quick mode disables tools, so the pointer
@@ -2159,6 +2706,10 @@ class AgentEvaluator:
                 eval_id=self._current_eval_id,
             )
             self.agent_mode = "auto"
+
+        self._loaded_inputs = set(_loaded_context_roots)
+        if _has_trace_data:
+            self._loaded_inputs.add("row")
 
         # A nested evaluation can replace the instance's current ID and flags.
         eval_id = self._current_eval_id
@@ -2222,11 +2773,14 @@ class AgentEvaluator:
                 tool_scaffolding=tool_scaffolding,
                 hosted_roots=_scaffold_roots if _hosted else None,
                 kept_media=_kept_media,
+                examples=examples,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
             )
-        except (MediaNotAccessibleError, EvalConfigError):
+        except (MediaNotAccessibleError, EvalConfigError) as exc:
+            if self._engine.v2 and isinstance(exc, GradingError):
+                exc.diagnostics.update(self._engine_record())
             raise
         except MissingProviderKeyError as exc:
             logger.warning(
@@ -2250,6 +2804,8 @@ class AgentEvaluator:
         except GradingError as e:
             # One terminal event at the evaluation boundary. Never log raw
             # provider bodies or judge content on this failure path.
+            if self._engine.v2:
+                e.diagnostics.update(self._engine_record())
             diagnostics = _extract_gateway_diagnostics(e)
             logger.error(
                 "agent_evaluator_error",
@@ -2289,7 +2845,51 @@ class AgentEvaluator:
         finally:
             clear_eval_context()
 
-    def _explicit_context_scaffolding_legacy(self, kwargs: dict) -> str:
+    def _media_of_inputs(
+        self, required_keys: list, kwargs: dict
+    ) -> tuple[list[str], dict[str, str], dict[str, str], dict | None]:
+        """``detect_eval_media`` of the mapped inputs, and the bodies it kept. The
+        files come in the order in which the criteria name their inputs."""
+        _input_dict = {
+            key: kwargs.get(key, "") for key in self._in_template_order(required_keys)
+        }
+        # The sniff keeps judge media so it is fetched once. Protect and
+        # text-only reads never send media, so they skip keeping media bytes.
+        _call_kind = kwargs.get("call_type", "")
+        _protect = self._is_protect or _call_kind in ("protect", "protect_flash")
+        _kept_media: dict | None = (
+            None if (_protect or self.read_inputs_as_text) else {}
+        )
+        if self.read_inputs_as_text:
+            return [], {}, {}, _kept_media
+        urls, types, url_to_key = AgentEvaluator.detect_eval_media(
+            _input_dict,
+            raise_on_unfetchable=True,
+            kept_media=_kept_media,
+            organization_id=self.organization_id,
+            unread_links=self._unread_links,
+        )
+        # What is recognized by its content is found after all that has an extension.
+        places = {key: place for place, key in enumerate(_input_dict)}
+        urls.sort(key=lambda url: places.get(url_to_key.get(url), 0))
+        self._file_names = _names_of_files(_input_dict, urls)
+        return urls, types, url_to_key, _kept_media
+
+    def _in_template_order(self, keys: list) -> list:
+        """The inputs as the criteria name them. The saved list can have any order."""
+        text = self.rule_prompt or ""
+
+        def place(key: object) -> int:
+            named = re.search(
+                rf"\{{[{{%][^{{}}]*?(?<![\w.]){re.escape(str(key))}(?!\w)", text
+            )
+            return named.start() if named else len(text)
+
+        return sorted(keys, key=place)
+
+    def _explicit_context_scaffolding_legacy(
+        self, kwargs: dict, in_message: Collection[str] = ()
+    ) -> str:
         """The explicit data_injection branch from before the span
         input/output digest existed, unchanged, for ``context_evidence``
         False (the caller runs it only when the prompt references no context
@@ -2297,7 +2897,8 @@ class AgentEvaluator:
         returns the scaffolding it adds, built from the prompts.*_LEGACY
         text. As before, each flag is handled on its own (a root toggled by
         both its snake_case and camelCase flag loads and prints twice) and a
-        missing context is skipped silently.
+        missing context is skipped silently, and so is a root that stands whole
+        in the message (``in_message``, v2 only).
         """
         import json as _json_explicit
 
@@ -2311,6 +2912,8 @@ class AgentEvaluator:
                 if _data is None:
                     continue
                 _root = EXPLICIT_FLAG_TO_ROOT[_flag]
+                if _root in in_message:
+                    continue
                 _load_ctx(self._current_eval_id, _root, _data)
                 self._has_context_data = True
                 try:
@@ -2576,17 +3179,18 @@ class AgentEvaluator:
         """Return placeholder text for image / audio / PDF URLs, or None for non-media values."""
         if not isinstance(value, str):
             return None
-        s = value.strip()
-        if _RENDER_AUDIO_URL_RE.match(s):
-            return "[audio content provided as input — listen to the attached audio block to evaluate]"
-        if _RENDER_IMAGE_URL_RE.match(s):
-            return "[image content provided as input — see the attached image block]"
-        if _RENDER_PDF_URL_RE.match(s):
-            return "[PDF content provided as input — read the attached PDF block]"
+        if leads_to(AUDIO_ENDS, value):
+            return ATTACHED_MEDIA["audio"]
+        if leads_to(IMAGE_ENDS, value):
+            return ATTACHED_MEDIA["image"]
+        if leads_to(PDF_ENDS, value):
+            return ATTACHED_MEDIA["pdf"]
         return None
 
     @staticmethod
-    def _jinja_env(finalize: Any = None) -> SandboxedEnvironment:
+    def _jinja_env(
+        finalize: Any = None, kind: type[SandboxedEnvironment] = SandboxedEnvironment
+    ) -> Any:
         """Build the sandboxed Jinja2 environment used for eval prompt rendering."""
         from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 
@@ -2600,7 +3204,7 @@ class AgentEvaluator:
         # Sandboxed: templates are user-authored; a plain Environment lets
         # `{{ ''.__class__.__mro__[1].__subclasses__() }}` reach subprocess/os
         # (SSTI -> RCE).
-        return SandboxedEnvironment(**env_kwargs)
+        return kind(**env_kwargs)
 
     @staticmethod
     def _jinja_render(
@@ -2719,6 +3323,7 @@ class AgentEvaluator:
                 "license to use managed models."
             )
 
+        prefix = name.split("/", 1)[0] if "/" in name else ""
         base = name.split("/")[-1]
 
         # Bedrock first: explicit `bedrock/…` ids AND bare cross-region
@@ -2730,13 +3335,16 @@ class AgentEvaluator:
         ):
             return "bedrock"
 
-        if name.startswith("vertex_ai/") or base.startswith("gemini"):
-            return "vertex_ai"
-        if base.startswith("claude"):
-            return "anthropic"
-        if base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
-            return "openai"
-        return None
+        provider = None
+        if prefix == "vertex_ai" or base.startswith("gemini"):
+            provider = "vertex_ai"
+        elif base.startswith("claude"):
+            provider = "anthropic"
+        elif base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
+            provider = "openai"
+        if prefix and provider and prefix not in _OWN_PREFIXES[provider]:
+            return None
+        return provider
 
     def _resolve_direct_provider_client_kwargs(
         self, provider: str, model: str
@@ -2825,37 +3433,51 @@ class AgentEvaluator:
         return EvalConfigError(
             f"Agent evaluations can't call '{model}' directly, because its "
             "provider is not supported for them without a FutureAGI license. "
-            "Select an OpenAI-compatible, Anthropic, Gemini, Vertex AI or "
-            "Bedrock model, or add a license."
+            "Select an OpenAI-compatible, Azure OpenAI, Anthropic, Gemini, "
+            "Vertex AI or Bedrock model, or add a license."
         )
 
-    def _resolve_own_model(
-        self, model: str, named_provider: str | None
-    ) -> _DirectModel | None:
-        """How to call the organization's own ``model`` directly, or None to
-        keep the caller's choice from its name.
-
-        A custom model (Settings > AI Providers) comes first, whatever it is
-        named: it runs at its own address with its own credentials. Otherwise
-        ``named_provider`` stands, unless the name gives another provider or
-        none; then the model catalog says whose saved key to use.
-        """
+    def _saved_custom_model(self, model: str) -> Any:
+        """The custom model (Settings > AI Providers) of this name, or None."""
         if not self.organization_id or not model:
             return None
         from agentic_eval.core_evals.run_prompt.litellm_models import (
             resolve_scoped_custom_model,
         )
 
-        saved = resolve_scoped_custom_model(
+        return resolve_scoped_custom_model(
             self.organization_id, model, workspace_id=self.workspace_id
         )
+
+    def _is_own_model_by_managed_name(self) -> bool:
+        """Whether a custom model with the name of a managed one, such as
+        "my-server/turing_flash", is meant. Where the managed models can be had they
+        judge, as they do for every custom model."""
+        if not self._is_turing or self._managed_ai_available():
+            return False
+        try:
+            return self._saved_custom_model(str(self._model)) is not None
+        except ValidationError:
+            # The run names no organization or workspace that could have one.
+            return False
+
+    def _resolve_own_model(self, model: str) -> _DirectModel | None:
+        """How to call ``model`` directly, or None when nothing says how.
+
+        A custom model comes first, whatever it is named: it runs at its own
+        address with its own credentials. Otherwise its name says whose it is, and
+        where it does not, the model catalog says whose saved key to use.
+        """
+        saved = self._saved_custom_model(model)
         if saved is not None:
             return self._custom_model_client(saved)
-        prefix = model.split("/", 1)[0].lower()
-        if (
-            named_provider is not None
-            and prefix not in _OPENAI_COMPATIBLE_PROVIDER_URLS
-        ):
+        provider = self._provider_for_user_model(model)
+        if provider is not None:
+            return _DirectModel(
+                provider,
+                *self._resolve_direct_provider_client_kwargs(provider, model),
+            )
+        if not self.organization_id or not model:
             return None
         return self._catalog_model_client(model)
 
@@ -2932,7 +3554,7 @@ class AgentEvaluator:
         provider = _DIRECT_CLIENT_PROVIDERS.get(catalog_provider)
         if provider is None:
             raise self._own_model_not_supported(model, catalog_provider)
-        if provider not in _OPENAI_COMPATIBLE_PROVIDER_URLS:
+        if provider not in (*_OPENAI_COMPATIBLE_PROVIDER_URLS, "azure"):
             name, client_kwargs = self._resolve_direct_provider_client_kwargs(
                 provider, catalog_name
             )
@@ -3027,6 +3649,29 @@ class AgentEvaluator:
         # prompt — the excess is truncated with a "..." marker.
         _FINALIZE_MAX_CHARS = _MAX_CONTEXT_CHARS
 
+        v2 = self._engine.v2
+        if v2:
+            from ee.evals.llm.agent_evaluator.inputs_v2 import (
+                AbsentVariable,
+                JudgeEnvironment,
+                LongInputs,
+                MediaAsText,
+                absent_field,
+                absent_input,
+                in_words,
+                input_text,
+                new_mark,
+                printer,
+                prompt_parts,
+                template_names,
+                template_value,
+            )
+            from model_hub.utils.eval_input_validation import was_given
+
+            hide_media = self._hide_media or MediaAsText()
+        # v2: every text a placeholder was replaced with, to find the long ones.
+        substituted: list[str] = []
+
         def _finalize(value):
             if isinstance(value, (dict, list)):
                 try:
@@ -3049,6 +3694,28 @@ class AgentEvaluator:
         data_display = {}
         missing_optional = []
         for key in required_keys:
+            if v2:
+                value: Any = kwargs.get(key)
+                given = was_given(kwargs, key)
+                placeholder = (
+                    None if self.read_inputs_as_text else _media_placeholder(value)
+                )
+                # Whole, whatever its length: the first-message rule decides
+                # what gives way, and leaves a handle to the rest.
+                if placeholder is not None:
+                    template_context[key] = data_display[key] = placeholder
+                    continue
+                template_context[key] = template_value(
+                    value, name=key, given=given, optional=key in optional_set
+                )
+                if is_printed_only(key):
+                    # Such a name can only be printed, and not by Jinja.
+                    template_context[key] = in_words(template_context[key])
+                absent = absent_input(value, given=given)
+                data_display[key] = (
+                    hide_media(input_text(value)) if absent is None else absent
+                )
+                continue
             if key in kwargs and kwargs[key] not in (None, "", [], {}):
                 value = kwargs[key]
                 placeholder = (
@@ -3082,7 +3749,7 @@ class AgentEvaluator:
 
         # Also build a data section with all variable values clearly labeled
         # This ensures the LLM always knows what values were provided
-        if data_display:
+        if data_display and not v2:
             data_section = "\n\n--- Input Data ---\n"
             for k, v in data_display.items():
                 val_str = str(v)
@@ -3101,7 +3768,15 @@ class AgentEvaluator:
         # Pre-process: variable names with spaces are not valid Jinja
         # identifiers. Bind their values as render variables so mapped data
         # is never compiled as template text.
-        jinja_env = AgentEvaluator._jinja_env(finalize=_finalize)
+        if v2:
+            mark = new_mark([self.rule_prompt or "", *map(str, data_display.values())])
+            mark_long = LongInputs(data_display, mark)
+            jinja_env = AgentEvaluator._jinja_env(
+                finalize=printer(hide_media, substituted, mark_long),
+                kind=JudgeEnvironment,
+            )
+        else:
+            jinja_env = AgentEvaluator._jinja_env(finalize=_finalize)
         source_prompt = self.rule_prompt or ""
         safe_context = dict(template_context)
         unreadable = False
@@ -3132,6 +3807,9 @@ class AgentEvaluator:
                     value = safe_context.pop(stripped)
                     nest_dotted_value(safe_context, parts, value)
 
+        if v2 and not unreadable:
+            unreadable = not jinja_env.can_read(prompt_to_render)
+
         # Auto-context binding: expose row / span / trace / session to Jinja
         # when referenced. Dotted access (`{{row.field_a}}`) works natively
         # via Jinja's getattr/getitem on the dict. For the bare form
@@ -3150,8 +3828,13 @@ class AgentEvaluator:
         # _render_prompt call. `_evaluate` uses this to skip the legacy
         # row_context auto-append logic so we don't duplicate the data.
         self._rendered_auto_roots = set()
+        inlined_roots: dict[str, str] = {}
 
-        auto_roots = _detect_auto_context_roots(prompt_to_render)
+        auto_roots = self._auto_context_roots(prompt_to_render)
+        # v2: roots that the template also binds itself. Rewriting ``{{row.x}}``
+        # would hit its own ``row`` too, so Jinja alone tells them apart.
+        names = template_names(prompt_to_render, jinja_env) if v2 else None
+        own_names = names.own if names is not None else set()
         bare_pattern_by_root = {
             root: re.compile(r"\{\{\s*" + root + r"\s*\}\}")
             for root in _AUTO_CONTEXT_ROOTS
@@ -3173,6 +3856,9 @@ class AgentEvaluator:
                 # Substitute all dotted and bare references for this root
                 # with "(not provided)" so Jinja doesn't try to resolve them.
                 marker = f"({root} data not provided)"
+                if root in own_names:
+                    safe_context[root] = AbsentVariable(marker, root)
+                    continue
                 prompt_to_render = _dotted_pattern(root).sub(marker, prompt_to_render)
                 prompt_to_render = bare_pattern_by_root[root].sub(
                     marker, prompt_to_render
@@ -3183,6 +3869,26 @@ class AgentEvaluator:
             # the dict under the root name.
             safe_context[root] = data
             self._rendered_auto_roots.add(root)
+            if root in own_names:
+                continue
+
+            if v2:
+                # A field that is empty, or that this row, span or call does not
+                # have, says so instead of showing nothing or its bare name.
+                jinja_env.roots[root] = data
+            if v2 and unreadable:
+                # Jinja does not see this template, so its text is changed.
+                def _shown_field(match, data=data, root=root):
+                    path = re.sub(r"[{}\s]", "", match.group(0))[len(root) + 1 :]
+                    absent = absent_field(data, path)
+                    if absent is None:
+                        return match.group(0)
+                    jinja_env.absent_fields[f"{root}.{path}"] = absent
+                    return absent.shown
+
+                prompt_to_render = _dotted_pattern(root).sub(
+                    _shown_field, prompt_to_render
+                )
 
             # For bare `{{root}}`, bind a size-aware string as render data so
             # rendering doesn't produce a Python repr and dataset/trace text
@@ -3194,15 +3900,17 @@ class AgentEvaluator:
                 # Without ``context_evidence`` the value is inlined as is.
                 inline_data = (
                     {k: v for k, v in data.items() if k != "span_io"}
-                    if isinstance(data, dict) and self.context_evidence
+                    if isinstance(data, dict) and self._reads_context_evidence
                     else data
                 )
                 try:
                     as_json = _json.dumps(inline_data, default=str, ensure_ascii=False)
                 except Exception:
                     as_json = str(inline_data)
+                if v2:
+                    as_json = hide_media(as_json)
                 if len(as_json) <= BARE_INLINE_THRESHOLD:
-                    replacement = as_json
+                    replacement = inlined_roots[root] = as_json
                 else:
                     replacement = (
                         f"[{root} data — {len(as_json):,} chars, too large "
@@ -3240,6 +3948,16 @@ class AgentEvaluator:
                             pass
 
         if unreadable:
+            if v2:
+                safe_context = {
+                    key: mark_long(value, key) if isinstance(value, str) else value
+                    for key, value in (
+                        (key, in_words(value)) for key, value in safe_context.items()
+                    )
+                }
+                bound_values = {
+                    key: mark_long(value, None) for key, value in bound_values.items()
+                }
             rendered = replace_placeholders_literally(
                 prompt_to_render, safe_context, bound_values
             )
@@ -3251,6 +3969,34 @@ class AgentEvaluator:
                 bindings=bound_values,
                 env=jinja_env,
             )
+
+        if v2:
+            # Also what was filled in as plain text, or stands in the criteria.
+            rendered = hide_media(rendered)
+            # Nothing but the loaded value is behind these, so the tool could only
+            # repeat them. A trace or a session leads to spans that are stored, and
+            # so does a span with a shortened value.
+            self._roots_in_message = {
+                root
+                for root, text in inlined_roots.items()
+                if root in ("row", "span", "call")
+                and "[clipped, " not in text
+                and text in rendered
+            }
+            self._read_as_text = (*map(str, data_display.values()), *substituted)
+            # What the criteria do not show is added when the first message is
+            # fitted, so that a value is never sent twice.
+            self._prompt_parts = prompt_parts(
+                template=source_prompt,
+                rendered=rendered,
+                inputs=data_display,
+                substituted=substituted,
+                optional=optional_set,
+                tagged=mark_long.tagged,
+            )
+            self._prompt_parts.mark = mark
+            for name, absent in jinja_env.absent_fields.items():
+                self._prompt_parts.note_absent(name, absent)
 
         # Append the data section with XML-tagged values
         rendered += data_section
@@ -3279,6 +4025,7 @@ class AgentEvaluator:
         tool_scaffolding: str = "",
         hosted_roots: set[str] | None = None,
         kept_media: dict | None = None,
+        examples: list[str] | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -3288,6 +4035,23 @@ class AgentEvaluator:
         """
         # Import here to avoid circular imports
         from ee.agent_runtime import AgentLoop
+
+        v2 = self._engine.v2
+        if v2:
+            from ee.evals.llm.agent_evaluator.inputs_v2 import (
+                MediaAsText,
+                PromptParts,
+                fit_first_message_v2,
+                hold_in,
+                judge_window_tokens,
+                room_in_chars,
+                run_window_tokens,
+            )
+            from ee.evals.llm.agent_evaluator.prompts_v2 import (
+                build_judge_system_prompt,
+                judge_response_format,
+            )
+        client_class = JudgeModelClient if v2 else EvalLLMClient
 
         # Build tool context from stored org/workspace
         tool_context = self._build_tool_context()
@@ -3304,6 +4068,13 @@ class AgentEvaluator:
         if mode == "quick":
             agent = AgentLoop(tool_context, conversation)
             agent.MAX_ITERATIONS = 1
+            if self._engine.name == "omega":
+                # After one call there is no next step to choose, so Omega is never
+                # started. The record, the log and the metrics name what runs. The
+                # profile stays: this run is graded like the others of its group.
+                self._engine = replace(
+                    self._engine, name="python_v2", reason="quick_run"
+                )
         elif mode == "auto":
             agent = AgentLoop(tool_context, conversation)
             agent.MAX_ITERATIONS = 7
@@ -3320,7 +4091,7 @@ class AgentEvaluator:
         own_rates: dict[str, Any] = {}
         # Override the default LLM when inputs require a more capable model.
         if llm_override:
-            agent.llm_client = EvalLLMClient(**llm_override)
+            agent.llm_client = client_class(**llm_override)
         else:
             # Wrap the default client too so the non-override eval path
             # also gets per-iteration context management. The default
@@ -3337,15 +4108,7 @@ class AgentEvaluator:
                 # saved provider credentials, else the server-wide key. A
                 # custom model runs with the credentials saved with it.
                 raw_model = str(self._effective_model or self._model or "")
-                derived = self._provider_for_user_model(raw_model)
-                own_model = self._resolve_own_model(raw_model, derived)
-                if own_model is None and derived is not None:
-                    own_model = _DirectModel(
-                        derived,
-                        *self._resolve_direct_provider_client_kwargs(
-                            derived, raw_model
-                        ),
-                    )
+                own_model = self._resolve_own_model(raw_model)
                 if own_model is not None:
                     _provider = own_model.provider
                     _model = own_model.model
@@ -3366,7 +4129,7 @@ class AgentEvaluator:
                         model=_model,
                         eval_id=self._current_eval_id,
                     )
-            agent.llm_client = EvalLLMClient(
+            agent.llm_client = client_class(
                 provider=_provider,
                 model=_model,
                 max_tokens=self._model_params.get("max_tokens", _default.max_tokens),
@@ -3382,25 +4145,41 @@ class AgentEvaluator:
             )
 
         self.ran_on_model = agent.llm_client.model
+        if self._engine.v2 and _reads_without_end(self.ran_on_model):
+            agent.MAX_ITERATIONS = min(agent.MAX_ITERATIONS, _ITS_STEPS)
+
+        if (
+            self._model
+            and not self._is_turing
+            and (llm_override or agent.llm_client.use_managed_gateway)
+            and agent.llm_client.model != self._model
+        ):
+            # The configured model did not judge this: say so.
+            self._note_gap("model_substituted")
 
         # Tell the wrapper client what the per-turn iteration budget is.
         # The client uses this to inject soft hints at 70% / 90% so the
         # agent consolidates before hitting the cap. Eval-only — Falcon
         # AI chat uses ``FalconLLMClient`` and never sees these hints.
-        agent.llm_client.max_iterations = agent.MAX_ITERATIONS
+        # A v2 run asks for the final answer itself, so its client gives none.
+        hinted = cast("EvalLLMClient", agent.llm_client)
+        if not v2:
+            hinted.max_iterations = agent.MAX_ITERATIONS
         agent.llm_client.retry_budget = 1
 
         # Also tell the wrapper what output shape the agent must
         # produce, so the 90% hardstop hint mentions ONLY that shape
         # (no "Pass/Fail or score or choice" spam — the agent sees
         # exactly the format the eval template requested).
-        agent.llm_client.output_type = self._output_type
-        agent.llm_client.output_choices = self._choices
-        agent.llm_client.output_multi_choice = self._multi_choice
+        if not v2:
+            hinted.output_type = self._output_type
+            hinted.output_choices = self._choices
+            hinted.output_multi_choice = self._multi_choice
 
         # Enforce structured JSON output via json_schema so the Turing
         # model returns a parseable verdict directly.
-        agent.llm_client.response_format = response_format_schema(
+        response_format = judge_response_format if v2 else response_format_schema
+        agent.llm_client.response_format = response_format(
             self._output_type,
             self._choices,
             multi_choice=self._multi_choice,
@@ -3428,11 +4207,17 @@ class AgentEvaluator:
             if bound_kb_tool is not None:
                 eval_tools.append(bound_kb_tool)
             self._effective_kb_ids = effective_kb_ids
+            if set(kb_ids) - set(effective_kb_ids):
+                self._note_gap("knowledge_base_not_attached")
         else:
             self._effective_kb_ids = []
 
         if tools_allowed and include_trace_explorer:
-            trace_tool = tool_registry.get("explore_trace")
+            trace_tool = (
+                self._build_judge_trace_tool()
+                if v2
+                else tool_registry.get("explore_trace")
+            )
             if trace_tool:
                 eval_tools.append(trace_tool)
 
@@ -3440,6 +4225,9 @@ class AgentEvaluator:
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
         # Connectors load only for a fully resolved caller scope: the same org,
         # active member, and accessible workspace carried by `tool_context`.
+        connector_tools = len(eval_tools)
+        connector_ids: list[str] = []
+        connectors_loaded = False
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
             scope_resolved = (
@@ -3489,6 +4277,7 @@ class AgentEvaluator:
                         ):
                             eval_tools.append(mcp_tool)
                             offered_ids |= candidate_ids
+                    connectors_loaded = requested_ids <= offered_ids
                     if requested_ids - offered_ids:
                         logger.warning(
                             "agent_eval_connectors_not_available",
@@ -3505,6 +4294,10 @@ class AgentEvaluator:
                     has_organization=tool_context.organization is not None,
                     has_workspace=tool_context.workspace is not None,
                 )
+
+        has_connectors = len(eval_tools) > connector_tools
+        if connector_ids and not connectors_loaded:
+            self._note_gap("connectors_not_loaded")
 
         logger.info(
             "agent_eval_tools_configured",
@@ -3542,6 +4335,7 @@ class AgentEvaluator:
                 strict_audio=True,
                 kept_media=kept_media,
                 organization_id=self.organization_id,
+                names=getattr(self, "_file_names", None),
             )
         )
         # Kept separate from file_images so GT lands before the case prompt.
@@ -3552,14 +4346,55 @@ class AgentEvaluator:
         # Examples give way before the client's Layer 1 would cut the input;
         # an input over the cap on its own is refused before any model call.
         # The recovery below re-sends exactly this.
-        fitted = fit_first_message(
-            prompt=eval_prompt,
-            few_shot_text=few_shot_text,
-            few_shot_count=few_shot_count,
-            row_data=row_data,
-            ground_truth_blocks=gt_blocks,
-            media_blocks=file_images,
-        )
+        toolkit = None
+        fitted: FirstMessage | FirstMessageV2
+        moved: list[str] = []
+        window_tokens = 0
+        if v2:
+            from ee.falcon_ai.toolkit import judge_toolkit
+
+            window_tokens = judge_window_tokens((llm_override or {}).get("model"))
+            toolkit = judge_toolkit(tools=eval_tools)
+            parts = self._prompt_parts or PromptParts(text=eval_prompt)
+            hide_media = self._hide_media or MediaAsText()
+            context_text = hide_media(eval_prompt[len(parts.text) :])
+            self._read_as_text += (context_text, row_data or "")
+            # A picture of an example is no evidence that this judge goes without.
+            hide_in_examples = MediaAsText()
+            fitted = fit_first_message_v2(
+                parts,
+                window_tokens=window_tokens,
+                hold=hold_in(toolkit, self._loaded_inputs) if tools_allowed else None,
+                # Everything _evaluate added after the filled-in criteria.
+                context_text=context_text,
+                examples=[hide_in_examples(example) for example in examples or ()],
+                row_data=row_data,
+                ground_truth_blocks=[
+                    {**block, "text": hide_in_examples(block["text"])}
+                    if isinstance(block, dict) and isinstance(block.get("text"), str)
+                    else block
+                    for block in gt_blocks
+                ],
+                media_blocks=file_images,
+            )
+            if self._gaps is not None:
+                self._gaps.add_inputs(empty=parts.empty, missing=parts.missing)
+            moved = fitted.moved
+            if moved:
+                self._note_gap("inputs_moved_to_handles", moved)
+            if fitted.shortened:
+                self._note_gap("inputs_shortened", fitted.shortened)
+            if fitted.examples_dropped:
+                self._note_gap("examples_dropped", fitted.examples_dropped)
+        else:
+            fitted = fit_first_message(
+                prompt=eval_prompt,
+                few_shot_text=few_shot_text,
+                few_shot_count=few_shot_count,
+                row_data=row_data,
+                ground_truth_blocks=gt_blocks,
+                media_blocks=file_images,
+            )
         if fitted.refused:
             # Logged here with its code: the evaluation boundary re-raises a
             # configuration error before its GradingError handler would log.
@@ -3571,6 +4406,11 @@ class AgentEvaluator:
                 **(fitted.examples_dropped or {}),
             )
             raise InputTooLargeNotSent(
+                max_chars=(
+                    room_in_chars(window_tokens, file_images, handles=tools_allowed)
+                    if v2
+                    else PER_MESSAGE_CHARS_CAP
+                ),
                 prompt_chars=len(fitted.prompt),
                 feedback_dropped=fitted.feedback_dropped,
                 ground_truth_dropped=fitted.ground_truth_dropped,
@@ -3588,19 +4428,38 @@ class AgentEvaluator:
         # Build system prompt for evaluation
         summary_type = self.summary_config.get("type", "concise")
         summary_custom = self.summary_config.get("custom", "")
-        system_prompt = _build_eval_system_prompt(
-            output_type=self._output_type,
-            choices=self._choices,
-            summary_type=summary_type,
-            summary_custom=summary_custom,
-            check_internet=self.check_internet,
-            knowledge_base_ids=(
-                getattr(self, "_effective_kb_ids", []) if tools_allowed else []
-            ),
-            multi_choice=self._multi_choice,
-            # From the fitted message: examples that gave way are not announced.
-            has_ground_truth=bool(gt_blocks),
-        )
+        if v2:
+            # Nothing to read means no tools at all: then one call is enough.
+            has_tools = bool(eval_tools or moved)
+            system_prompt = build_judge_system_prompt(
+                output_type=self._output_type,
+                choices=self._choices,
+                multi_choice=self._multi_choice,
+                summary_instruction=_summary_instruction(summary_type, summary_custom),
+                tools=has_tools,
+                web_search=any(
+                    getattr(tool, "name", "") == "web_search" for tool in eval_tools
+                ),
+                knowledge_base_ids=getattr(self, "_effective_kb_ids", []),
+                connectors=has_connectors,
+                ground_truth_instruction=(
+                    GT_CALIBRATION_INSTRUCTION if gt_blocks else ""
+                ),
+            )
+        else:
+            system_prompt = _build_eval_system_prompt(
+                output_type=self._output_type,
+                choices=self._choices,
+                summary_type=summary_type,
+                summary_custom=summary_custom,
+                check_internet=self.check_internet,
+                knowledge_base_ids=(
+                    getattr(self, "_effective_kb_ids", []) if tools_allowed else []
+                ),
+                multi_choice=self._multi_choice,
+                # From the fitted message: examples that gave way are not announced.
+                has_ground_truth=bool(gt_blocks),
+            )
 
         # Append tool-and-data scaffolding (Context Reference + How to Use
         # the `explore_trace` Tool + traversal recipes) to the system prompt
@@ -3633,6 +4492,15 @@ class AgentEvaluator:
                 )
             )
 
+        if v2:
+            self._prepare_v2_run(
+                agent,
+                toolkit if has_tools else None,
+                window_tokens=run_window_tokens(
+                    window_tokens, file_images, handles=tools_allowed
+                ),
+            )
+
         async def run_async():
             agent_result = await agent.run(
                 user_message=eval_prompt,
@@ -3651,6 +4519,13 @@ class AgentEvaluator:
             # turn, and an earlier turn can hold an interim verdict that the
             # final answer does not repeat.
             agent_result["content"] = agent.final_turn_content
+            agent_result["_refused"] = getattr(
+                agent.llm_client, "reply_was_refused", False
+            )
+            if v2:
+                # The run asked for the final answer, checked it and had it
+                # repaired over the evidence itself. Nothing is asked again here.
+                return agent_result
 
             # Deterministic-failure check: did the L4 budget cascade
             # flag this run as oversized? Two sub-cases:
@@ -3803,6 +4678,9 @@ class AgentEvaluator:
                             if choice.get("finish_reason"):
                                 agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
+                agent_result["_refused"] = getattr(
+                    agent.llm_client, "reply_was_refused", False
+                )
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens
 
@@ -3813,9 +4691,34 @@ class AgentEvaluator:
             # Cancelling the async task closes in-flight streams/backoff
             # before returning. A Future timeout alone cannot stop a thread
             # and used to discard successful (billable) recovery results.
-            return await asyncio.wait_for(
-                run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
-            )
+            try:
+                return await asyncio.wait_for(
+                    run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
+                )
+            except Exception as exc:
+                check = self._answer_check
+                usable = check and check.unrepaired
+                if check and (agent.run_info or {}).get("second_look_open"):
+                    # The judge doubted its verdict, and what should decide has failed.
+                    usable = usable or check.right
+                if not usable:
+                    raise
+                # Time ran out, or something else failed, while a usable verdict was
+                # being corrected or tested. That does not cost the verdict.
+                logger.warning(
+                    "agent_eval_usable_verdict_kept",
+                    eval_id=self._current_eval_id,
+                    error_code=getattr(exc, "code", None),
+                    error_type=type(exc).__name__,
+                )
+                return {
+                    "content": usable,
+                    "tool_calls": agent.partial_tool_calls,
+                    "mode": agent.mode,
+                    "input_tokens": agent.total_input_tokens,
+                    "output_tokens": agent.total_output_tokens,
+                    "finish_reason": None,
+                }
 
         from ee.falcon_ai.llm_client import (
             RETRYABLE_MANAGED_CODES,
@@ -3836,7 +4739,7 @@ class AgentEvaluator:
         except ManagedServiceError as exc:
             # A rate limit is not an outage: say so, and when it lifts.
             if exc.code == "RATE_LIMITED":
-                raise GradingError(
+                raise NoResultGradingError(
                     "rate_limited",
                     managed_error_code=exc.code,
                     retry_after_seconds=exc.retry_after,
@@ -3851,7 +4754,7 @@ class AgentEvaluator:
             raise GradingError(code, managed_error_code=exc.code) from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
-                raise GradingError(
+                raise NoResultGradingError(
                     "rate_limited",
                     retry_after_seconds=parse_retry_after(
                         exc.response.headers.get("Retry-After")
@@ -3874,8 +4777,14 @@ class AgentEvaluator:
                 str(exc), status_code=exc.status_code
             ) from exc
         except Exception as exc:
+            told = _aws_error(exc)
+            if told is not None:
+                raise told from exc
             raise GradingError("upstream_error") from exc
         finally:
+            self._run_info = getattr(agent, "run_info", None)
+            if v2:
+                self._tool_log = list(getattr(agent, "partial_tool_calls", None) or [])
             # Include usage from the investigation and the finalization call,
             # even when the run fails. Gateway cost accumulates on the client.
             self.token_usage.update(
@@ -3963,6 +4872,64 @@ class AgentEvaluator:
         )
 
         return result
+
+    def _prepare_v2_run(self, agent, toolkit, *, window_tokens: int) -> None:
+        """Tell the loop which engine runs this judge and by which limits."""
+        from ee.evals.llm.agent_evaluator.answer_check import (
+            JudgeAnswerCheck,
+            quotes_from,
+        )
+        from ee.evals.llm.agent_evaluator.engine_record import only_listed
+        from ee.evals.llm.agent_evaluator.prompts_v2 import judge_notes
+
+        if toolkit is not None and self._spans_behind_the_tool():
+            agent.only_listed = only_listed
+        read = self._read_as_text
+        self._quoted = quotes_from(lambda: [*read, *agent.llm_client.results_read])
+        agent.engine_choice = self._engine
+        agent.run_kind = "judge"
+        agent.toolkit = toolkit
+        self._answer_check = agent.answer_check = JudgeAnswerCheck(
+            self._read_verdict,
+            output_type=self._output_type,
+            choices=self._choices,
+            multi_choice=self._multi_choice,
+            quoted=self._quoted,
+        )
+        agent.note_texts = judge_notes(
+            self._output_type, self._choices, self._multi_choice
+        )
+        agent.window_tokens = window_tokens
+        if "max_tokens" in self._model_params:
+            # Its author may allow a reply half of the window. Held back in full, that
+            # would leave no room for evidence next to a long question.
+            agent.output_reserve = min(agent.llm_client.max_tokens, window_tokens // 4)
+        agent.result_view_chars = JUDGE_RESULT_VIEW_CHARS
+        agent.max_input_tokens = JUDGE_MAX_INPUT_TOKENS
+        agent.deadline_at = time.monotonic() + AGENT_RUN_TIMEOUT_SECONDS
+
+    def _build_judge_trace_tool(self):
+        """The explorer of a v2 judge: whole values, of what this run judges.
+
+        A run without a user (every eval task) has no access of its own to stored
+        spans. Its runner names the evaluated project, and the tool reads that one,
+        if it is one of the organization this run was made for.
+        """
+        from ai_tools.tools.web.trace_explorer import (
+            JudgeTraceExplorerTool,
+            current_judged_project,
+        )
+
+        project = current_judged_project()
+        if project is not None and str(project.organization.id) != str(
+            self.organization_id
+        ):
+            project = None
+        return JudgeTraceExplorerTool(
+            eval_id=self._current_eval_id,
+            project=project,
+            hide_media=self._hide_media,
+        )
 
     @staticmethod
     def build_kb_binding(caller, kb_ids: list[str]) -> dict | None:
@@ -4127,11 +5094,16 @@ class AgentEvaluator:
         content = agent_result.get("content", "")
 
         # Try to extract JSON from the agent's response
-        parsed = self._extract_eval_json(content)
+        parsed = self._read_verdict(content)
 
         if not parsed:
-            raise GradingError(
-                "invalid_output" if content else "empty_output",
+            why = _why_no_result(
+                "refusal"
+                if agent_result.get("_refused") is True
+                else agent_result.get("finish_reason")
+            )
+            raise (NoResultGradingError if why else GradingError)(
+                why or ("invalid_output" if content else "empty_output"),
                 content_length=len(content or ""),
                 finish_reason=agent_result.get("finish_reason"),
                 initial_content_length=agent_result.get("_initial_content_length"),
@@ -4140,29 +5112,25 @@ class AgentEvaluator:
 
         result_value = parsed["result"]
         explanation = parsed.get("explanation", "")
+        if self._engine.v2 and not isinstance(explanation, str):
+            # An object, or a list of reasons, is as good as a text.
+            from ee.evals.llm.agent_evaluator.inputs_v2 import input_text
 
+            explanation = "" if explanation is None else input_text(explanation)
+
+        try:
+            refuse_unusable_verdict(
+                result_value,
+                output_type=self._output_type,
+                choices=self._choices,
+                multi_choice=self._multi_choice,
+            )
+        except UnusableVerdictError:
+            if self._output_type == "choices" and result_value == []:
+                raise NoResultGradingError("no_label_fits") from None
+            raise GradingError("invalid_output") from None
         if self._output_type in ("score", "numeric"):
-            try:
-                if not math.isfinite(float(result_value)):
-                    raise ValueError("non-finite score")
-            except (ValueError, TypeError):
-                raise GradingError("invalid_output") from None
             result_value = clamp_unit_score(result_value)
-        elif self._output_type == "choices" and self._choices:
-            if not is_valid_choices_result(
-                result_value, self._choices, multi_choice=self._multi_choice
-            ):
-                raise GradingError("invalid_output")
-        elif self._output_type in ("Pass/Fail", "choices"):
-            # "choices" without any choices is prompted as Pass/Fail.
-            if str(result_value).lower() not in ("pass", "fail"):
-                raise GradingError("invalid_output")
-        elif self._output_type == "reason":
-            # A reason-only eval records the explanation and has no verdict.
-            pass
-        else:
-            # An unrecognised type must not pass unvalidated.
-            raise GradingError("invalid_output")
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -4185,6 +5153,14 @@ class AgentEvaluator:
                 ),
             },
         }
+        if self._engine.v2:
+            from ee.evals.llm.agent_evaluator.answer_check import read_final_verdict
+
+            if score_outside_range(parsed["result"], self._output_type):
+                self._note_gap("score_clamped")
+            if read_final_verdict(content, self._quoted) is None:
+                self._note_gap("verdict_not_repaired")
+            _metadata["agent_metadata"].update(self._engine_record())
         # Present only when examples gave way to fit the first message,
         # so a verdict reached without them is visible.
         if getattr(self, "_examples_dropped", None):
@@ -4257,6 +5233,20 @@ class AgentEvaluator:
         )
 
         return eval_result
+
+    def _read_verdict(self, content: str) -> dict | None:
+        """The verdict in a judge's reply. The check during a v2 run and the stored
+        result both read it here, so that they cannot disagree."""
+        if self._engine.v2:
+            from ee.evals.llm.agent_evaluator.answer_check import (
+                read_final_verdict,
+                read_verdict_in_other_form,
+            )
+
+            return read_final_verdict(
+                content, self._quoted
+            ) or read_verdict_in_other_form(content, self._quoted)
+        return self._extract_eval_json(content)
 
     def _extract_eval_json(self, content: str) -> dict | None:
         """Extract the evaluation JSON from the agent's response."""

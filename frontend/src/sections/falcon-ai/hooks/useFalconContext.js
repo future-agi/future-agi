@@ -85,9 +85,102 @@ function extractEntityId(pathname, prefix) {
   return segment || null;
 }
 
-export function useFalconContext() {
-  const { pathname } = useLocation();
+function parseParam(params, key) {
+  try {
+    return JSON.parse(params.get(key));
+  } catch {
+    return null;
+  }
+}
 
+const isoTime = (value) => {
+  const date = new Date(typeof value === "string" ? value : NaN);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
+
+/**
+ * What the page shows, read from its address: the open project, trace, span or
+ * session, the tab, the filters and the time range. Falcon's server checks
+ * every value again, because anybody can send a link.
+ */
+export function readFalconView(pathname, search) {
+  const params = new URLSearchParams(search);
+  const view = {};
+
+  const [, area, projectId, kind, itemId] = pathname.split("/").filter(Boolean);
+  if (area === "observe" && projectId) {
+    view.project_id = projectId;
+    if (kind === "trace" && itemId) view.trace_id = itemId;
+    if (kind === "session" && itemId) view.session_id = itemId;
+  }
+  const drawer =
+    parseParam(params, "spanDetailDrawerOpen") ??
+    parseParam(params, "traceDetailDrawerOpen");
+  if (drawer?.traceId) view.trace_id = drawer.traceId;
+  if (drawer?.spanId) view.span_id = drawer.spanId;
+  if (drawer?.projectId && !view.project_id) view.project_id = drawer.projectId;
+
+  // A saved view keeps its own ID in `tab`; the list it shows is `selectedTab`.
+  const tab = params.get("tab");
+  const shown =
+    !tab || tab.startsWith("view-") ? params.get("selectedTab") : tab;
+  if (shown) view.tab = shown;
+
+  let list = "primaryTrace";
+  if (shown === "spans" || params.get("selectedTab") === "spans") {
+    list = "primarySpan";
+  } else if (shown === "sessions" || pathname.endsWith("/sessions")) {
+    list = "session";
+  } else if (shown === "users" || pathname.endsWith("/users")) {
+    list = "user";
+  }
+  const filters = [`${list}Filter`, "observeLinkFilter"]
+    .flatMap((key) => parseParam(params, key) ?? [])
+    .filter((filter) => filter?.column_id)
+    .slice(0, 20)
+    .map(({ column_id: column, filter_config: config }) => ({
+      column,
+      operator: config?.filter_op,
+      value: config?.filter_value,
+    }));
+  if (filters.length) view.filters = filters;
+
+  const [start, end] = [
+    parseParam(params, `${list}DateFilter`)?.dateFilter ?? [],
+  ]
+    .flat()
+    .map(isoTime);
+  if (start && end) view.time_range = { start, end };
+
+  return Object.keys(view).length ? view : undefined;
+}
+
+/**
+ * Adds `view` to a page context. It is read when a message is sent, not when the
+ * page renders: the trace drawer writes the address without telling the router.
+ */
+function withView(context, pathname, search) {
+  return Object.defineProperty(context, "view", {
+    enumerable: true,
+    get: () =>
+      readFalconView(
+        pathname,
+        window.location.pathname === pathname ? window.location.search : search,
+      ),
+  });
+}
+
+export function useFalconContext() {
+  const { pathname, search } = useLocation();
+  const context = usePageContext(pathname);
+
+  return useMemo(
+    () => withView({ ...context }, pathname, search),
+    [context, pathname, search],
+  );
+}
+
+function usePageContext(pathname) {
   return useMemo(() => {
     for (const mapping of PAGE_CONTEXT_MAP) {
       if (mapping.pattern) {

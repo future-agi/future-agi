@@ -1,10 +1,12 @@
 import PropTypes from "prop-types";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 import {
   fetchConversations,
   getConversation,
   checkStreamStatus,
+  deleteConversation,
+  renameConversation,
 } from "../hooks/useFalconAPI";
 import useFalconStore from "../store/useFalconStore";
 import ChatListPanel from "../components/ChatListPanel";
@@ -184,6 +186,34 @@ describe("ChatListPanel stream status does not wait for the history", () => {
   });
 });
 
+// Opened from the list, a chat whose reply was still being written stayed empty
+// and locked for ever: nobody asked the server for the reply, nor for its end.
+describe("ChatListPanel follows a running reply", () => {
+  const openWith = async (streamStatus) => {
+    const onResume = vi.fn();
+    vi.mocked(checkStreamStatus).mockResolvedValue({
+      result: { stream_status: streamStatus },
+    });
+    render(<ChatListPanel onResume={onResume} />);
+    fireEvent.click(await screen.findByText(CONV.title));
+    await waitFor(() =>
+      expect(useFalconStore.getState().messages).toHaveLength(2),
+    );
+    return onResume;
+  };
+
+  it("asks the server for it", async () => {
+    const onResume = await openWith("running");
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onResume).toHaveBeenCalledWith(CONV.id);
+  });
+
+  it("asks for nothing in an idle chat", async () => {
+    const onResume = await openWith("done");
+    expect(onResume).not.toHaveBeenCalled();
+  });
+});
+
 describe("ChatListPanel density", () => {
   it("lists chats in compact 28px rows", async () => {
     render(<ChatListPanel />);
@@ -199,5 +229,77 @@ describe("ChatListPanel density", () => {
     expect(getComputedStyle(search.closest(".MuiInputBase-root")).height).toBe(
       "28px",
     );
+  });
+});
+
+describe("ChatListPanel rename and delete", () => {
+  const choose = async (item) => {
+    render(<ChatListPanel />);
+    const row = (await screen.findByText(CONV.title)).parentElement;
+    fireEvent.click(row.querySelector("button"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+    return screen.findByRole("dialog");
+  };
+
+  beforeEach(() => {
+    vi.mocked(deleteConversation).mockReset().mockResolvedValue({});
+    vi.mocked(renameConversation).mockReset().mockResolvedValue({});
+    vi.stubGlobal("prompt", vi.fn());
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks before it deletes a chat", async () => {
+    // The list is read again shortly after it is shown: then without the chat.
+    vi.mocked(deleteConversation).mockImplementation(async () => {
+      vi.mocked(fetchConversations).mockResolvedValue({ results: [] });
+      return {};
+    });
+    const dialog = await choose("Delete");
+    expect(dialog).toHaveTextContent(CONV.title);
+    expect(deleteConversation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(deleteConversation).toHaveBeenCalledWith(CONV.id);
+    expect(screen.queryByText(CONV.title)).not.toBeInTheDocument();
+  });
+
+  it("keeps the chat after Cancel", async () => {
+    await choose("Delete");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(deleteConversation).not.toHaveBeenCalled();
+    expect(screen.getByText(CONV.title)).toBeInTheDocument();
+  });
+
+  it("renames in the app's own dialog, not in the browser's", async () => {
+    await choose("Rename");
+    expect(window.prompt).not.toHaveBeenCalled();
+    const name = screen.getByLabelText("Name");
+    expect(name).toHaveValue(CONV.title);
+    fireEvent.change(name, { target: { value: "  Refund questions " } });
+    fireEvent.keyDown(name, { key: "Enter" });
+
+    expect(await screen.findByText("Refund questions")).toBeInTheDocument();
+    expect(renameConversation).toHaveBeenCalledWith(
+      CONV.id,
+      "Refund questions",
+    );
+  });
+
+  it("keeps the new name in the dialog when it could not be saved", async () => {
+    vi.mocked(renameConversation).mockRejectedValue(new Error("offline"));
+    await choose("Rename");
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Refunds" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(renameConversation).toHaveBeenCalled());
+    expect(screen.getByLabelText("Name")).toHaveValue("Refunds");
+    expect(screen.getByText(CONV.title)).toBeInTheDocument();
   });
 });

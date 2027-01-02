@@ -45,8 +45,8 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         error = kwargs.get("_audio_metrics_error")
-        if error:
-            return {"score": 0.0, "reason": f"Audio metrics unavailable: {error}"}
+        if error or "_audio_average_pitch_hz" not in kwargs or "_audio_estimated_snr_db" not in kwargs:
+            return {"status": "error", "error_code": "audio_unreadable"}
 
         pitch = kwargs.get("_audio_average_pitch_hz")
         snr = kwargs.get("_audio_estimated_snr_db")

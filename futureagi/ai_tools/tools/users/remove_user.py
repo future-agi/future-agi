@@ -3,9 +3,10 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import ForOrganizationAdmins
 
 
 class RemoveUserInput(PydanticBaseModel):
@@ -15,7 +16,7 @@ class RemoveUserInput(PydanticBaseModel):
 
 
 @register_tool
-class RemoveUserTool(BaseTool):
+class RemoveUserTool(ForOrganizationAdmins):
     name = "remove_user"
     description = (
         "Removes a user from the organization: their organization and workspace "
@@ -25,6 +26,10 @@ class RemoveUserTool(BaseTool):
     )
     category = "users"
     input_model = RemoveUserInput
+    refused_to_others = (
+        "You do not have permission to remove users. "
+        "Only Owner or Admin roles can remove users."
+    )
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
@@ -42,36 +47,26 @@ class RemoveUserTool(BaseTool):
             lock_member_role_rows,
             locked_org_level,
         )
-        from accounts.services.organization_access import (
-            can_manage_member,
-            is_organization_admin,
-        )
+        from accounts.services.organization_access import can_manage_member
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
             revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
+            ids_in_another_organization,
             org_member_user_ids,
-            refuse_support_session,
         )
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
         from tfc.utils.audit import log_audit
 
-        refused = refuse_support_session(context)
+        refused = self.refusal_to(context)
         if refused is not None:
             return refused
 
         org = context.organization
         actor = context.user
-
-        if not is_organization_admin(actor, org):
-            return ToolResult.error(
-                "You do not have permission to remove users. "
-                "Only Owner or Admin roles can remove users.",
-                error_code="PERMISSION_DENIED",
-            )
 
         # Prevent self-removal
         if params.user_id == actor.id:
@@ -167,11 +162,8 @@ class RemoveUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=removed_ws_ids
                     )
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists() or (
-                    target_user.organization_id is not None
-                    and target_user.organization_id != org.id
+                has_other_orgs = bool(
+                    ids_in_another_organization(self.name, [target_user], org)
                 )
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.

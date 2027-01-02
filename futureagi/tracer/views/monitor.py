@@ -836,6 +836,7 @@ class UserAlertMonitorView(
 
             for monitor_obj, monitor_dict in zip(monitor_objs, monitors, strict=False):
                 trend_data = trends_by_id.get(monitor_obj.id, [])
+                project_id = monitor_obj.project_id
                 result = {
                     "id": monitor_dict["id"],
                     "name": monitor_dict["name"],
@@ -849,6 +850,11 @@ class UserAlertMonitorView(
                     "is_mute": monitor_obj.is_mute,
                     "threshold_type": monitor_dict["threshold_type"],
                     "threshold_rule": monitor_dict["threshold_rule"],
+                    "threshold_operator": monitor_obj.threshold_operator,
+                    "critical_threshold_value": monitor_obj.critical_threshold_value,
+                    "warning_threshold_value": monitor_obj.warning_threshold_value,
+                    "project_id": project_id if project_id in shown_projects else None,
+                    "project_name": shown_projects.get(project_id),
                     "trends": trend_data,
                 }
                 table_data.append(result)

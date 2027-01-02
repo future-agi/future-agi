@@ -564,17 +564,24 @@ const norm = (s) =>
     .toLowerCase()
     .trim();
 
+const termOf = (query) =>
+  norm(query)
+    .replace(/^what (does|is|are)\s+/, "")
+    .replace(/\s+mean\??$/, "")
+    .replace(/\?$/, "")
+    .trim();
+
+/** Whether the query is a term's own name or a part of it, not a question about more. */
+export const namesTerm = (query, { label, aliases = [] }) =>
+  [label, ...aliases].some((name) => norm(name).includes(termOf(query)));
+
 /**
  * Entries matching a query on key, label, aliases or text, best first
  * (label/alias hits before text hits). Empty query → every entry.
  * @returns {{key: string, entry: GlossaryEntry}[]}
  */
 export function searchGlossary(query) {
-  const q = norm(query)
-    .replace(/^what (does|is|are)\s+/, "")
-    .replace(/\s+mean\??$/, "")
-    .replace(/\?$/, "")
-    .trim();
+  const q = termOf(query);
   const all = GLOSSARY_KEYS.filter((key) => !GLOSSARY[key].absent).map(
     (key) => ({ key, entry: GLOSSARY[key] }),
   );

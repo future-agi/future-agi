@@ -1794,6 +1794,11 @@ function ConnectorDetailPanel({
       </Box>
 
       {/* Error banner */}
+      {connector.discovery_warning && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {connector.discovery_warning}
+        </Alert>
+      )}
       {lastError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {lastError}
@@ -2047,6 +2052,7 @@ ConnectorDetailPanel.propTypes = {
     is_active: PropTypes.bool,
     is_custom: PropTypes.bool,
     last_error: PropTypes.string,
+    discovery_warning: PropTypes.string,
     auth_type: PropTypes.string,
     oauth_client_id: PropTypes.string,
     oauthClientId: PropTypes.string,

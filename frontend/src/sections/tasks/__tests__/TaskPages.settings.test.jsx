@@ -394,6 +394,30 @@ describe("the Details tab", () => {
     expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("20");
   });
 
+  it("keeps an amount being typed when Falcon changes the task", async () => {
+    const page = (client = new QueryClient()) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route
+              path="/dashboard/tasks/:taskId"
+              element={<TaskDetailPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    show(savedTask());
+    const view = render(page());
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Weekly spend limit"), "20");
+
+    show(savedTask({ run_condition: SETTINGS.run_condition }));
+    view.rerender(page());
+    expect(await screen.findByLabelText("Value")).toHaveValue("0.8");
+    expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("20");
+  });
+
   it("says why a task was paused by its limit", async () => {
     show(
       savedTask({

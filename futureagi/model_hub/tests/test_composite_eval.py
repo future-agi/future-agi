@@ -1421,3 +1421,56 @@ class TestCompositeChildAxis:
         )
         assert resp.status_code == 200
         assert resp.data["result"]["composite_child_axis"] == ""
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("skipped", [True, False])
+def test_choice_skip_is_not_a_vote(
+    mocker, organization, workspace, child_eval_1, child_eval_2, skipped
+):
+    from model_hub.models.evals_metric import CompositeEvalChild
+    from model_hub.utils.composite_execution import execute_composite_children_sync
+
+    parent = EvalTemplate.objects.create(
+        name="review",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"output": "score"},
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_function="avg",
+    )
+    links = []
+    for i, child in enumerate([child_eval_1, child_eval_2]):
+        child.config = {"output": "choices"}
+        child.output_type_normalized = "deterministic"
+        child.choice_scores = {"N/A": 1.0, "bad": 0.0}
+        child.choices = list(child.choice_scores)
+        child.save()
+        links.append(
+            CompositeEvalChild.objects.create(parent=parent, child=child, order=i)
+        )
+    mocker.patch(
+        "model_hub.views.utils.evals.run_eval_func",
+        side_effect=[
+            {
+                "output": "N/A",
+                "output_type": "choices",
+                "metadata": '{"status":"skipped"}' if skipped else {},
+            },
+            {"output": "bad", "output_type": "choices"},
+        ],
+    )
+    mocker.patch("model_hub.utils.composite_execution._log_composite_usage")
+    result = execute_composite_children_sync(
+        parent=parent,
+        child_links=links,
+        mapping={"output": "example"},
+        config={},
+        org=organization,
+        workspace=workspace,
+    )
+    assert result.child_results[0].status == ("skipped" if skipped else "completed")
+    assert result.aggregate_score == (0 if skipped else 0.5)
+    assert result.aggregate_pass is (not skipped)

@@ -208,6 +208,51 @@ class TestCompletionCard:
         )
         assert card["action_path"] == "/dashboard/develop/"
 
+    @pytest.mark.parametrize(
+        ("made", "part", "whole_arg", "path"),
+        [
+            (
+                "create_dataset",
+                "create_dataset_column",
+                "dataset_id",
+                "/dashboard/develop/",
+            ),
+            (
+                "create_dashboard",
+                "create_dashboard_widget",
+                "dashboard_pk",
+                "/dashboard/dashboards/",
+            ),
+        ],
+    )
+    def test_the_card_of_a_part_leads_to_its_whole(
+        self, falcon_context, conversation, made, part, whole_arg, path
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        turn = SimpleNamespace(completion_card=None)
+        whole, other = (
+            "b51fe199-2d01-48bf-865c-c84242400340",
+            "0a6d4c2b-8e11-4a53-9d7c-2f1b6a3c5d7e",
+        )
+        # The answer of a part holds ids too, its own first.
+        answer = '{"id": "11111111-2222-4333-8444-555555555555"}'
+
+        def make(name, args, result):
+            call = {"tool_name": name, "args": args}
+            agent._show_what_was_made(turn, call, result)
+            return turn.completion_card
+
+        # A part alone.
+        alone = make(part, {whole_arg: whole}, answer)
+        assert alone["action_path"] == path + whole
+        # The whole with its part after it.
+        card = make(made, {}, f'{{"id": "{whole}"}}')
+        assert card["title"].endswith("created")
+        assert make(part, {whole_arg: whole}, answer) is card
+        assert agent.partial_completion_card is card
+        # A part of something else was made last.
+        assert make(part, {whole_arg: other}, answer)["action_path"] == path + other
+
     def test_unknown_create_action(self, falcon_context, conversation):
         """Unknown create actions should get a generic card."""
         agent = AgentLoop(falcon_context, conversation)

@@ -253,6 +253,34 @@ def sanitize_metadata(metadata: dict[str, str]) -> dict[str, str]:
     return sanitized_metadata
 
 
+# What a query looks a correction up by. These values stand in the text of a query, so
+# they stay cleaned. Everything else of a correction is only ever read.
+_FEEDBACK_TABLE = "feedbacks"
+_FEEDBACK_LOOKUPS = frozenset(
+    {
+        "feedback_id",
+        "feedback_input",
+        "feedback_revision",
+        "input_type",
+        "item_id",
+        "organization_id",
+        "workspace_id",
+    }
+)
+
+
+def _with_texts_as_written(
+    metadata: dict[str, Any], cleaned: dict[str, str]
+) -> dict[str, str]:
+    """``cleaned`` with the texts of a correction as the person wrote them. Without
+    their signs "> 5%" said "5" and "3/4" said "34"."""
+    return cleaned | {
+        sanitize_sql_value(key): str(value)
+        for key, value in metadata.items()
+        if key not in _FEEDBACK_LOOKUPS
+    }
+
+
 def sanitize_keys(keys: list[str]) -> list[str]:
     """
     Sanitize a list of keys.
@@ -583,6 +611,7 @@ class ClickHouseVectorDB:
         replacement insert succeeds.
         """
         new_id = str(uuid.uuid4())
+        as_given = metadata
         metadata = sanitize_metadata(metadata)
         unique_keys = sanitize_keys(unique_keys)
         if exclude_keys:
@@ -611,6 +640,9 @@ class ClickHouseVectorDB:
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()
             logger.info(f"ALTER query took {elapsed_time:.2f} seconds to execute")
+        if table_name == _FEEDBACK_TABLE:
+            # The insert sends its values beside the query and not in it.
+            metadata = _with_texts_as_written(as_given, metadata)
         # Flatten metadata into two arrays
         metadata_keys = list(metadata.keys())
         metadata_values = list(metadata.values())

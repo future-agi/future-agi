@@ -83,6 +83,10 @@ def outside_the_protocol(request):
     return json_answer({"status": "ok", "page": OUTSIDE_MARKER})
 
 
+def web_page(request):
+    return 200, {"Content-Type": "text/html; charset=utf-8"}, b"<html>Welcome</html>"
+
+
 def plain_text(request):
     return 200, {"Content-Type": "text/plain"}, b"Welcome"
 
@@ -179,6 +183,7 @@ def after_a_session(answer):
 
 
 NOT_A_TOOL_LIST = [
+    pytest.param(web_page, id="web-page"),
     pytest.param(outside_the_protocol, id="json-outside-the-protocol"),
     pytest.param(answers_with({}), id="no-tool-list"),
     pytest.param(answers_with({"tools": {"lookup": TOOL}}), id="tool-list-not-a-list"),
@@ -415,7 +420,10 @@ def test_a_connection_test_says_the_server_answered_but_not_as_a_connector(
     assert response.status_code == 502
     assert response.data["detail"] == NOT_A_CONNECTOR
     assert not mentions(response.data, TOOLS_HOST, OUTSIDE_MARKER)
-    assert_told_not_a_connector(row(record))
+    if answer is web_page:
+        assert row(record).is_verified
+    else:
+        assert_told_not_a_connector(row(record))
 
 
 @pytest.mark.parametrize("answer", NOT_A_TOOL_LIST)
@@ -613,6 +621,27 @@ def test_the_authenticate_step_answered_with_an_error_or_plain_text_fails(
     assert stored.discovered_tools == [TOOL]
 
 
+def test_authenticate_keeps_the_server_error_for_the_detail_page(
+    self_hosted, names, connects, user, workspace
+):
+    def unavailable(request):
+        return 503, calls.JSON_HEADERS, b"private response"
+
+    record, response = run_view(
+        views_connectors.MCPConnectorAuthenticateView,
+        unavailable,
+        names,
+        user,
+        workspace,
+    )
+
+    assert response.data["status"] is False
+    assert response.data["message"] == (
+        "The connector server returned an error (HTTP 503). Try again later."
+    )
+    assert row(record).last_error == response.data["message"]
+
+
 # A connector answer is taken as one.
 
 
@@ -756,12 +785,11 @@ def test_a_sign_in_whose_token_answer_carries_an_access_token_connects(
     assert row(record).is_verified is True
 
 
+@pytest.mark.parametrize("answer", [outside_the_protocol, web_page])
 def test_a_sign_in_to_a_server_that_answers_but_not_as_a_connector_is_told(
-    self_hosted, names, connects, user, workspace
+    answer, self_hosted, names, connects, user, workspace
 ):
-    record, response = sign_in(
-        an_access_token, names, user, workspace, outside_the_protocol
-    )
+    record, response = sign_in(an_access_token, names, user, workspace, answer)
 
     assert response.status_code == 200
     assert NOT_A_CONNECTOR.encode() in response.content
@@ -775,13 +803,31 @@ def test_a_sign_in_to_a_server_that_answers_but_not_as_a_connector_is_told(
     )
 
 
-def test_a_sign_in_whose_tool_list_fails_otherwise_connects(
+@pytest.mark.parametrize("usable", [True, False])
+def test_sign_in_reports_oversized_tools(
+    usable, self_hosted, names, connects, user, workspace
+):
+    tools = [{"name": "orders_export", "description": "x" * 17_700}]
+    if usable:
+        tools.append(TOOL)
+    record, response = sign_in(
+        an_access_token, names, user, workspace, answers_with({"tools": tools})
+    )
+    assert b"orders_export" in response.content
+    assert b"16,384 bytes" in response.content
+    assert b"Connected successfully" not in response.content
+    assert row(record).is_verified is usable
+    assert row(record).discovered_tools == ([TOOL] if usable else [])
+
+
+def test_a_sign_in_whose_tool_list_fails_does_not_claim_success(
     self_hosted, names, connects, user, workspace
 ):
     record, response = sign_in(an_access_token, names, user, workspace, plain_text)
 
     assert response.status_code == 200
-    assert b"Connected successfully" in response.content
+    assert b"Connected successfully" not in response.content
+    assert REQUEST_FAILED.encode() in response.content
     stored = row(record)
-    assert stored.is_verified is True
-    assert stored.last_error == ""
+    assert stored.is_verified is False
+    assert stored.last_error == REQUEST_FAILED

@@ -823,7 +823,8 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
         )
         assert env.api_logs[-1]["org"].id == env.active_org.id
         assert len(agent_runs) == 1
-        preview_block = agent_runs[0]["file_images"][0]
+        name, preview_block = agent_runs[0]["file_images"]
+        assert name["type"] == "text" and name["text"].startswith("Input ")
         assert preview_block["type"] == "input_audio"
         assert base64.b64decode(preview_block["input_audio"]["data"]) == WAV_BYTES
 
@@ -878,7 +879,7 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
         env.active_ds_key,
     )
     assert len(agent_runs) == 1
-    runner_block = agent_runs[0]["file_images"][0]
+    _name, runner_block = agent_runs[0]["file_images"]
     assert runner_block["type"] == "input_audio"
     assert base64.b64decode(runner_block["input_audio"]["data"]) == WAV_BYTES
     eval_cell = Cell.no_workspace_objects.get(

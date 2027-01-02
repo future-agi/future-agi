@@ -23,7 +23,7 @@ except ModuleNotFoundError as exc:
     class DaphneProcess:  # pragma: no cover - import-only optional dependency
         pass
 
-    daphne_testing.DaphneProcess = DaphneProcess
+    vars(daphne_testing)["DaphneProcess"] = DaphneProcess
     sys.modules["daphne"] = daphne
     sys.modules["daphne.testing"] = daphne_testing
     from channels.testing import WebsocketCommunicator
@@ -88,4 +88,5 @@ async def no_outbound_frame(
 ) -> bool:
     """Whether the real ASGI application has no message ready for the client."""
 
-    return await communicator.receive_nothing(timeout=timeout)
+    nothing: bool = await communicator.receive_nothing(timeout=timeout)
+    return nothing

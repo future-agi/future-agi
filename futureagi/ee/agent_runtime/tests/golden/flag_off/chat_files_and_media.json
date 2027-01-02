@@ -1,0 +1,563 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "An example."
+        },
+        {
+         "type": "text",
+         "text": "What is in this picture of my dataset?"
+        },
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/png;base64,AAAA"
+         }
+        }
+       ]
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 14,
+      "total_tools_available": 14
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "from file"
+      },
+      "step": 1
+     }
+    },
+    {
+     "type": "confirmation_required",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "params": {
+       "item": "from file"
+      },
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "step": 1,
+      "requires_confirmation": true
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Confirmation required before running:\n- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"from file\"}`\n\nYour answer also covers the other changes this may need: more of the same, add dataset rows.\n\nReply \"yes\" to proceed, or \"cancel\" to stop.",
+      "message_id": "<id-1>"
+     }
+    },
+    {
+     "type": "confirmation_question",
+     "data": {
+      "question_id": "<id-2>",
+      "message_id": "<id-1>",
+      "calls": [
+       {
+        "tool_name": "create_dataset",
+        "text": "Create dataset (limit: 10)",
+        "details": "{\n  \"item\": \"from file\",\n  \"limit\": 10\n}",
+        "details_open": false
+       }
+      ],
+      "also_covers": [
+       "more of the same",
+       "add dataset rows"
+      ],
+      "destructive": false
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Confirmation required before running:\n- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"from file\"}`\n\nYour answer also covers the other changes this may need: more of the same, add dataset rows.\n\nReply \"yes\" to proceed, or \"cancel\" to stop.",
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "from file"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "step": 1,
+      "requires_confirmation": true
+     }
+    ],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "general",
+    "input_tokens": 100,
+    "output_tokens": 10,
+    "title": null,
+    "finish_reason": "confirmation_required"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "partial_content": "Confirmation required before running:\n- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"from file\"}`\n\nYour answer also covers the other changes this may need: more of the same, add dataset rows.\n\nReply \"yes\" to proceed, or \"cancel\" to stop.",
+    "final_turn_content": "Confirmation required before running:\n- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"from file\"}`\n\nYour answer also covers the other changes this may need: more of the same, add dataset rows.\n\nReply \"yes\" to proceed, or \"cancel\" to stop.",
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "from file"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"from file\"}. No changes were made.",
+      "step": 1,
+      "requires_confirmation": true
+     }
+    ],
+    "tokens": [
+     100,
+     10
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {
+    "held_calls": {
+     "asked": {
+      "question_id": "<id-2>",
+      "message_id": "<id-1>",
+      "shown": [
+       {
+        "text": "Create dataset (limit: 10)",
+        "details": "",
+        "details_open": false,
+        "line": "- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"from file\"}`"
+       }
+      ]
+     }
+    },
+    "pending_destructive_confirmation": [
+     {
+      "tool_name": "create_dataset",
+      "args": {
+       "item": "from file"
+      },
+      "args_digest": "ebef23f69a402ac932b420712013350c018f18259d888d2046aaffa73da73a9e",
+      "final": false,
+      "read_as": {
+       "item": "from file",
+       "limit": 10
+      },
+      "verb": "create",
+      "nouns": [
+       "dataset"
+      ],
+      "named": [],
+      "order": {
+       "ends": []
+      },
+      "ignored": [],
+      "mode": "general",
+      "follow_ups": [
+       "add_dataset_rows",
+       "create_dataset"
+      ],
+      "outside_content": true,
+      "question_id": "<id-2>"
+     }
+    ]
+   },
+   "unused_replies": 0
+  }
+ ],
+ "ran": {}
+}

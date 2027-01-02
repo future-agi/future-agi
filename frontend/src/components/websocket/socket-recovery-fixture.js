@@ -34,7 +34,7 @@ vi.mock("src/sections/falcon-ai/store/falconRequestGuard", () => ({ captureFalco
 vi.mock("src/sections/falcon-ai/store/falconSubmission", () => ({
   beginFalconSubmission: vi.fn(), bindFalconSubmission: vi.fn(), clearFalconSubmission: vi.fn(),
 }));
-vi.mock("src/sections/falcon-ai/hooks/useFalconAPI", () => ({ createConversation: vi.fn() }));
+vi.mock("src/sections/falcon-ai/hooks/useFalconAPI", () => ({ createConversation: vi.fn(), getConversation: vi.fn() }));
 vi.mock("src/pages/dashboard/error-feed/store", () => ({ useErrorFeedStore: { setState: vi.fn() } }));
 
 export { fixture };
@@ -65,6 +65,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   sockets.length = 0;
+  fixture.store.turns = {};
   fixture.responses.clear();
   const accessToken = `synthetic-session-${++fixture.count}`;
   fixture.auth = { authenticated: true, user: { accessToken } };

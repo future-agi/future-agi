@@ -1162,6 +1162,11 @@ function SubagentCard({ msg }) {
       {msg.answer && (
         <StreamingMarkdown text={msg.answer} identityKey={`${msg.id}-answer`} />
       )}
+      {msg.error && (
+        <Typography role="alert" fontSize="11px" color="error.main">
+          {msg.error}
+        </Typography>
+      )}
     </Stack>
   );
 }

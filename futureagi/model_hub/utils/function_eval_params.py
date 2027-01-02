@@ -246,8 +246,15 @@ def params_with_defaults_for_response(
     if not schema:
         return {}, {}
 
-    normalized_config = normalize_eval_runtime_config(template_config, runtime_config)
-    params = normalized_config.get("params", {})
+    # A preset description is requested before there are values to validate.
+    # Preserve required flags for the form and enforce them when it is submitted.
+    if not runtime_config:
+        params = {key: spec.get("default") for key, spec in schema.items()}
+    else:
+        normalized_config = normalize_eval_runtime_config(
+            template_config, runtime_config
+        )
+        params = normalized_config.get("params", {})
 
     for key, definition in schema.items():
         if isinstance(definition, dict):

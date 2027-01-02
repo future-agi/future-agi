@@ -13,14 +13,15 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from django.db import DatabaseError
+from pydantic import AfterValidator, Field, create_model
 from pydantic import BaseModel as PydanticBaseModel
-from pydantic import create_model
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import BaseTool, ToolContext, ToolResult, structure_in
+from ee.falcon_ai.schema_parts import SchemaPart
 from ee.falcon_ai.tool_scope import accessible_connectors, connector_for_execution
 
 logger = logging.getLogger(__name__)
@@ -60,22 +61,36 @@ def _model_tool_name(
     return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
 
 
-def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseModel]:
-    """Build a Pydantic model from a JSON Schema dict (MCP tool inputSchema)."""
-    properties = json_schema.get("properties", {})
-    required = set(json_schema.get("required", []))
+def _not_null(value: Any) -> Any:
+    if value is None:
+        raise ValueError("null is no value here")
+    return value
 
+
+def _build_pydantic_model(name: str, schema: SchemaPart) -> type[PydanticBaseModel]:
+    """Build a Pydantic model of every argument that an MCP tool's inputSchema declares."""
     field_definitions: dict[str, Any] = {}
-    for field_name, field_spec in properties.items():
-        field_type = _json_type_to_python(field_spec)
-        if field_name in required:
-            field_definitions[field_name] = (field_type, ...)
-        else:
+    for field_name, field in schema.fields.items():
+        field_type = _python_type(field)
+        default = schema.default_of(field_name)
+        if field_name in schema.needed and default is None:
+            default = ...
+        if field_name not in schema.needed:
             # Optional fields accept None with a None default.
-            field_definitions[field_name] = (
-                field_type | None,
-                field_spec.get("default", None),
-            )
+            field_type = field_type | None
+        elif field.takes_null:
+            field_type = field_type | None
+        else:
+            field_type = Annotated[field_type, AfterValidator(_not_null)]
+        if field_name.startswith("_") or hasattr(PydanticBaseModel, field_name):
+            # No name for a field of a model. One such name cost the call all of its
+            # arguments, without a word.
+            own_name = f"as_{field_name}"
+            while own_name in schema.fields or own_name in field_definitions:
+                own_name += "_"
+            field_definitions[own_name] = (field_type, Field(default, alias=field_name))
+        else:
+            field_definitions[field_name] = (field_type, default)
 
     if not field_definitions:
         # No properties — create an empty model
@@ -84,20 +99,20 @@ def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseMode
     return create_model(name, **field_definitions)
 
 
-def _json_type_to_python(spec: dict) -> type:
-    """Map JSON Schema type to Python type."""
-    t = spec.get("type", "string")
-    if t == "integer":
-        return int
-    if t == "number":
-        return float
-    if t == "boolean":
-        return bool
-    if t == "array":
-        return list
-    if t == "object":
-        return dict
-    return str  # default to string
+_PYTHON_TYPES: dict[frozenset[str], Any] = {
+    frozenset({"string"}): str,
+    frozenset({"integer"}): int,
+    frozenset({"number", "integer"}): float,
+    frozenset({"boolean"}): bool,
+    frozenset({"array"}): list,
+    frozenset({"object"}): dict,
+}
+
+
+def _python_type(field: SchemaPart) -> Any:
+    """Map JSON Schema type to Python type. What may be several things stays as it was
+    sent, and the server judges it."""
+    return _PYTHON_TYPES.get((field.types or frozenset()) - {"null"}, Any)
 
 
 def _enabled_tool_schemas(connector):
@@ -313,10 +328,11 @@ class MCPToolWrapper(BaseTool):
         self.description = f"[{connector.name}] {raw_description}"
 
         # Build input model from MCP tool's inputSchema
-        input_schema = tool_schema.get("inputSchema", {})
+        # Of the server's own schema: a chat may offer the tool with a shorter one.
+        self.server_schema = SchemaPart(tool_schema.get("inputSchema"))
         model_name = f"MCPInput_{self.name}"
         try:
-            self.input_model = _build_pydantic_model(model_name, input_schema)
+            self.input_model = _build_pydantic_model(model_name, self.server_schema)
         except Exception as e:  # noqa: BLE001 - best-effort schema fallback
             logger.warning(
                 "Failed to build input model for %s (%s)",
@@ -324,14 +340,52 @@ class MCPToolWrapper(BaseTool):
                 type(e).__name__,
             )
             self.input_model = type(model_name, (PydanticBaseModel,), {})
+            # Then nothing is sent, and the question must not say otherwise.
+            self.server_schema = SchemaPart({})
 
     @property
     def input_schema(self) -> dict:
         """Return the original MCP inputSchema (already JSON Schema)."""
-        schema = self._tool_schema.get("inputSchema", {})
-        if not schema.get("properties"):
-            return {"type": "object", "properties": {}}
-        return schema
+        schema = self._tool_schema.get("inputSchema")
+        if isinstance(schema, dict):
+            named = schema.get("properties")
+            if named and isinstance(named, dict):
+                return schema
+        return {"type": "object", "properties": {}}
+
+    def _clean_params(self, raw_params: dict) -> dict:
+        """A text is read as a list or an object only where the server takes no text. An
+        empty field that is not sent is none: a call without it is the same call."""
+        schema, cleaned = self.server_schema, {}
+        for name, value in raw_params.items():
+            field = schema.fields.get(name)
+            types = (field.types if field is not None else None) or frozenset()
+            if isinstance(value, str) and types & {"array", "object"}:
+                value = value if "string" in types else structure_in(value)
+            # With a default, null means that not even this is sent.
+            kept = value is not None or name in schema.needed
+            if kept or field is None or schema.default_of(name) is not None:
+                cleaned[name] = value
+        return cleaned
+
+    def read_params(self, raw_params: dict | None) -> dict[str, Any]:
+        return self._without_empty(super().read_params(raw_params))
+
+    def _written_out(self, params: PydanticBaseModel) -> dict[str, Any]:
+        """As they go out. A default is sent as it is, and not in the type of its field."""
+        return params.model_dump(by_alias=True)
+
+    def _without_empty(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """A null is sent where the server needs the field. Elsewhere models write it for
+        "nothing", and a server may take it for "empty this"."""
+        needed = self.server_schema.needed
+        return {n: v for n, v in arguments.items() if v is not None or n in needed}
+
+    def _sent_arguments(self, params: Any) -> dict[str, Any]:
+        """What the server gets."""
+        if not hasattr(params, "model_dump"):
+            return {}
+        return self._without_empty(self._written_out(params))
 
     def _check_attempt(self, context: ToolContext):
         """Recheck connector/workspace/background authorization before each attempt.
@@ -407,12 +461,7 @@ class MCPToolWrapper(BaseTool):
         if denial is not None:
             return denial
 
-        raw_params = (
-            params.model_dump(exclude_none=True)
-            if hasattr(params, "model_dump")
-            else {}
-        )
-        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        raw_params = self._sent_arguments(params)
 
         connector = await database_sync_to_async(connector_for_execution)(
             self._connector.pk, self._remote_tool_name, context
@@ -449,12 +498,7 @@ class MCPToolWrapper(BaseTool):
         """Sync MCP call — used only as fallback from BaseTool.run()."""
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 
-        raw_params = (
-            params.model_dump(exclude_none=True)
-            if hasattr(params, "model_dump")
-            else {}
-        )
-        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        raw_params = self._sent_arguments(params)
 
         connector = connector_for_execution(
             self._connector.pk, self._remote_tool_name, context
@@ -1087,12 +1131,7 @@ class GatewayMCPToolWrapper(MCPToolWrapper):
         denial = self._authorize_execution(context)
         if denial is not None:
             return denial
-        raw_params = (
-            params.model_dump(exclude_none=True)
-            if hasattr(params, "model_dump")
-            else {}
-        )
-        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        raw_params = self._sent_arguments(params)
         result = self._call_gateway_sync(raw_params)
         guard = getattr(context, "background_analysis", None)
         if guard is not None:
@@ -1122,12 +1161,7 @@ class GatewayMCPToolWrapper(MCPToolWrapper):
         if guard is not None:
             await guard.checkpoint()
 
-        raw_params = (
-            params.model_dump(exclude_none=True)
-            if hasattr(params, "model_dump")
-            else {}
-        )
-        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        raw_params = self._sent_arguments(params)
         result = await asyncio.to_thread(self._call_gateway_sync, raw_params)
         if guard is not None:
             await guard.checkpoint()

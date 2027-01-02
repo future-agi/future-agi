@@ -138,7 +138,7 @@ def test_runner_forwards_binding_multi_choice_override_to_formatter():
         patch("evaluations.engine.runner.prepare_run_params", return_value={}),
         patch(
             "evaluations.engine.preprocessing.preprocess_inputs",
-            side_effect=lambda _n, p: p,
+            side_effect=lambda _n, p, **_: p,
         ),
     ):
         result = run_eval(

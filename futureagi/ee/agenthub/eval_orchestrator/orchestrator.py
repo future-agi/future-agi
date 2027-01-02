@@ -1863,7 +1863,10 @@ Respond with ONLY the JSON object, no markdown fences."""
 
         # Append the sanitized text prompt after all media blocks
         content.append(
-            {"type": "text", "text": withhold_judge_text_references(text_prompt)}
+            {
+                "type": "text",
+                "text": withhold_judge_text_references(text_prompt, say_what=True),
+            }
         )
 
         return content

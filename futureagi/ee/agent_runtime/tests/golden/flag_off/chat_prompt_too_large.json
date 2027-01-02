@@ -1,0 +1,82 @@
+{
+ "turns": [
+  {
+   "requests": [],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 14,
+      "total_tools_available": 14
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Prompt exceeds the configured context budget (146607 estimated tokens > 120000 max) even after trimming conversation history."
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Prompt exceeds the configured context budget (146607 estimated tokens > 120000 max) even after trimming conversation history.",
+    "tool_calls": [],
+    "model": "",
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "partial_content": "",
+    "final_turn_content": "",
+    "partial_tool_calls": [],
+    "tokens": [
+     0,
+     0
+    ],
+    "model_used": "",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  }
+ ],
+ "ran": {}
+}

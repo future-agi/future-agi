@@ -1,6 +1,16 @@
 import pytest
 
 from ai_tools.base import ToolContext
+
+# AGENT_ENGINE_TEST=python|python_v2|omega runs the tests of this folder on that loop.
+from ee.agent_runtime.tests.engine_under_test import (  # noqa: F401
+    agent_engine_under_test,
+    no_custom_models_without_a_database,
+    no_mark_around_inputs,
+    pytest_collection_modifyitems,
+    pytest_terminal_summary,
+    tools_without_a_database,
+)
 from ee.falcon_ai.models import Conversation, Message
 from tfc.middleware.workspace_context import (
     clear_workspace_context,

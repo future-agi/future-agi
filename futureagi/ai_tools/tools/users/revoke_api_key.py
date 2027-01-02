@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from functools import partial
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.db import transaction
@@ -9,6 +12,9 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+
+if TYPE_CHECKING:
+    from accounts.models.user import OrgApiKey
 
 _KEY_NOT_FOUND_CONTENT = "**Not Found:** API key was not found."
 _KEY_UNAVAILABLE_MESSAGE = (
@@ -32,7 +38,21 @@ class RevokeApiKeyTool(BaseTool):
     category = "users"
     input_model = RevokeApiKeyInput
 
-    def execute(self, params: RevokeApiKeyInput, context: ToolContext) -> ToolResult:
+    def refusal_before_run(
+        self, raw_params: dict | None, context: ToolContext
+    ) -> ToolResult | None:
+        params = self._validated(raw_params)
+        if isinstance(params, ToolResult):
+            return params
+        assert isinstance(params, RevokeApiKeyInput)  # it is the input_model
+        found = self._key_to_revoke(params, context)
+        return found if isinstance(found, ToolResult) else None
+
+    @staticmethod
+    def _key_to_revoke(
+        params: RevokeApiKeyInput, context: ToolContext
+    ) -> tuple[OrgApiKey, ToolResult] | ToolResult:
+        """The key and the answer for one that is not there, or why it stays."""
         from accounts.models.user import OrgApiKey
         from accounts.services.organization_access import (
             can_switch_key,
@@ -72,6 +92,16 @@ class RevokeApiKeyTool(BaseTool):
 
         if not can_switch_key(actor, api_key, is_admin):
             return unavailable
+        return api_key, unavailable
+
+    def execute(self, params: RevokeApiKeyInput, context: ToolContext) -> ToolResult:
+        from accounts.models.user import OrgApiKey
+
+        found = self._key_to_revoke(params, context)
+        if isinstance(found, ToolResult):
+            return found
+        api_key, unavailable = found
+        actor = context.user
 
         # A REST delete may commit after the lookup above. Re-read the row under
         # a lock and write only what revoking changes, so a deletion stays.

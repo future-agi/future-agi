@@ -32,12 +32,19 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.agent_engine_groups import (
+    engine_group,
+    settings_of_children,
+    settle_group_inside,
+)
 from model_hub.services.dataset_preview_promote import (
     FAILED_COLUMNS,
     FAILED_RESULTS,
     RUN_SOURCE,
     PreviewPromoteEvaluationRunner,
     _resolve_mapped_value,
+    _row_context,
+    default_row_inputs,
     storable_text,
 )
 from model_hub.services.experiment_run_writes import (
@@ -162,7 +169,7 @@ class CompositeRowEvaluator:
                 key: _resolve_mapped_value(item.input, reference)
                 for key, reference in self._mapping.items()
             }
-        return dict(item.input) if isinstance(item.input, Mapping) else {}
+        return default_row_inputs(item) if isinstance(item.input, Mapping) else {}
 
     def evaluate_item(
         self, item: DatasetVersionItem
@@ -175,16 +182,21 @@ class CompositeRowEvaluator:
             mapping = decode_jury_mapping(mapping)
         # Only the pinned version's settings and weights: the dataset evaluation may
         # have been edited since the run was made.
-        outcome = execute_composite_children_sync(
-            parent=parent,
-            child_links=links,
-            mapping=mapping,
-            config={},
-            org=self._dataset.organization,
-            workspace=self._dataset.workspace,
-            model=self._metric.model or ModelChoices.TURING_LARGE.value,
-            source="composite_eval_dataset",
-        )
+        with engine_group("eval_column", self._metric.id):
+            settle_group_inside(
+                self._dataset.organization_id, settings_of_children(links)
+            )
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=links,
+                mapping=mapping,
+                config={},
+                org=self._dataset.organization,
+                workspace=self._dataset.workspace,
+                model=self._metric.model or ModelChoices.TURING_LARGE.value,
+                source="composite_eval_dataset",
+                row_source=lambda *, is_mapped: _row_context(item),
+            )
         summary = storable_text(outcome.summary or "")[:16384]
         if outcome.aggregate_score is None:
             reasons = [child.error for child in outcome.child_results if child.error]

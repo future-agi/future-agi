@@ -54,6 +54,19 @@ const json = (res, code, body) => {
 // DELETE /__replies/<scenario> clears names and rules (200 { cleared: true }),
 // not request logs; re-registering after DELETE starts a new position. All state
 // is in memory; registrations share the existing 256 KiB request-body limit.
+//
+// Scripts are conversations with an agent (/v1/chat/completions, streamed or not).
+// POST /__scripts/<scenario> replaces the scenario's JSON list of
+// { chat, user?, turns, title? }: `chat` (>= 12 characters, minted per test) must
+// stand in a user message of the request, and `user` (default: chat) in the message
+// that is answered. The entry whose message comes last answers, with the turn that
+// follows the assistant messages behind it. A turn is { text?, calls?, delay?, hold? }:
+// `calls` are [{ name, arguments }]; an argument { "$match": "<regex>" } becomes the
+// first group that the regex finds in the request, for an id made at run time. `delay` waits that many ms before each word, and
+// `hold` after the last one, at most 120000 each. A request for the title of the chat
+// gets `title`. Each answered request is recorded under the scenario with the `turn` it
+// got, and with `aborted: true` when the client hung up first. After its last turn a
+// script says SCRIPT_OVER, never the echo. DELETE clears it, not the records.
 const REFUSAL = "I can't help with that request.";
 const AUDIO_ID = "audio-e2e";
 const AUDIO_EXPIRES_AT = 4102444800; // 2100-01-01T00:00:00Z: never expired
@@ -62,6 +75,10 @@ const SCOPED = /^\/s\/([A-Za-z0-9_.-]{1,80})\/([^/]+)(\/.*)$/;
 const LISTED = /^\/__requests\/([A-Za-z0-9_.-]{1,80})$/;
 const REPLIES =
   /^\/__replies\/([A-Za-z0-9_.-]{1,80})(?:\/([A-Za-z0-9_.-]{1,80}))?$/;
+const SCRIPTS = /^\/__scripts\/([A-Za-z0-9_.-]{1,80})$/;
+const SCRIPT_OVER = "The script of this chat has no further turn.";
+const TITLE_REQUEST = "Generate a short title";
+const scripts = new Map();
 const recorded = new Map();
 const namedReplies = new Map();
 const replyRules = new Map();
@@ -247,6 +264,158 @@ function matchedReply(messages, scenario) {
   }
 }
 
+const isText = (value, least = 1) =>
+  typeof value === "string" && value.length >= least;
+const isWait = (value) =>
+  value === undefined || (Number.isInteger(value) && value >= 0 && value <= 120000);
+
+function registerScript(req, res, scenario, raw) {
+  if (req.method === "DELETE") {
+    scripts.delete(scenario);
+    return json(res, 200, { cleared: true });
+  }
+  if (req.method !== "POST")
+    return json(res, 405, { error: { message: "method not allowed" } });
+  const entries = parseRecorded(raw);
+  const valid =
+    Array.isArray(entries) &&
+    entries.every(
+      (entry) =>
+        isText(entry?.chat, 12) &&
+        (entry.user === undefined || isText(entry.user)) &&
+        (entry.title === undefined || isText(entry.title)) &&
+        Array.isArray(entry.turns) &&
+        entry.turns.length > 0 &&
+        entry.turns.every(
+          (turn) =>
+            (isText(turn?.text) || turn?.calls?.length > 0) &&
+            (turn.calls ?? []).every(
+              (made) =>
+                isText(made?.name) &&
+                typeof made.arguments === "object" &&
+                made.arguments !== null,
+            ) &&
+            isWait(turn.delay) &&
+            isWait(turn.hold),
+        ),
+    );
+  if (!valid) return json(res, 400, { error: "invalid script" });
+  scripts.set(scenario, entries);
+  return json(res, 200, { stored: true });
+}
+
+const textOf = (message) =>
+  typeof message?.content === "string"
+    ? message.content
+    : (Array.isArray(message?.content) ? message.content : [])
+        .map((block) => (typeof block?.text === "string" ? block.text : ""))
+        .join("");
+
+function scriptedTurn(messages) {
+  if (!scripts.size || !Array.isArray(messages)) return null;
+  const typed = messages.map((m) => (m?.role === "user" ? textOf(m) : ""));
+  let found = null;
+  for (const [scenario, entries] of scripts)
+    for (const entry of entries) {
+      if (!typed.some((text) => text.includes(entry.chat))) continue;
+      const at = typed.findLastIndex((text) =>
+        text.includes(entry.user ?? entry.chat),
+      );
+      if (at >= 0 && at >= (found?.at ?? 0)) found = { scenario, entry, at };
+    }
+  if (!found) return null;
+  const { scenario, entry, at } = found;
+  if (messages.some((m) => m?.role === "system" && textOf(m).startsWith(TITLE_REQUEST)))
+    return { scenario, index: "title", text: entry.title ?? "Scripted chat" };
+  const index = messages
+    .slice(at + 1)
+    .filter((m) => m?.role === "assistant").length;
+  return { scenario, index, ...(entry.turns[index] ?? { text: SCRIPT_OVER }) };
+}
+
+const filledIn = (made, sent) =>
+  Object.fromEntries(
+    Object.entries(made).map(([key, value]) => [
+      key,
+      isText(value?.$match) ? (new RegExp(value.$match).exec(sent)?.[1] ?? "") : value,
+    ]),
+  );
+
+/** Answers one turn of a script the way a provider streams it. */
+async function playTurn(req, res, body, raw, turn) {
+  recordRequest(turn.scenario, req, raw);
+  const record = recorded.get(turn.scenario).at(-1);
+  record.turn = turn.index;
+  const model = body.model ?? "gpt-4o-mini";
+  const base = { id: "chatcmpl-e2e", model };
+  const sent = (turn.calls ?? []).length ? body.messages.map(textOf).join("\n") : "";
+  const calls = (turn.calls ?? []).map((made, index) => ({
+    index,
+    id: `call_${turn.index}_${index}`,
+    type: "function",
+    function: { name: made.name, arguments: JSON.stringify(filledIn(made.arguments, sent)) },
+  }));
+  const finish_reason = calls.length ? "tool_calls" : "stop";
+  const usage = { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 };
+  if (!body.stream)
+    return json(res, 200, {
+      ...base,
+      object: "chat.completion",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: turn.text ?? null,
+            ...(calls.length ? { tool_calls: calls } : {}),
+          },
+          finish_reason,
+        },
+      ],
+      usage,
+    });
+  let gone = false;
+  res.on?.("close", () => {
+    gone = true;
+    if (!res.writableFinished) record.aborted = true;
+  });
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const send = (data) =>
+    res.write(
+      `data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", ...data })}\n\n`,
+    );
+  const chunk = (delta, finish = null) =>
+    send({ choices: [{ index: 0, delta, finish_reason: finish }] });
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+  });
+  chunk({ role: "assistant" });
+  for (const part of (turn.text ?? "").split(/(?<=\s)/)) {
+    if (turn.delay) await wait(turn.delay);
+    if (gone) return;
+    if (part) chunk({ content: part });
+  }
+  // A keep-alive comment in between: an idle stream is cut by the proxies.
+  for (let left = turn.hold ?? 0; left > 0 && !gone; left -= 1000) {
+    await wait(Math.min(left, 1000));
+    if (!gone) res.write(": waiting\n\n");
+  }
+  if (gone) return;
+  for (const made of calls) {
+    const { index, id, type } = made;
+    const { name, arguments: text } = made.function;
+    const half = Math.ceil(text.length / 2);
+    const start = { name, arguments: text.slice(0, half) };
+    chunk({ tool_calls: [{ index, id, type, function: start }] });
+    chunk({ tool_calls: [{ index, function: { arguments: text.slice(half) } }] });
+  }
+  chunk({}, finish_reason);
+  send({ choices: [], usage });
+  res.write("data: [DONE]\n\n");
+  res.end();
+}
+
 // Decision fixtures (/v1/systemone, /v1/decisions, /api/alpha/decisions).
 // Typed fixtures are intentionally not a model: pass/fail/refusal depends only
 // on an explicit marker in synthetic state. No real provider is contacted.
@@ -420,7 +589,11 @@ export function handleRequest(req, res) {
   const path = scoped ? scoped.inner : req.url.split("?")[0];
   const serving = path.startsWith("/model/v1/");
   const registration = !scoped && REPLIES.exec(path);
-  const decoder = registration ? new StringDecoder("utf8") : null;
+  const script = !scoped && SCRIPTS.exec(path);
+  // An agent sends its tools with every request, so the chat route takes more.
+  const limit = path === "/v1/chat/completions" ? 4194304 : 262144;
+  const decoder =
+    registration || script || limit > 262144 ? new StringDecoder("utf8") : null;
   if (req.method === "POST" && !path.startsWith("/__")) inferenceRequests++;
   let raw = "";
   let bytes = 0;
@@ -428,11 +601,11 @@ export function handleRequest(req, res) {
   req.on("data", (c) => {
     if (tooLarge) return;
     bytes += Buffer.byteLength(c);
-    if (bytes > 262144) {
+    if (bytes > limit) {
       tooLarge = true;
       raw = "";
       return json(res, 413, {
-        error: { message: "serving body exceeds 256 KiB" },
+        error: { message: `serving body exceeds ${limit / 1024} KiB` },
       });
     }
     raw += decoder ? decoder.write(c) : c;
@@ -445,6 +618,7 @@ export function handleRequest(req, res) {
     if (tooLarge) return;
     if (decoder) raw += decoder.end();
     if (registration) return registerReplies(req, res, registration, raw);
+    if (script) return registerScript(req, res, script[1], raw);
     // Per-W00 marker travels in the normal user message, through the real
     // gateway serialization. Only counters persist, never message bodies.
     if (req.method === "POST") {
@@ -575,6 +749,8 @@ function answer(req, res, path, serving, raw, options = {}) {
     });
   }
   if (path === "/v1/chat/completions") {
+    const turn = options.scenario ? null : scriptedTurn(body.messages);
+    if (turn) return playTurn(req, res, body, raw, turn);
     let content = reply(body.messages);
     const model = options.served ?? body.model ?? "gpt-4o-mini";
     const usage = usageFields("openai", options.usage, false, options.cost);

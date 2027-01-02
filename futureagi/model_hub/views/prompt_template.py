@@ -1232,6 +1232,21 @@ def _is_expected_row_failure(exc):
     return False
 
 
+def _prompt_has_answer(execution, index):
+    def at(values):
+        if isinstance(values, list):
+            return values[index] if index < len(values) else None
+        return values if index == 0 else None
+
+    # Older runs saved the error of a failed row as its output, without metadata.
+    metadata = at(execution.metadata)
+    return (
+        bool(metadata)
+        and not (isinstance(metadata, dict) and metadata.get("error"))
+        and at(execution.output) is not None
+    )
+
+
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptTemplateSerializer
@@ -3088,15 +3103,32 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         # print("token config is here:",token_config)
                         if organization:
                             if log_and_deduct_cost_for_api_request is not None:
-                                log_and_deduct_cost_for_api_request(
+                                prompt_log = log_and_deduct_cost_for_api_request(
                                     organization,
                                     APICallTypeChoices.PROMPT_BENCH.value,
                                     config=token_config,
                                     source="run_prompt_gen",
                                     workspace=workspace,
                                 )
-                            # log_and_deduct_cost_for_api_request_async = sync_to_async(log_and_deduct_cost_for_api_request)
-                            # async_to_sync(log_and_deduct_cost_for_api_request_async)(organization, APICallTypeChoices.PROMPT_BENCH.value, config=token_config, source="run_prompt_gen")
+                                # This row is created *after* the provider answered.
+                                # A denial already has a terminal status of its own.
+                                if (
+                                    prompt_log
+                                    and prompt_log.status
+                                    == APICallStatusChoices.PROCESSING.value
+                                ):
+                                    prompt_log.status = (
+                                        APICallStatusChoices.SUCCESS.value
+                                    )
+                                    try:
+                                        prompt_log.save(
+                                            update_fields=["status", "updated_at"]
+                                        )
+                                    except Exception as exc:  # noqa: BLE001 - the run is done
+                                        logger.warning(
+                                            "prompt_usage_status_not_saved",
+                                            error_type=type(exc).__name__,
+                                        )
 
                             # Dual-write: emit usage event for new billing system
                             try:
@@ -3829,26 +3861,39 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     deleted=False,
                 )
             )
-            if run_index is not None:
-                # A row that a version does not have would stay "Running" for ever.
-                executions = [
-                    execution
-                    for execution in executions
-                    if run_index
-                    < max(
-                        (
-                            len(values)
-                            for values in normalize_prompt_variable_names(
-                                execution.variable_names
-                            ).values()
-                        ),
-                        default=1,
-                    )
-                ]
-                if not executions:
-                    return self._gm.bad_request(
-                        f"Row {run_index} does not exist: these versions have fewer rows."
-                    )
+
+            # Check the whole selection before changing any counters or results.
+            if run_index is not None and (type(run_index) is not int or run_index < 0):
+                return self._gm.bad_request("Invalid result index.")
+            if not executions or {e.template_version for e in executions} != set(
+                version_to_run
+            ):
+                return self._gm.bad_request("Prompt version not found.")
+            # Compared versions may have different numbers of variable rows. A row that a
+            # version does not have would stay "Running" for ever.
+            selected = []
+            has_answer = False
+            for execution in executions:
+                variable_names = normalize_prompt_variable_names(
+                    execution.variable_names
+                )
+                count = max(
+                    (len(values) for values in variable_names.values()), default=1
+                )
+                if not count or (run_index is not None and run_index >= count):
+                    continue
+                selected.append(execution)
+                indices = range(count) if run_index is None else [run_index]
+                has_answer |= any(_prompt_has_answer(execution, i) for i in indices)
+            if not selected and run_index is not None:
+                return self._gm.bad_request(
+                    f"Row {run_index} does not exist: these versions have fewer rows."
+                )
+            if not has_answer:
+                return self._gm.bad_request(
+                    "Run the prompt before evaluating it. None of the selected rows has an answer."
+                )
+            executions = selected
 
             for execution in executions:  # prompt template versions
                 # Initialize evaluation results atomically
@@ -3884,7 +3929,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             ] = {"status": StatusType.RUNNING.value}
 
                         elif (
-                            str(prompt_eval_config_id) in eval_results
+                            run_index is None
+                            and str(prompt_eval_config_id) in eval_results
                             and len(eval_results[str(prompt_eval_config_id)]["results"])
                             > 0
                         ):
@@ -4156,7 +4202,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if getattr(eval_template, "eval_type", "") == "code":
                 from evaluations.engine.preprocessing import preprocess_inputs
 
-                _mapped_kwargs = preprocess_inputs(eval_template.name, _mapped_kwargs)
+                _mapped_kwargs = preprocess_inputs(
+                    eval_template.name,
+                    _mapped_kwargs,
+                    evaluator=eval_instance,
+                    organization_id=organization_id,
+                )
 
             eval_result = eval_instance.run(**_mapped_kwargs)
 
@@ -4297,8 +4348,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         input_audios=None,
     ):
         """Helper method to setup evaluation parameters"""
+        from model_hub.utils.eval_input_validation import NOT_GIVEN
+
         try:
             run_params = {}
+            # "{{topic}}" still stands in the messages when nobody gave it a value.
+            unfilled = {
+                name.strip()
+                for message in chat_history[:-1]
+                for name in re.findall(r"\{\{([^{}]+)\}\}", str(message["content"]))
+            }
 
             # Keys that expect image data from multi-modal messages
             image_keys = {"image", "input_image"}
@@ -4334,9 +4393,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         assistant_response  # Set "output" to assistant response
                     )
                 else:
+                    # Otherwise, treat it as a variable name and assign it directly.
+                    # A variable that the prompt no longer has gives nothing.
                     run_params[key] = variable_combination.get(
-                        value, ""
-                    )  # Otherwise, treat it as a variable name and assign it directly
+                        value, "" if value in unfilled else NOT_GIVEN
+                    )
 
             return run_params
         except Exception as e:
@@ -4518,6 +4579,23 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_eval_config_ids,
         run_index,
     ):
+        # The prompt can be edited after the request was accepted.
+        if not _prompt_has_answer(execution, i):
+            for evaluation in evaluation_configs:
+                self._update_eval_result_atomically(
+                    execution.id,
+                    evaluation,
+                    {
+                        "value": None,
+                        "status": StatusType.ERROR.value,
+                        "meta": {
+                            "reason": "Run the prompt before evaluating it.",
+                            "failure": True,
+                        },
+                    },
+                    i,
+                )
+            return
         # As in run(): a variable with fewer values has none for this row.
         variable_combination = {
             key: values[i] if i < len(values) else None
@@ -4537,31 +4615,21 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if execution.output and isinstance(execution.output, list)
                 else execution.output
             )
-            value_info = {}
-            value_info["metadata"] = (
-                execution.metadata[i]
-                if isinstance(execution.metadata, list)
-                else execution.metadata
-            )
-
-            # Check if response is complete..
-            if value_info.get("metadata"):
-                # Process each prompt_eval_config_id
-                for prompt_eval_config_id in prompt_eval_config_ids:
-                    evaluation = evaluation_configs.get(id=prompt_eval_config_id)
-                    self.run_eval_id(
-                        prompt_eval_config_id,
-                        response,
-                        messages_with_replacement,
-                        variable_combination,
-                        organization_id,
-                        template,
-                        evaluation,
-                        None,
-                        execution,
-                        run_index,
-                        i,
-                    )
+            for prompt_eval_config_id in prompt_eval_config_ids:
+                evaluation = evaluation_configs.get(id=prompt_eval_config_id)
+                self.run_eval_id(
+                    prompt_eval_config_id,
+                    response,
+                    messages_with_replacement,
+                    variable_combination,
+                    organization_id,
+                    template,
+                    evaluation,
+                    None,
+                    execution,
+                    run_index,
+                    i,
+                )
 
         except Exception as e:
             logger.exception(f"Error for index {i}: {e}")
@@ -4646,9 +4714,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         for _ in range(max_len)
                                     ],
                                 }
-                            eval_results[str(prompt_eval_config_id)]["results"][
-                                run_index
-                            ] = {"status": StatusType.RUNNING.value}
+                            results = eval_results[str(prompt_eval_config_id)][
+                                "results"
+                            ]
+                            while len(results) <= run_index:
+                                results.append({"status": StatusType.COMPLETED.value})
+                            results[run_index] = {"status": StatusType.RUNNING.value}
 
                         else:
                             eval_results[str(evaluation.id)] = {

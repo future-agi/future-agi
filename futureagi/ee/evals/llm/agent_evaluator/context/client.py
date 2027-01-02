@@ -80,6 +80,11 @@ def _ensure_provider_safe_turn_order(messages: list) -> list:
     return normalized
 
 
+def _chosen(tool_choice) -> dict:
+    """The keyword only when a choice was made, so other requests do not change."""
+    return {} if tool_choice is None else {"tool_choice": tool_choice}
+
+
 def content_would_be_cut(content: object) -> TypeGuard[str]:
     """Whether Layer 1 cuts a message with this content: a string over the cap.
 
@@ -131,7 +136,7 @@ class EvalLLMClient(FalconLLMClient):
 
     # ── Public stream override ────────────────────────────────────────
 
-    async def stream_completion(self, messages, tools=None):
+    async def stream_completion(self, messages, tools=None, *, tool_choice=None):
         """Apply the 4-layer defense, then delegate to the parent stream.
 
         Any unexpected exception in the defense pipeline is logged and
@@ -163,11 +168,13 @@ class EvalLLMClient(FalconLLMClient):
                 )
         from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 
-        messages = sanitize_judge_messages(messages)
+        messages = sanitize_judge_messages(messages, say_what=True)
         messages = _ensure_provider_safe_turn_order(messages)
         # Closing this wrapper closes the parent stream at once, in the task
         # that opened it, instead of leaving it to the loop's finalizer.
-        async with aclosing(super().stream_completion(messages, tools)) as stream:
+        async with aclosing(
+            super().stream_completion(messages, tools, **_chosen(tool_choice))
+        ) as stream:
             async for chunk in stream:
                 yield chunk
 
@@ -561,3 +568,37 @@ class EvalLLMClient(FalconLLMClient):
                     continue
             new_content.append(part)
         return {**msg, "content": new_content}
+
+
+class JudgeModelClient(FalconLLMClient):
+    """The model client of a v2 judge run: it sends what the run decided to send.
+
+    The run's host keeps the transcript inside the window and writes the final and
+    repair requests, so there are no cuts, summaries or hints here. Left are the
+    two things every judge request needs: references to our own storage are
+    withheld, and the turn order is one that strict providers accept.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # One recovery for the whole run, shared by transport and empty replies.
+        self.retry_budget = 1
+        # Structured output, media and thinking blocks on the Claude routes too.
+        self.provider_features = "v2"
+        # The results of its tools, each once. A result stays here when the run trims it.
+        self.results_read: dict[str, None] = {}
+
+    async def stream_completion(self, messages, tools=None, *, tool_choice=None):
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
+        messages = _ensure_provider_safe_turn_order(
+            sanitize_judge_messages(messages, say_what=True)
+        )
+        for message in messages:
+            if message.get("role") == "tool":
+                self.results_read[str(message.get("content") or "")] = None
+        async with aclosing(
+            super().stream_completion(messages, tools, **_chosen(tool_choice))
+        ) as stream:
+            async for chunk in stream:
+                yield chunk

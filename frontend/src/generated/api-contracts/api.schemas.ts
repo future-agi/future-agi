@@ -12798,6 +12798,19 @@ export const FalconMessageApiRole = {
   system: "system",
 } as const;
 
+export type FalconMessageApiConfirmationResult =
+  (typeof FalconMessageApiConfirmationResult)[keyof typeof FalconMessageApiConfirmationResult];
+
+export const FalconMessageApiConfirmationResult = {
+  confirmed: "confirmed",
+  cancelled: "cancelled",
+  answered_in_the_chat: "answered in the chat",
+  not_carried_out: "not carried out",
+  carried_out_in_part: "carried out in part",
+  asked_again: "asked again",
+  not_known: "not known",
+} as const;
+
 export type FalconMessageApiThoughts = { [key: string]: unknown };
 
 export type FalconMessageApiToolCalls = { [key: string]: unknown };
@@ -12835,8 +12848,34 @@ export interface FalconMessageApi {
    * @maximum 2147483647
    */
   latency_ms?: number;
+  readonly confirmation_result?: FalconMessageApiConfirmationResult;
+  /** Whether the reply was stopped before it was finished. */
+  readonly stopped?: boolean;
+  /**
+   * Why the reply failed, as the person was told.
+   * @minLength 1
+   */
+  readonly error?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface FalconOpenConfirmationCallApi {
+  /** @minLength 1 */
+  tool_name: string;
+  text: string;
+  details: string;
+  details_open: boolean;
+}
+
+export interface FalconOpenConfirmationApi {
+  /** @minLength 1 */
+  question_id: string;
+  /** @minLength 1 */
+  message_id: string;
+  calls: FalconOpenConfirmationCallApi[];
+  also_covers: string[];
+  destructive: boolean;
 }
 
 export type FalconConversationDetailApiMetadata = { [key: string]: unknown };
@@ -12855,6 +12894,7 @@ export interface FalconConversationDetailApi {
   context_page?: string;
   metadata?: FalconConversationDetailApiMetadata;
   readonly messages?: readonly FalconMessageApi[];
+  open_confirmation?: FalconOpenConfirmationApi;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -12931,6 +12971,7 @@ export interface MCPConnectorListApi {
   is_verified?: boolean;
   readonly tool_count?: string;
   last_discovery_at?: string;
+  readonly discovery_warning?: string;
   last_error?: string;
   readonly created_at?: string;
 }
@@ -13022,6 +13063,7 @@ export interface MCPConnectorDetailApi {
   discovered_tools?: MCPConnectorDetailApiDiscoveredTools;
   enabled_tool_names?: MCPConnectorDetailApiEnabledToolNames;
   last_discovery_at?: string;
+  readonly discovery_warning?: string;
   last_error?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -42717,8 +42759,11 @@ export type TestEvalTemplateApiConfigParamsDesc = { [key: string]: unknown };
 export type TestEvalTemplateApiConfigParamsOption = { [key: string]: unknown };
 
 export interface TestEvalTemplateApi {
-  config: TestEvalTemplateApiConfig;
-  /** @maxLength 100 */
+  config?: TestEvalTemplateApiConfig;
+  /**
+   * The judge. Left out: the model saved on the template, or turing_large for criteria that are not saved.
+   * @maxLength 100
+   */
   model?: string;
   eval_tags?: string[];
   criteria?: string;
@@ -42729,14 +42774,14 @@ export interface TestEvalTemplateApi {
    * @minLength 1
    * @maxLength 255
    */
-  name: string;
+  name?: string;
   /** @maxLength 255 */
   description?: string;
   /**
    * @minLength 1
    * @maxLength 50
    */
-  output_type: string;
+  output_type?: string;
   check_internet?: boolean;
   required_keys?: string[];
   /** @minLength 1 */
@@ -94136,6 +94181,13 @@ export interface UserAlertMonitorListItemApi {
   is_mute: boolean;
   threshold_type: UserAlertMonitorListItemApiThresholdType;
   threshold_rule: UserAlertMonitorListItemApiThresholdRule;
+  /** @minLength 1 */
+  threshold_operator?: string;
+  critical_threshold_value?: number;
+  warning_threshold_value?: number;
+  project_id?: string;
+  /** @minLength 1 */
+  project_name?: string;
   trends: UserAlertMonitorTrendApi[];
 }
 
@@ -104498,6 +104550,19 @@ export type ModelHubKbSupportedEmbeddingModelsParams = {
 
 export type ModelHubKbDownloadFileParams = {
   file_id: string;
+};
+
+export type ModelHubKnowledgeBaseGetListParams = {
+  search?: string;
+  sort?: string;
+  /**
+   * @minimum 0
+   */
+  page_number?: number;
+  /**
+   * @minimum 1
+   */
+  page_size?: number;
 };
 
 export type LeaderboardsListParams = {

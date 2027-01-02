@@ -375,8 +375,7 @@ def test_meteor_body_without_preprocessing_reports_required():
         reference="the cat sat",
         hypothesis="the cat sat",
     )
-    assert r["score"] == 0.0
-    assert "preprocessing" in r["reason"].lower()
+    assert r == {"status": "error", "error_code": "meteor_unavailable"}
 
 
 def test_meteor_perfect_match_high():

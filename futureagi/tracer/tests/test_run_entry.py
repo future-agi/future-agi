@@ -56,6 +56,27 @@ class TestRunEntrySpan:
         assert entry.config_hash and len(entry.config_hash) == 64
         assert entry.error is False
 
+    def test_skipped_code_result_has_no_vote(
+        self,
+        observation_span,
+        custom_eval_config,
+        eval_task,
+        stub_cost_log,
+        stub_run_eval,
+    ):
+        entry = _span_entry(eval_task, observation_span, custom_eval_config)
+        from evaluations.result_status import SkippedValue
+
+        stub_run_eval(value=SkippedValue("N/A"), reason="not applicable")
+        assert run_entry(entry) == EvalEntryStatus.SKIPPED
+        entry.refresh_from_db()
+        assert entry.skipped_reason == "not_applicable"
+        assert (
+            entry.output_bool is None
+            and not entry.output_str_list
+            and not entry.output_str
+        )
+
     def test_published_code_evaluator_without_a_model_passes(
         self,
         auth_client,

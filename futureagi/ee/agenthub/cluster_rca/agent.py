@@ -487,6 +487,12 @@ def _expand_set(expand: Any) -> set[str]:
 
 logger = structlog.get_logger(__name__)
 
+# What the customer reads when a model call fails.
+MODEL_FAILED = (
+    "The AI model did not answer, so the analysis could not be finished. Please try "
+    "again in a few minutes."
+)
+
 
 # ----------------------------------------------------------------------------
 # AGENT
@@ -558,6 +564,10 @@ class ClusterAnalysisAgent:
     _read_eval_config_uuids: set[str] | None = None
     _eval_config_read: bool = False
     _forcing_synthesis: bool = False
+
+    # Whether a model call answered at all, and whether one broke the run off.
+    _model_replied = False
+    _model_failed = False
 
     def __init__(
         self,
@@ -1101,6 +1111,7 @@ class ClusterAnalysisAgent:
                 self.total_cost_usd += _result.cost_usd
                 response = _result.response
                 choice = response.choices[0]
+                self._model_replied = True
 
                 # Surface the model's reasoning + any verbalized text so callers
                 # (CLI harness, FE) can observe HOW the agent decides, not just
@@ -1239,15 +1250,21 @@ class ClusterAnalysisAgent:
                     cluster_id=self.cluster_id,
                     turn=turn + 1,
                 )
-                self._emit(AgentErrorEvent(message=str(exc), turn=turn + 1))
+                # The reason is in the log. It names providers and holds codes.
+                self._emit(AgentErrorEvent(message=MODEL_FAILED, turn=turn + 1))
+                self._model_failed = True
                 terminated_reason = "error"
                 break
 
         # Resource-class termination backstop: a run must never end on dead-air.
         # If the loop exhausted its budget (or the model stopped) without a
         # synthesis, force one so the stream always closes on an answer.
+        # Not when the model never answered: nothing was investigated, and a text
+        # about the cluster would be made up. The error says what happened.
         if self._stop_requested():
             terminated_reason = "stopped"
+        elif self._model_failed and not self._model_replied:
+            pass
         elif self.synthesis is None and terminated_reason in (
             "max_turns",
             "stop",
@@ -1450,6 +1467,9 @@ class ClusterAnalysisAgent:
                 "pattern observed across the cluster."
             )
             evidence = list(top.evidence_trace_ids)
+        elif self._model_failed:
+            # It broke off before it found anything. That is no finding.
+            return
         else:
             synth = (
                 "No dominant failure pattern emerged within the investigation "

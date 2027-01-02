@@ -741,12 +741,11 @@ def _events_named(events, name):
     return [event for event in events if event.get("event") == name]
 
 
-def _trace_not_found_body():
+def _trace_not_found_body(code="TRACE_NOT_FOUND"):
     from tfc.utils.error_codes import get_error_message
     from tfc.utils.general_methods import GeneralMethods
 
-    message = f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
-    return GeneralMethods().not_found(message).data
+    return GeneralMethods().not_found(get_error_message(code)).data
 
 
 @pytest.mark.unit
@@ -792,7 +791,7 @@ def test_trace_detail_not_found_log_records_only_scope_flags(monkeypatch):
         )
 
     assert response.status_code == 404
-    assert response.data == _trace_not_found_body()
+    assert response.data == _trace_not_found_body("TRACE_NOT_FOUND_HERE")
     [event] = _events_named(events, "trace_detail_not_found")
     assert event["project_pinned"] is True
     assert event["run_scoped"] is True

@@ -1,0 +1,2192 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "d0cbf57af46c0322"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Read my dataset"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_0",
+        "description": "Test tool extra_0.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_1",
+        "description": "Test tool extra_1.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_2",
+        "description": "Test tool extra_2.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_3",
+        "description": "Test tool extra_3.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_4",
+        "description": "Test tool extra_4.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_5",
+        "description": "Test tool extra_5.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_6",
+        "description": "Test tool extra_6.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_7",
+        "description": "Test tool extra_7.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_8",
+        "description": "Test tool extra_8.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_9",
+        "description": "Test tool extra_9.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_10",
+        "description": "Test tool extra_10.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_11",
+        "description": "Test tool extra_11.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_12",
+        "description": "Test tool extra_12.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_13",
+        "description": "Test tool extra_13.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_14",
+        "description": "Test tool extra_14.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_15",
+        "description": "Test tool extra_15.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_16",
+        "description": "Test tool extra_16.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_17",
+        "description": "Test tool extra_17.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_18",
+        "description": "Test tool extra_18.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_19",
+        "description": "Test tool extra_19.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_20",
+        "description": "Test tool extra_20.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_21",
+        "description": "Test tool extra_21.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_22",
+        "description": "Test tool extra_22.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_23",
+        "description": "Test tool extra_23.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_24",
+        "description": "Test tool extra_24.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_25",
+        "description": "Test tool extra_25.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_26",
+        "description": "Test tool extra_26.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_27",
+        "description": "Test tool extra_27.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "d0cbf57af46c0322"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Read my dataset"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "extra_44",
+          "arguments": "{}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "extra_1",
+          "arguments": "{}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\nextra 44\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": "⟦tool_result⟧\nextra 1\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_0",
+        "description": "Test tool extra_0.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_1",
+        "description": "Test tool extra_1.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_2",
+        "description": "Test tool extra_2.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_3",
+        "description": "Test tool extra_3.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_4",
+        "description": "Test tool extra_4.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_5",
+        "description": "Test tool extra_5.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_6",
+        "description": "Test tool extra_6.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_7",
+        "description": "Test tool extra_7.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_8",
+        "description": "Test tool extra_8.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_9",
+        "description": "Test tool extra_9.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_10",
+        "description": "Test tool extra_10.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_11",
+        "description": "Test tool extra_11.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_12",
+        "description": "Test tool extra_12.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_13",
+        "description": "Test tool extra_13.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_14",
+        "description": "Test tool extra_14.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_15",
+        "description": "Test tool extra_15.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_16",
+        "description": "Test tool extra_16.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_17",
+        "description": "Test tool extra_17.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_18",
+        "description": "Test tool extra_18.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_19",
+        "description": "Test tool extra_19.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_20",
+        "description": "Test tool extra_20.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_21",
+        "description": "Test tool extra_21.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_22",
+        "description": "Test tool extra_22.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_23",
+        "description": "Test tool extra_23.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_24",
+        "description": "Test tool extra_24.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_25",
+        "description": "Test tool extra_25.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_26",
+        "description": "Test tool extra_26.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_27",
+        "description": "Test tool extra_27.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "extra_44",
+        "description": "Test tool extra_44.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "datasets",
+      "tool_count": 40,
+      "total_tools_available": 57
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "extra_44",
+      "tool_description": "Test tool extra_44.",
+      "params": {},
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "extra_1",
+      "tool_description": "Test tool extra_1.",
+      "params": {},
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "extra_44",
+      "status": "completed",
+      "result_summary": "extra 44",
+      "result_full": "extra 44",
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "extra_1",
+      "status": "completed",
+      "result_summary": "extra 1",
+      "result_full": "extra 1",
+      "step": 2
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 2,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Read.",
+      "message_id": "<id-1>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Read.",
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "extra_44",
+      "tool_description": "Test tool extra_44.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "extra 44",
+      "result_full": "extra 44",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "extra_1",
+      "tool_description": "Test tool extra_1.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "extra 1",
+      "result_full": "extra 1",
+      "step": 2
+     }
+    ],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "datasets",
+    "input_tokens": 200,
+    "output_tokens": 20,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "datasets",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "make_key",
+     "extra_0",
+     "extra_1",
+     "extra_2",
+     "extra_3",
+     "extra_4",
+     "extra_5",
+     "extra_6",
+     "extra_7",
+     "extra_8",
+     "extra_9",
+     "extra_10",
+     "extra_11",
+     "extra_12",
+     "extra_13",
+     "extra_14",
+     "extra_15",
+     "extra_16",
+     "extra_17",
+     "extra_18",
+     "extra_19",
+     "extra_20",
+     "extra_21",
+     "extra_22",
+     "extra_23",
+     "extra_24",
+     "extra_25",
+     "extra_26",
+     "extra_27",
+     "extra_44"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "extra_0",
+     "extra_1",
+     "extra_2",
+     "extra_3",
+     "extra_4",
+     "extra_5",
+     "extra_6",
+     "extra_7",
+     "extra_8",
+     "extra_9",
+     "extra_10",
+     "extra_11",
+     "extra_12",
+     "extra_13",
+     "extra_14",
+     "extra_15",
+     "extra_16",
+     "extra_17",
+     "extra_18",
+     "extra_19",
+     "extra_20",
+     "extra_21",
+     "extra_22",
+     "extra_23",
+     "extra_24",
+     "extra_25",
+     "extra_26",
+     "extra_27",
+     "extra_28",
+     "extra_29",
+     "extra_30",
+     "extra_31",
+     "extra_32",
+     "extra_33",
+     "extra_34",
+     "extra_35",
+     "extra_36",
+     "extra_37",
+     "extra_38",
+     "extra_39",
+     "extra_40",
+     "extra_41",
+     "extra_42",
+     "extra_43",
+     "extra_44"
+    ],
+    "partial_content": "Read.",
+    "final_turn_content": "Read.",
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "extra_44",
+      "tool_description": "Test tool extra_44.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "extra 44",
+      "result_full": "extra 44",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "extra_1",
+      "tool_description": "Test tool extra_1.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "extra 1",
+      "result_full": "extra 1",
+      "step": 2
+     }
+    ],
+    "tokens": [
+     200,
+     20
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  }
+ ],
+ "ran": {
+  "extra_1": [
+   {
+    "item": "one",
+    "limit": 10
+   }
+  ],
+  "extra_44": [
+   {
+    "item": "one",
+    "limit": 10
+   }
+  ]
+ }
+}

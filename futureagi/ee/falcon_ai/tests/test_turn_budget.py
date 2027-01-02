@@ -302,7 +302,8 @@ class TestNotesReachGemini:
         # The title is made of the person's own message, and neither the reply that is
         # saved nor what the client is sent holds the note.
         assert [m["content"] for m in title if m["role"] == "user"] == [
-            "Go through every trace one at a time and summarise each"
+            "Go through every trace one at a time and summarise each",
+            "Write the title of this conversation.",
         ]
         shown = json.dumps(
             [result, *map(list, send_callback.call_args_list)], default=str

@@ -1,0 +1,115 @@
+{
+ "requests": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "78f841243374eb5f"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    }
+   ],
+   "tools": null,
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  }
+ ],
+ "events": [
+  {
+   "type": "mode_detected",
+   "data": {
+    "mode": "datasets",
+    "tool_count": 0,
+    "total_tools_available": 0
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-1>",
+    "iteration": 1,
+    "max_iterations": 1
+   }
+  },
+  {
+   "type": "text_delta",
+   "data": {
+    "delta": "{\"result\": \"Fail\", \"explanation\": \"The refund was not made.\"}",
+    "message_id": "<id-1>"
+   }
+  }
+ ],
+ "loop_results": [
+  {
+   "id": "<id-1>",
+   "content": "{\"result\": \"Fail\", \"explanation\": \"The refund was not made.\"}",
+   "tool_calls": [],
+   "completion_card": null,
+   "model_used": "served-model",
+   "mode": "datasets",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "title": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "outcome": {
+  "name": "AgentEvaluator",
+  "display_name": "Agent Evaluation",
+  "data": {
+   "result": "Fail"
+  },
+  "failure": true,
+  "metadata": {
+   "$text": "eb1544dfa5e7b7b7"
+  },
+  "reason": "The refund was not made.",
+  "runtime": "<ms>",
+  "model": "turing_large",
+  "metrics": [
+   {
+    "id": "agent_eval_score",
+    "value": "Fail"
+   }
+  ],
+  "datapoint_field_annotations": null
+ },
+ "tokens": {
+  "total_tokens": 110,
+  "prompt_tokens": 100,
+  "completion_tokens": 10
+ },
+ "unused_replies": 0
+}

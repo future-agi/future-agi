@@ -174,3 +174,67 @@ test('a census marker is counted with and without the line', () => {
   echoed([{ role: 'user', content: `${CLOCK}\n\n${marker}` }]);
   assert.equal(count(), 2);
 });
+
+const CHAT = 'e2e-script-mock-llm-test';
+const ask = (messages, more = {}) =>
+  call('POST', '/v1/chat/completions', { model: 'gpt-4o-mini', messages, ...more });
+const deltas = (raw) => raw.split('\n\n').filter((line) => line.startsWith('data: {'))
+  .map((line) => JSON.parse(line.slice(6)));
+
+test('a script answers each turn of its chat, and every other chat gets the echo', () => {
+  const look = { name: 'list_datasets', arguments: { page: 1 } };
+  const drop = { name: 'delete_datasets', arguments: { dataset_ids: ['a', 'b'] } };
+  assert.equal(call('POST', '/__scripts/mock-test', [
+    { chat: CHAT, title: 'Old datasets', turns: [{ calls: [look, look] }, { text: 'Two of them.', calls: [drop] }] },
+    { chat: CHAT, user: 'yes', turns: [{ text: 'Both are gone.' }] },
+  ]).status, 200);
+
+  const asked = [{ role: 'system', content: 's' }, { role: 'user', content: `Tidy up ${CHAT}` }];
+  const first = ask(asked).body.choices[0];
+  assert.equal(first.finish_reason, 'tool_calls');
+  assert.deepEqual(first.message.tool_calls.map((made) => [made.id, made.function.name]),
+    [['call_0_0', 'list_datasets'], ['call_0_1', 'list_datasets']]);
+
+  const looked = [...asked, first.message, { role: 'tool', tool_call_id: 'call_0_0', content: '[]' }];
+  const chunks = deltas(ask(looked, { stream: true }).raw);
+  assert.equal(chunks.map((c) => c.choices[0]?.delta.content ?? '').join(''), 'Two of them.');
+  const parts = chunks.flatMap((c) => c.choices[0]?.delta.tool_calls ?? []);
+  assert.deepEqual(JSON.parse(parts.map((part) => part.function.arguments).join('')), drop.arguments);
+  assert.equal(chunks.at(-2).choices[0].finish_reason, 'tool_calls');
+  assert.equal(chunks.at(-1).usage.total_tokens, 150);
+
+  // The answer to a question starts a script of its own, also below notes of the host.
+  const agreed = [...looked, { role: 'assistant', content: 'Shall I?' }, { role: 'user', content: [{ type: 'text', text: 'yes' }] }];
+  assert.equal(ask(agreed).body.choices[0].message.content, 'Both are gone.');
+  const over = [...agreed, { role: 'assistant', content: 'Both are gone.' }, { role: 'user', content: 'Answer now.' }];
+  assert.match(ask(over).body.choices[0].message.content, /no further turn/);
+
+  const title = [{ role: 'system', content: 'Generate a short title (max 6 words).' }, asked[1], { role: 'assistant', content: 'x' }];
+  assert.equal(ask(title).body.choices[0].message.content, 'Old datasets');
+  assert.equal(ask([{ role: 'user', content: 'yes' }]).body.choices[0].message.content, 'echo: yes');
+  assert.deepEqual(call('GET', '/__requests/mock-test').body.requests.map((r) => r.turn), [0, 1, 0, 1, 'title']);
+
+  assert.equal(call('DELETE', '/__scripts/mock-test').status, 200);
+  assert.match(ask(asked).body.choices[0].message.content, /^echo: /);
+});
+
+test('a script finds an id that was made at run time in the request', () => {
+  const read = { name: 'explore_trace', arguments: { eval_id: { $match: 'eval_id: ([a-f0-9]+)' }, action: 'overview' } };
+  call('POST', '/__scripts/mock-test', [{ chat: CHAT, turns: [{ calls: [read] }] }]);
+  const [made] = ask([{ role: 'system', content: 'Use eval_id: ab12.' }, { role: 'user', content: CHAT }]).body.choices[0].message.tool_calls;
+  assert.deepEqual(JSON.parse(made.function.arguments), { eval_id: 'ab12', action: 'overview' });
+});
+
+test('a script that could not be followed is refused', () => {
+  const turns = [{ text: 'Hello.' }];
+  for (const wrong of [{}, [{ chat: 'short', turns }], [{ chat: CHAT, turns: [] }], [{ chat: CHAT, turns: [{}] }],
+    [{ chat: CHAT, turns: [{ calls: [{ name: 'x' }] }] }], [{ chat: CHAT, turns: [{ text: 'x', hold: 120001 }] }]])
+    assert.equal(call('POST', '/__scripts/mock-test', wrong).status, 400);
+});
+
+test('an agent may send a large chat, and only that route takes it', () => {
+  const large = 'x'.repeat(300000);
+  assert.equal(ask([{ role: 'user', content: 'hi' }, { role: 'assistant', content: large }]).status, 200);
+  assert.equal(call('POST', '/v1/embeddings', { input: large }).status, 413);
+  assert.equal(ask([{ role: 'user', content: 'x'.repeat(4194304) }]).status, 413);
+});

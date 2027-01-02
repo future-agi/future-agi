@@ -1691,6 +1691,13 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
 | `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
 | `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
+| `config.agentEngineChat` | `"python"` | [AGENT_ENGINE_CHAT] chat loop profile. `python` preserves the legacy loop; changes need a rolling restart. |
+| `config.agentEngineEval` | `"python"` | [AGENT_ENGINE_EVAL] evaluation loop profile. `python` preserves the legacy loop; changes need a rolling restart. |
+| `config.agentEngineOrgs` | `""` | [AGENT_ENGINE_ORGS] optional organization profiles, for example `<org uuid>=omega,<org uuid>:eval=python_v2`; an entry with a typing error puts its organization on `python`. |
+| `config.agentEngineSecondLook` | `false` | [AGENT_ENGINE_SECOND_LOOK] enable the optional Omega judge second look. It is off by default and applies only to Omega judges. |
+| `config.omegaEngineNode` | `""` | [OMEGA_ENGINE_NODE] Node executable used by the Omega engine. Empty keeps Omega unavailable and resolves to `python_v2`. |
+| `config.omegaEngineBundle` | `""` | [OMEGA_ENGINE_BUNDLE] Omega engine bundle path. Empty keeps Omega unavailable and resolves to `python_v2`. |
+| `config.omegaEngineMemory` | `false` | [OMEGA_ENGINE_MEMORY] let Omega rank chat memories in a second Node process, for `omega` only. Off by default: they are ranked by their words in Python, which finds more. |
 | `config.omegaEeInternalUrl` | `""` | [OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `omega.gateway.ee.url`, `OMEGA_REMOTE_BASE_URL`, or `config.extraEnv` sets one). |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |

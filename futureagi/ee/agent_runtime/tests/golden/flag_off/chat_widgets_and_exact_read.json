@@ -1,0 +1,1385 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "e479a7aa045dae47"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Draw the trace"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "render_widget",
+        "description": "Test tool render_widget.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "e479a7aa045dae47"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Draw the trace"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "render_widget",
+          "arguments": "{}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "read_trace_span",
+          "arguments": "{\"item\": \"s\", \"exact\": true}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"action\": \"add\", \"widget\": {\"type\": \"metric_card\"}}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": {
+        "$text": "1ee568607bffd821"
+       }
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "render_widget",
+        "description": "Test tool render_widget.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "e479a7aa045dae47"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Draw the trace"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "render_widget",
+          "arguments": "{}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "read_trace_span",
+          "arguments": "{\"item\": \"s\", \"exact\": true}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"action\": \"add\", \"widget\": {\"type\": \"metric_card\"}}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": {
+        "$text": "1ee568607bffd821"
+       }
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "read_trace_span",
+          "arguments": "{\"item\": \"s\"}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": {
+        "$text": "244ab4026fd98026"
+       }
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "render_widget",
+        "description": "Test tool render_widget.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "imagine",
+      "tool_count": 14,
+      "total_tools_available": 14
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "render_widget",
+      "tool_description": "Test tool render_widget.",
+      "params": {},
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s",
+       "exact": true
+      },
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "render_widget",
+      "status": "completed",
+      "result_summary": "Result with 2 fields: action, widget",
+      "result_full": "{\"action\": \"add\", \"widget\": {\"type\": \"metric_card\"}}",
+      "step": 1
+     }
+    },
+    {
+     "type": "widget_render",
+     "data": {
+      "message_id": "<id-1>",
+      "action": "add",
+      "widget": {
+       "type": "metric_card"
+      }
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "read_trace_span",
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 2
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 2,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s"
+      },
+      "step": 3
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "read_trace_span",
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 3
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 3,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Drawn.",
+      "message_id": "<id-1>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Drawn.",
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "render_widget",
+      "tool_description": "Test tool render_widget.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "Result with 2 fields: action, widget",
+      "result_full": "{\"action\": \"add\", \"widget\": {\"type\": \"metric_card\"}}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s",
+       "exact": true
+      },
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s"
+      },
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 3
+     }
+    ],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "imagine",
+    "input_tokens": 300,
+    "output_tokens": 30,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "imagine",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_trace_span",
+     "render_widget",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_trace_span",
+     "render_widget",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "partial_content": "Drawn.",
+    "final_turn_content": "Drawn.",
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "render_widget",
+      "tool_description": "Test tool render_widget.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "Result with 2 fields: action, widget",
+      "result_full": "{\"action\": \"add\", \"widget\": {\"type\": \"metric_card\"}}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s",
+       "exact": true
+      },
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "read_trace_span",
+      "tool_description": "Test tool read_trace_span.",
+      "params": {
+       "item": "s"
+      },
+      "status": "completed",
+      "result_summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+      "result_full": {
+       "$text": "5c0e0ea421571c30"
+      },
+      "step": 3
+     }
+    ],
+    "tokens": [
+     300,
+     30
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  }
+ ],
+ "ran": {
+  "read_trace_span": [
+   {
+    "item": "s",
+    "limit": 10
+   },
+   {
+    "item": "s",
+    "limit": 10
+   }
+  ],
+  "render_widget": [
+   {
+    "item": "one",
+    "limit": 10
+   }
+  ]
+ }
+}

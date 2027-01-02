@@ -15,6 +15,9 @@ The split keeps each concern independently testable and lets the
 defense layers be reasoned about one at a time.
 """
 
-from ee.evals.llm.agent_evaluator.context.client import EvalLLMClient
+from ee.evals.llm.agent_evaluator.context.client import (
+    EvalLLMClient,
+    JudgeModelClient,
+)
 
-__all__ = ["EvalLLMClient"]
+__all__ = ["EvalLLMClient", "JudgeModelClient"]

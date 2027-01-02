@@ -1,9 +1,11 @@
-import React from "react";
+import React, { useRef } from "react";
 import PropTypes from "prop-types";
+import { enqueueSnackbar } from "notistack";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
 import Iconify from "src/components/iconify";
+import { downloadFile } from "../hooks/useFalconAPI";
 
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return "0 B";
@@ -26,9 +28,19 @@ function getFileIcon(contentType) {
 }
 
 export default function AttachedFileChip({ file, onRemove, readOnly }) {
-  const handleClick = () => {
-    if (file.url) {
-      window.open(file.url, "_blank", "noopener,noreferrer");
+  const isDownloading = useRef(false);
+
+  const handleClick = async () => {
+    if (!file.url || isDownloading.current) return;
+    isDownloading.current = true;
+    try {
+      await downloadFile(file);
+    } catch {
+      enqueueSnackbar("Could not download the file. Please try again.", {
+        variant: "error",
+      });
+    } finally {
+      isDownloading.current = false;
     }
   };
 

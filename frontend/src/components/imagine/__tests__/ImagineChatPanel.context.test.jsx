@@ -59,7 +59,7 @@ const FILE = {
   content_type: "text/csv",
 };
 
-async function openPanel() {
+async function openPanel(props) {
   const store = createFalconStore();
   useImagineStore.getState().setConversationId("conv-1", CONVERSATION_KEY);
   render(
@@ -70,6 +70,7 @@ async function openPanel() {
       traceId="trace-1"
       projectId="project-1"
       store={store}
+      {...props}
     />,
   );
   await act(async () => {
@@ -133,6 +134,28 @@ describe("ImagineChatPanel context picker", () => {
       entity_id: "trace-1",
       extra: { projectId: "project-1" },
     });
+  });
+
+  it("says which widgets the view shows, so Falcon can change them", async () => {
+    await openPanel({
+      widgets: [
+        {
+          id: "w-44b893da",
+          type: "bar_chart",
+          title: "Span latency",
+          config: { series: [1, 2] },
+          _source: { traceId: "trace-1" },
+        },
+      ],
+    });
+    expect(sentChat("Remove the chart").context.widgets).toEqual([
+      { id: "w-44b893da", type: "bar_chart", title: "Span latency" },
+    ]);
+  });
+
+  it("says that an empty view has none", async () => {
+    await openPanel();
+    expect(sentChat("Remove the chart").context.widgets).toEqual([]);
   });
 
   it("sends no second context while Auto is picked", async () => {

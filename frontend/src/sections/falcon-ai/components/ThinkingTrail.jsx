@@ -20,7 +20,8 @@ export default function ThinkingTrail({ toolCalls, isStreaming = false }) {
   const [elapsed, setElapsed] = useState(null);
 
   const steps = classifySteps(toolCalls);
-  const { total, failed, retried, current } = trailSummary(steps);
+  const { total, failed, retried, waiting, cancelled, asked, current } =
+    trailSummary(steps);
   const live = isStreaming && Boolean(current);
 
   useEffect(() => {
@@ -38,6 +39,9 @@ export default function ThinkingTrail({ toolCalls, isStreaming = false }) {
   const parts = [stepLabel];
   if (elapsed !== null && !live) parts.push(formatElapsed(elapsed));
   if (retried > 0) parts.push(`${retried} retried`);
+  if (waiting > 0) parts.push(`${waiting} waiting for you`);
+  if (cancelled > 0) parts.push(`${cancelled} cancelled`);
+  if (asked > 0) parts.push(`${asked} needed your OK`);
   if (failed > 0) parts.push(`${failed} failed`);
 
   const summaryText = live
@@ -48,12 +52,16 @@ export default function ThinkingTrail({ toolCalls, isStreaming = false }) {
     ? "solar:refresh-linear"
     : failed > 0
       ? "solar:danger-triangle-linear"
-      : "solar:check-circle-linear";
+      : waiting > 0
+        ? "solar:clock-circle-linear"
+        : "solar:check-circle-linear";
   const iconColor = live
     ? "text.secondary"
     : failed > 0
       ? "error.main"
-      : "success.main";
+      : waiting + cancelled + asked > 0
+        ? "text.secondary"
+        : "success.main";
 
   return (
     <Box sx={{ my: 0.75 }}>

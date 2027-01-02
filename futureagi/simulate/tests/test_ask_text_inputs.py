@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import model_hub.views.utils.evals as evals_module
+from agentic_eval.core.llm.judge_text_sanitizer import hide_link_credentials
 from model_hub.views.eval_runner import EvaluationRunner
 from simulate.models import SimulateEvalResult
 from simulate.models.test_execution import CallTranscript
@@ -153,8 +154,8 @@ def test_an_asks_inputs_are_read_as_text_when_the_instructions_look_like_media(
     detection,
     prompt,
 ):
-    """The value reaches the model whole as words and the row is answered; the
-    evaluator did not look for media in it."""
+    """The value reaches the model as words, without the signature in a link, and the
+    row is answered; the evaluator did not look for media in it."""
     text = PROMPTS[prompt]
     _agent_instructions(agent_version, text)
     template = _agent_template(organization, workspace, user)
@@ -167,7 +168,7 @@ def test_an_asks_inputs_are_read_as_text_when_the_instructions_look_like_media(
     assert len(agent_model.requests) == 1
     sent = _sent_text(agent_model)
     for part in text.split():
-        assert part.strip('[",]') in sent
+        assert hide_link_credentials(part.strip('[",]')) in sent
     _nothing_looked_for_media(detection)
 
 
@@ -661,7 +662,7 @@ def test_caller_run_eval_func_with_the_keyword_on_looks_for_none(
     _agent_run(organization, workspace, user, PICTURE, read_inputs_as_text=True)
 
     _nothing_looked_for_media(detection)
-    assert PICTURE in _sent_text(agent_model)
+    assert hide_link_credentials(PICTURE) in _sent_text(agent_model)
 
 
 @pytest.mark.django_db

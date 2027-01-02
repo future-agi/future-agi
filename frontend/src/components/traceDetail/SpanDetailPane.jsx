@@ -2859,9 +2859,7 @@ const SpanDetailPane = ({
               // Span-level or trace-level — include pass/fail summary so
               // Falcon can gate (no fabricated failures when everything passes).
               const total = (allEvals || []).length;
-              const passCount = (allEvals || []).filter(
-                (e) => e.score != null && e.score >= 50,
-              ).length;
+              const passCount = total - (failingEvals || []).length;
               openFixWithFalcon({
                 level: isRootSpan ? "trace" : "span",
                 context: {

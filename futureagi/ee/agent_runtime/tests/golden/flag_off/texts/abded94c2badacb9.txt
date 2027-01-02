@@ -1,0 +1,8 @@
+⟦replayed_assistant⟧
+[Tools: delete_dataset → Confirmation required before running 'delete_dataset' with parameters {"item": "refunds"} (this can delete or overwrite existing data). No changes were made.]
+Confirmation required before running:
+- Delete dataset (limit: 10) (this can delete or overwrite existing data)
+  `delete_dataset` with parameters `{"item":"refunds"}`
+
+Reply "yes" to proceed, or "cancel" to stop.
+⟦/replayed_assistant⟧

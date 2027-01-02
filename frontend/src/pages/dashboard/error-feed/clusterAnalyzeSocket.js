@@ -16,6 +16,10 @@
 
 import { notifyAccountSwitchedClose } from "src/components/websocket/socket-auth";
 import { requestWebSocketUrl } from "src/components/websocket/use-socket";
+import {
+  isOtherTurn,
+  newTurnId,
+} from "src/sections/falcon-ai/helpers/turns";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
 import {
@@ -699,7 +703,8 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
           {
             id: `err-${Date.now()}`,
             type: MESSAGE_TYPE.SYNTHESIS,
-            headline: data.error || "The analysis run failed.",
+            headline:
+              data.error || data.message || "The analysis run failed.",
             fix: "",
             confidence: CONFIDENCE.LOW,
             category: "error",
@@ -928,9 +933,33 @@ export async function runFollowUp({
   let answer = "";
   const openCalls = new Map(); // call_id → step id
 
+  // Ends the card of an answer that did not get finished. What was written stays,
+  // and why it ends there stands beside it, or in its place if nothing was.
+  const endUnfinished = (why) => {
+    handlers.delete(conversationId);
+    patchThread(clusterId, (t) => ({
+      ...t,
+      followUpRunState: RUN_STATE.DONE,
+      messages: t.messages.map((m) =>
+        m.id === subagentMsgId
+          ? {
+              ...m,
+              status: STREAM_STATUS.DONE,
+              answer: answer || why,
+              error: answer ? why : null,
+            }
+          : m,
+      ),
+    }));
+  };
+
+  // The server puts it into every frame: an error can be followed by the end of its
+  // turn, and the next question may have been asked by then.
+  const turnId = newTurnId();
+
   const handler = (parsed) => {
     const { type, data } = parsed;
-    if (!data) return;
+    if (!data || isOtherTurn({ id: turnId }, data)) return;
 
     if (type === CHAT_FRAME.TOOL_CALL_START) {
       const stepId = `${subagentMsgId}-${data.call_id}`;
@@ -982,8 +1011,13 @@ export async function runFollowUp({
       return;
     }
 
-    if (type === CHAT_FRAME.TEXT_DELTA) {
-      answer += data.delta || "";
+    if (
+      type === CHAT_FRAME.TEXT_DELTA ||
+      type === CHAT_FRAME.REPLY_RESTARTED
+    ) {
+      // The model began anew: what stays of the answer comes with the frame.
+      if (type === CHAT_FRAME.REPLY_RESTARTED) answer = data.content || "";
+      else answer += data.delta || "";
       patchThread(clusterId, (t) => ({
         ...t,
         messages: t.messages.map((m) =>
@@ -1006,64 +1040,22 @@ export async function runFollowUp({
     }
 
     if (type === CHAT_FRAME.CANCELLED) {
-      // The server ended the answer before it finished; keep what arrived.
-      patchThread(clusterId, (t) => ({
-        ...t,
-        followUpRunState: RUN_STATE.DONE,
-        messages: t.messages.map((m) =>
-          m.id === subagentMsgId
-            ? {
-                ...m,
-                status: STREAM_STATUS.DONE,
-                answer:
-                  answer ||
-                  "The answer was cancelled before it finished. Ask again.",
-              }
-            : m,
-        ),
-      }));
-      handlers.delete(conversationId);
+      endUnfinished("The answer was cancelled before it finished. Ask again.");
       return;
     }
 
-    if (type === CHAT_FRAME.ERROR) {
-      patchThread(clusterId, (t) => ({
-        ...t,
-        followUpRunState: RUN_STATE.DONE,
-        messages: t.messages.map((m) =>
-          m.id === subagentMsgId
-            ? {
-                ...m,
-                status: STREAM_STATUS.DONE,
-                answer: answer || data.error || "Something went wrong.",
-              }
-            : m,
-        ),
-      }));
-      handlers.delete(conversationId);
-    }
+    if (type === CHAT_FRAME.ERROR)
+      endUnfinished(data.error || data.message || "Something went wrong.");
   };
 
   // Same contract as a run: if the socket dies, close the answer out instead of
   // leaving the sub-agent card streaming forever.
-  const failFollowUp = () => {
-    handlers.delete(conversationId);
-    patchThread(clusterId, (t) => ({
-      ...t,
-      followUpRunState: RUN_STATE.DONE,
-      messages: t.messages.map((m) =>
-        m.id === subagentMsgId
-          ? {
-              ...m,
-              status: STREAM_STATUS.DONE,
-              answer:
-                answer ||
-                "The connection dropped before the answer arrived. Ask again.",
-            }
-          : m,
-      ),
-    }));
-  };
+  const failFollowUp = () =>
+    endUnfinished(
+      answer
+        ? "The connection dropped before the answer was finished. Ask again."
+        : "The connection dropped before the answer arrived. Ask again.",
+    );
 
   handlers.set(conversationId, { handle: handler, fail: failFollowUp });
 
@@ -1073,6 +1065,7 @@ export async function runFollowUp({
         type: "chat",
         message: outboundMessage,
         conversation_id: conversationId,
+        turn_id: turnId,
         context: {
           page: "error-feed",
           entity_type: "error_cluster",
@@ -1084,7 +1077,6 @@ export async function runFollowUp({
       workspaceId,
     );
   } catch {
-    handlers.delete(conversationId);
-    patchThread(clusterId, (t) => ({ ...t, followUpRunState: RUN_STATE.DONE }));
+    failFollowUp();
   }
 }

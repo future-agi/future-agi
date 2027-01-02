@@ -358,7 +358,7 @@ def test_agent_run_with_an_unreadable_trace_is_not_billed(
     run_eval_func.assert_not_called()
 
 
-NOT_FOR_LLM = "cannot read a whole span"
+NOT_FOR_LLM = "LLM evaluations cannot read the '"
 
 
 @pytest.mark.parametrize("eval_type", ["agent", "llm"])
@@ -382,17 +382,18 @@ NOT_FOR_LLM = "cannot read a whole span"
 def test_agent_run_without_what_the_judge_reads_is_not_billed(
     agent, auth_client, run_eval_func, eval_type, instructions, flags, mapping, reason
 ):
+    wanted = {
+        "name": "polite-judge",
+        "eval_type": eval_type,
+        "instructions": instructions,
+        "data_injection": flags,
+    }
     if eval_type == "llm" and not reason.startswith("'"):
-        reason = NOT_FOR_LLM
-    made = agent(
-        "create_eval_template",
-        {
-            "name": "polite-judge",
-            "eval_type": eval_type,
-            "instructions": instructions,
-            "data_injection": flags,
-        },
-    )
+        # It would judge an empty text, so nobody can save one.
+        with pytest.raises(APIExecutionError, match=NOT_FOR_LLM):
+            agent("create_eval_template", wanted)
+        return
+    made = agent("create_eval_template", wanted)
     arguments = {"template_id": made["id"], "mapping": mapping}
 
     with pytest.raises(APIExecutionError, match=reason) as refused:

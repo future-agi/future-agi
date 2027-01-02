@@ -29,6 +29,9 @@ VALID_WIDGET_TYPES = [
 ]
 
 
+MAX_DRAWN_WIDGETS = 100
+
+
 class WidgetPosition(PydanticBaseModel):
     row: int = Field(default=0, description="Grid row (0-indexed)")
     col: int = Field(default=0, description="Grid column (0-11, 12-column grid)")
@@ -130,6 +133,33 @@ class RenderWidgetInput(PydanticBaseModel):
     )
 
 
+def drawn_widgets(sent: Any) -> dict[str, dict[str, str]] | None:
+    """The widgets the page says it shows, by ID. None when it does not say."""
+    if not isinstance(sent, list):
+        return None
+    drawn = {}
+    for widget in sent[:MAX_DRAWN_WIDGETS]:
+        if isinstance(widget, dict) and isinstance(widget.get("id"), str):
+            drawn[widget["id"][:200]] = _about(widget)
+    return drawn
+
+
+def _about(widget: dict[str, Any]) -> dict[str, str]:
+    kind, title = widget.get("type"), widget.get("title")
+    return {
+        "type": kind if kind in VALID_WIDGET_TYPES else "widget",
+        "title": " ".join(title.split())[:80] if isinstance(title, str) else "",
+    }
+
+
+def drawn_lines(drawn: dict[str, dict[str, str]]) -> str:
+    """One line per widget. The titles are somebody's text: the caller frames them."""
+    return "\n".join(
+        f"{widget_id} | {about['type']} | {about['title'] or 'no title'}"
+        for widget_id, about in drawn.items()
+    )
+
+
 @register_tool
 class RenderWidgetTool(BaseTool):
     name = "render_widget"
@@ -163,6 +193,22 @@ class RenderWidgetTool(BaseTool):
             )
         if isinstance(params.widget, WidgetReference) and action != "remove":
             return ToolResult.validation_error(f"Widget type is required for {action}")
+        drawn = context.drawn_widgets
+        if (
+            action in ("update", "remove")
+            and params.widget is not None
+            and drawn is not None
+            and params.widget.id not in drawn
+        ):
+            # The page would ignore it, and the user would be told that it was done.
+            return ToolResult.validation_error(
+                f"The view has no widget '{params.widget.id}', so nothing was changed. "
+                + (
+                    f"Its widgets, as ID | type | title:\n{drawn_lines(drawn)}"
+                    if drawn
+                    else "It has no widgets."
+                )
+            )
 
         if action == "replace_all":
             widgets_data = []
@@ -179,6 +225,9 @@ class RenderWidgetTool(BaseTool):
                         f"Valid types: {', '.join(VALID_WIDGET_TYPES)}"
                     )
                 widgets_data.append(wd)
+            if drawn is not None:
+                drawn.clear()
+                drawn.update({wd["id"]: _about(wd) for wd in widgets_data})
             return ToolResult(
                 content=json.dumps({"action": "replace_all", "widgets": widgets_data})
             )
@@ -201,4 +250,10 @@ class RenderWidgetTool(BaseTool):
         if action == "add" and not widget_data.get("position"):
             widget_data["position"] = {"row": 0, "col": 0, "colSpan": 12, "rowSpan": 1}
 
+        if drawn is not None:
+            if action == "remove":
+                drawn.pop(widget_data["id"], None)
+            else:
+                before = drawn.get(widget_data["id"], {})
+                drawn[widget_data["id"]] = _about({**before, **widget_data})
         return ToolResult(content=json.dumps({"action": action, "widget": widget_data}))

@@ -78,6 +78,34 @@ EVAL_SET_TOTAL_COUNT = EVAL_SET_BUILT_IN_COUNT + EVAL_SET_CUSTOM_COUNT
 EVAL_SET_TYPE = "agent"
 
 
+# The pages a reply may link to (``frontend/src/routes/sections/dashboard.jsx``; a
+# test compares them). Left to itself the model makes addresses up, and they end on
+# the "not found" page.
+PAGE_LINKS = (
+    ("dataset", "/dashboard/develop/<dataset_id>"),
+    ("experiment", "/dashboard/develop/experiment/<experiment_id>"),
+    ("prompt", "/dashboard/workbench/create/<prompt_id>"),
+    ("evaluation template", "/dashboard/evaluations/<template_id>"),
+    ("eval task", "/dashboard/tasks/<task_id>"),
+    ("Observe project", "/dashboard/observe/<project_id>"),
+    ("trace", "/dashboard/observe/<project_id>/trace/<trace_id>"),
+    ("session", "/dashboard/observe/<project_id>/session/<session_id>"),
+    ("error cluster", "/dashboard/error-feed/<cluster_id>"),
+    ("dashboard", "/dashboard/dashboards/<dashboard_id>"),
+    ("agent", "/dashboard/simulate/agent-definitions/<agent_id>"),
+    ("environment", "/dashboard/simulate/environments/<environment_id>"),
+    ("annotation queue", "/dashboard/annotations/queues/<queue_id>"),
+    ("knowledge base", "/dashboard/knowledge/<knowledge_base_id>"),
+)
+LINK_RULES = (
+    "Of this app link only these pages, with an ID from a tool result, and never make "
+    "up another address: "
+    + ", ".join(f"{thing} {address}" for thing, address in PAGE_LINKS)
+    + ". For any other page of the app give its name without a link. An address that a "
+    "tool returned, such as documentation or a web source, can be linked as it is."
+)
+
+
 class PromptBuilder:
     def build(
         self,
@@ -367,7 +395,7 @@ class PromptBuilder:
             "confirm with the user first. List what will be deleted and ask 'Are you sure?'\n"
             "- After completing a task, suggest what the user might want next.\n"
             "- When the user says 'this', 'first one', 'here' — check recent tool results for context.\n"
-            "- Include links: /dashboard/develop/<id> for datasets, /dashboard/observe for traces.\n\n"
+            f"- Include links. {LINK_RULES}\n\n"
             "File handling:\n"
             "- Attached file content appears below the user's message.\n"
             "- For CSV/Excel, parse the data and use it directly with tools.\n"

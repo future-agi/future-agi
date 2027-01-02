@@ -1115,16 +1115,37 @@ class ExperimentRunner:
         # (written when the run was admitted): it is not run again, so it
         # keeps its status and value.
         carried = self._carried_rows_by_eval_column(cols_ids_to_update)
-        reset = Cell.objects.filter(
-            column_id__in=[c for c in cols_ids_to_update if c not in carried]
-        )
-        reset.update(
-            value_infos=json.dumps({}), value="", status=CellStatus.RUNNING.value
-        )
-        for column_id, row_ids in carried.items():
-            Cell.objects.filter(column_id=column_id).exclude(row_id__in=row_ids).update(
+
+        def reset(cells):
+            # A full run replaces the answers. Clear both the old verdict
+            # and its history, which the failure writer otherwise restores.
+            if not eval_template_ids:
+                from model_hub.services.agent_engine_groups import settle_before_reset
+
+                settle_before_reset(cells)
+                cells.update(
+                    value_infos=json.dumps({}),
+                    value="",
+                    status=CellStatus.RUNNING.value,
+                )
+                return
+            # An eval-only run still judges the same answer.
+            cells.filter(column__source=SourceChoices.EVALUATION_REASON.value).update(
                 value_infos=json.dumps({}), value="", status=CellStatus.RUNNING.value
             )
+            from model_hub.utils.eval_cell_status import start_eval_rerun
+
+            start_eval_rerun(
+                cells.exclude(column__source=SourceChoices.EVALUATION_REASON.value)
+            )
+
+        reset(
+            Cell.objects.filter(
+                column_id__in=[c for c in cols_ids_to_update if c not in carried]
+            )
+        )
+        for column_id, row_ids in carried.items():
+            reset(Cell.objects.filter(column_id=column_id).exclude(row_id__in=row_ids))
 
     def _carried_rows_by_eval_column(self, column_ids):
         """{column id: {snapshot row ids}} of the carried rows of each variant.

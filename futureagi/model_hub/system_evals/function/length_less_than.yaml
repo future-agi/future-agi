@@ -29,7 +29,7 @@ config:
         max_length = kwargs.get("max_length")
         text = str(text)
         if max_length is None:
-            return {"score": 0.0, "reason": "No max_length provided"}
+            return {"status": "error", "error_code": "max_length_missing"}
         max_length = int(max_length)
         text_len = len(text)
         if text_len < max_length:

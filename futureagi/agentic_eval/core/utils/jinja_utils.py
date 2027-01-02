@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 import jinja2
+import jinja2.meta
+import jinja2.nodes
+from jinja2.sandbox import SandboxedEnvironment
+from jinja2.visitor import NodeTransformer
 from markupsafe import Markup
 
 # ``{{ ... }}`` placeholder; group 1 is the inner text.
 PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
-_SPACED_FIELD_PREFIX = "fi_spaced_field_"
+SPACED_FIELD_PREFIX = "fi_spaced_field_"
 _PROBE_PREFIX = "fi_spaced_probe_"
 
 # Line breaks Jinja normalizes in template text.
@@ -214,8 +220,8 @@ def bind_spaced_placeholders(
 ) -> tuple[str, dict[str, str]]:
     """Bind mapped ``{{Field Name}}`` placeholders to their values as render data.
 
-    Jinja variable names cannot contain spaces, so each ``{{ ... }}`` whose
-    stripped name contains a space and is mapped in ``safe_context`` (or,
+    Jinja variable names cannot contain spaces or hyphens, so each ``{{ ... }}``
+    whose stripped name contains one and is mapped in ``safe_context`` (or,
     when an earlier render consumed it, in ``fallback``) is handled here,
     by where ``env`` (default: a plain ``jinja2.Environment``) lexes it:
 
@@ -316,6 +322,410 @@ def bind_spaced_placeholders_as_text(
     return "".join(pieces), bindings
 
 
+class NotSent(jinja2.ChainableUndefined):
+    """An input that nobody sent, inside a template: undefined, false, empty and equal
+    to an empty text, as an author expects."""
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        return ""
+
+    def __repr__(self) -> str:
+        # In an object that is printed it stands for the empty text it always was.
+        return "''"
+
+    def __call__(self, *args: Any, **kwargs: Any) -> NotSent:  # type: ignore[override]
+        # "context.strip()" and "context.lower()" are as empty as it is.
+        return self
+
+    # Jinja types these as never returning, because its own always raise.
+    def __int__(self) -> int:  # type: ignore[override]
+        return 0
+
+    def __float__(self) -> float:  # type: ignore[override]
+        return 0.0
+
+    def __eq__(self, other: object) -> bool:
+        return other is None or other == "" or isinstance(other, NotSent)
+
+    __hash__ = jinja2.ChainableUndefined.__hash__
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+    def _is_not(self, other: Any) -> bool:
+        return False
+
+    __lt__ = __le__ = __gt__ = __ge__ = _is_not  # type: ignore[assignment]
+
+
+def is_none(value: Any) -> bool:
+    """The test "is none" of a template, for which an input that nobody sent is none."""
+    return value is None or isinstance(value, NotSent)
+
+
+def mark_as_not_sent(context: dict[str, Any], keys: Iterable[str]) -> None:
+    """Put ``NotSent`` for ``keys`` into ``context``, whose values stay as they are for
+    everybody else. A "user.name" that the object "user" holds was sent."""
+    copied: set[str] = set()
+    for key in keys:
+        root, *path = key.split(".")
+        value = context.get(root)
+        if path and isinstance(value, (dict, list)):
+            if _holds(value, path):
+                context.pop(key, None)
+                continue
+            if root not in copied:
+                # The field is written into it later.
+                context[root] = copy.deepcopy(value)
+                copied.add(root)
+        context[key] = NotSent(name=key)
+
+
+def _holds(value: Any, path: list[str]) -> bool:
+    for part in path:
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return False
+    return True
+
+
+def as_empty_texts(value: Any) -> Any:
+    """``value`` with an empty text for each input that nobody sent."""
+    if isinstance(value, NotSent):
+        return ""
+    if isinstance(value, dict):
+        return {key: as_empty_texts(one) for key, one in value.items()}
+    if isinstance(value, list):
+        return [as_empty_texts(one) for one in value]
+    return value
+
+
+class _NotSentText(str):
+    """The same as the empty text that an LLM judge fills in, for a template that does
+    what only a text can: ``context|tojson`` or ``context * 2``. And a ``text`` made
+    with such an input: ``{% set about = 'Context: ' + context %}``."""
+
+    key: str
+
+    def __new__(cls, key: str, text: str = "") -> _NotSentText:
+        value = super().__new__(cls, text)
+        value.key = key
+        return value
+
+
+class _Anything(jinja2.ChainableUndefined):
+    """An input that was sent and has every field."""
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        return "x"
+
+    def __bool__(self) -> bool:
+        return True
+
+    def __len__(self) -> int:
+        return 1
+
+    def __iter__(self) -> Iterator[Any]:
+        yield self
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _Anything:  # type: ignore[override]
+        return self
+
+
+# What an input can be when it is there.
+_SAMPLES: tuple[Any, ...] = ("x", "word " * 2_000, 1, 1_000_000, _Anything(name="x"))
+
+_NEEDED, _SAID, _MADE_WITH = "fi_needed", "fi_said", "fi_made_with"
+
+# What such a filter or method shows of its arguments: all of them.
+_SHOWS_ARGUMENTS = frozenset({"format", "join", "replace"})
+
+
+def _what_is_shown(node: jinja2.nodes.Node) -> Iterator[jinja2.nodes.Expr]:
+    """The values that ``{{ node }}`` shows, in whatever form. What an ``or``, a
+    ``default`` or an inline ``if`` shows is known only when it is done."""
+    if isinstance(node, (jinja2.nodes.Name, jinja2.nodes.Getattr)):
+        yield node
+    elif isinstance(node, jinja2.nodes.Filter):
+        if node.name not in ("default", "d") and node.node is not None:
+            yield from _what_is_shown(node.node)
+            if node.name in _SHOWS_ARGUMENTS:
+                yield from _all_shown(node.args)
+    elif isinstance(node, (jinja2.nodes.Concat, jinja2.nodes.List)):
+        yield from _all_shown(
+            node.nodes if isinstance(node, jinja2.nodes.Concat) else node.items
+        )
+    elif isinstance(node, jinja2.nodes.Tuple):
+        yield from _all_shown(node.items)
+    elif isinstance(node, jinja2.nodes.Dict):
+        yield from _all_shown(pair.value for pair in node.items)
+    elif isinstance(node, (jinja2.nodes.And, jinja2.nodes.Or, jinja2.nodes.Not)):
+        return
+    elif isinstance(node, jinja2.nodes.BinExpr):
+        yield from _all_shown((node.left, node.right))
+    elif isinstance(node, (jinja2.nodes.Getitem, jinja2.nodes.UnaryExpr)):
+        yield from _what_is_shown(node.node)
+    elif isinstance(node, jinja2.nodes.Call) and isinstance(
+        node.node, jinja2.nodes.Getattr
+    ):
+        # "{{ context.strip() }}" shows the context.
+        yield from _what_is_shown(node.node.node)
+        if node.node.attr in _SHOWS_ARGUMENTS:
+            yield from _all_shown(node.args)
+
+
+def _all_shown(nodes: Iterable[jinja2.nodes.Node]) -> Iterator[jinja2.nodes.Expr]:
+    for node in nodes:
+        yield from _what_is_shown(node)
+
+
+class _NoteNeeded(NodeTransformer):
+    """Makes a template report each missing input that it prints or loops over, and
+    each text of its author that it says."""
+
+    def __init__(self) -> None:
+        self._texts = 0
+
+    def _said(self, node: jinja2.nodes.Expr, text: object) -> jinja2.nodes.Expr:
+        """``node``, reported when it is said and holds a word."""
+        if not isinstance(text, str) or not any(map(str.isalnum, text)):
+            return node
+        self._texts += 1
+        number = jinja2.nodes.Const(self._texts, lineno=node.lineno)
+        return jinja2.nodes.Filter(
+            node, _SAID, [number], [], None, None, lineno=node.lineno
+        )
+
+    def visit_CondExpr(self, node: jinja2.nodes.CondExpr) -> jinja2.nodes.Node:
+        self.generic_visit(node)
+        if isinstance(node.expr1, jinja2.nodes.Const):
+            node.expr1 = self._said(node.expr1, node.expr1.value)
+        if isinstance(node.expr2, jinja2.nodes.Const):
+            node.expr2 = self._said(node.expr2, node.expr2.value)
+        return node
+
+    @staticmethod
+    def _noted(node: jinja2.nodes.Node) -> jinja2.nodes.Filter:
+        return jinja2.nodes.Filter(
+            node, _NEEDED, [], [], None, None, lineno=node.lineno
+        )
+
+    def visit_Output(self, node: jinja2.nodes.Output) -> jinja2.nodes.Node:
+        self.generic_visit(node)
+        printed: list[jinja2.nodes.Expr] = []
+        for one in node.nodes:
+            if isinstance(one, jinja2.nodes.TemplateData):
+                said = self._said(jinja2.nodes.Const("", lineno=one.lineno), one.data)
+                printed += [one, said]
+                continue
+            printed += [self._noted(part) for part in _what_is_shown(one)]
+            printed.append(self._noted(one))
+        node.nodes = printed
+        return node
+
+    def visit_For(
+        self, node: jinja2.nodes.For
+    ) -> jinja2.nodes.Node | list[jinja2.nodes.Node]:
+        self.generic_visit(node)
+        if node.else_:
+            return node
+        # "docs|sort" gives an ordinary empty list. The parts are looked at before it.
+        parts = [self._noted(part) for part in _what_is_shown(node.iter)]
+        node.iter = self._noted(node.iter)
+        if not parts:
+            return node
+        return [jinja2.nodes.Output(parts, lineno=node.lineno), node]
+
+    def visit_Assign(self, node: jinja2.nodes.Assign) -> jinja2.nodes.Node:
+        """``{% set about = context|trim %}`` prints the context where it prints
+        ``about``."""
+        self.generic_visit(node)
+        parts = [*_what_is_shown(node.node)]
+        if isinstance(node.target, jinja2.nodes.Name) and parts:
+            node.node = jinja2.nodes.Filter(
+                node.node, _MADE_WITH, parts, [], None, None, lineno=node.lineno
+            )
+        return node
+
+
+def _path_of(node: jinja2.nodes.Node) -> str | None:
+    """``user.name`` for the node that reads it, None for anything but a name."""
+    parts: list[str] = []
+    while not isinstance(node, jinja2.nodes.Name):
+        if isinstance(node, jinja2.nodes.Getattr):
+            parts.append(node.attr)
+        elif isinstance(node, jinja2.nodes.Getitem) and isinstance(
+            node.arg, jinja2.nodes.Const
+        ):
+            parts.append(str(node.arg.value))
+        else:
+            return None
+        node = node.node
+    return ".".join([node.name, *reversed(parts)])
+
+
+def handled_when_missing(
+    missing: Iterable[str],
+    templates: Iterable[str | None],
+    values: Mapping[str, Any],
+    *,
+    parse_json: bool = False,
+) -> set[str]:
+    """Those of the ``missing`` inputs without which the templates still say all they
+    have to say. ``values`` are the inputs that were sent, and ``parse_json`` is for
+    templates that get a JSON text as an object.
+
+    Each template is filled in with what was sent. An input is needed when that prints
+    it or loops over it. It is not when the author says something that they say only
+    without it: "There is no context: judge the answer alone", in an ``else``, behind
+    ``not``, ``== ''`` or ``|length == 0``. To know that, the template is filled in once
+    more for each of some values the input could have. It is needed as well when no
+    template names it, for then the judge cannot know that it is missing. A template
+    that Jinja cannot read, or that fails, handles nothing.
+    """
+    missing = {key for key in missing if isinstance(key, str)}
+    if not missing:
+        return set()
+    needed: set[str] = set()
+    named: set[str] = set()
+    explained: set[str] = set()
+    printed: set[str] = set()
+    said: set[int] = set()
+
+    def note(value: Any) -> Any:
+        if isinstance(value, NotSent):
+            printed.add(str(value._undefined_name))
+        elif isinstance(value, _NotSentText):
+            printed.add(value.key)
+        return value
+
+    # With the context, or Jinja would work it out once, while it compiles.
+    @jinja2.pass_context
+    def say(context: Any, value: Any, number: int) -> Any:
+        said.add(number)
+        return value
+
+    def made_with(value: Any, *parts: Any) -> Any:
+        keys = [
+            part.key
+            if isinstance(part, _NotSentText)
+            else str(getattr(part, "_undefined_name", ""))
+            for part in parts
+            if isinstance(part, (NotSent, _NotSentText))
+        ]
+        if not keys or isinstance(value, (NotSent, _NotSentText)):
+            return value
+        if isinstance(value, str):
+            return _NotSentText(keys[0], value)
+        return NotSent(name=keys[0]) if value in ([], (), {}) else value
+
+    def is_defined(value: Any) -> bool:
+        return isinstance(value, _Anything) or not isinstance(value, jinja2.Undefined)
+
+    env = SandboxedEnvironment(undefined=jinja2.ChainableUndefined, finalize=_as_text)
+    env.filters |= {_NEEDED: note, _SAID: say, _MADE_WITH: made_with}
+    env.tests["none"] = is_none
+    env.tests["defined"] = is_defined
+    env.tests["undefined"] = lambda value: not is_defined(value)
+    given = {key: value for key, value in values.items() if key not in missing}
+    if parse_json:
+        given = {key: _as_object(value) for key, value in given.items()}
+    # ``{{Field Name}}`` is ours, and no name for Jinja.
+    spaced = {
+        key: f"fi_spaced_{number}"
+        for number, key in enumerate((*given, *sorted(missing)))
+        if is_printed_only(key)
+    }
+
+    def own(match: re.Match[str]) -> str:
+        name = spaced.get(match[1].strip())
+        return f"{{{{ {name} }}}}" if name else match[0]
+
+    def fill_in(template: jinja2.Template, absent: Mapping[str, Any]) -> None:
+        """Leaves what was missed in ``printed``, and in ``said`` what the author says."""
+        printed.clear()
+        said.clear()
+        inputs = {**given, **absent}
+        dotted = [key for key in inputs if "." in key and key not in spaced]
+        context = {spaced.get(k, k): v for k, v in inputs.items() if k not in dotted}
+        for root in {key.split(".")[0] for key in dotted} & given.keys():
+            # A field is written into it, and the next one wants it as it was sent.
+            context[root] = copy.deepcopy(context[root])
+        for key in dotted:
+            nest_dotted_value(context, key.split("."), inputs[key])
+        template.render(context)
+
+    for source in templates:
+        if not source:
+            continue
+        try:
+            tree = env.parse(PLACEHOLDER_PATTERN.sub(own, source))
+            read = jinja2.meta.find_undeclared_variables(tree)
+            paths = {
+                _path_of(node)
+                for node in tree.find_all(
+                    (jinja2.nodes.Name, jinja2.nodes.Getattr, jinja2.nodes.Getitem)
+                )
+            }
+            for key in missing:
+                name = spaced.get(key, key)
+                if name in paths and name.split(".")[0] in read:
+                    named.add(key)
+            tree = _NoteNeeded().visit(tree)
+            tree.set_environment(env)
+            template = env.from_string(tree)
+            try:
+                absent: dict[str, Any] = {key: NotSent(name=key) for key in missing}
+                fill_in(template, absent)
+            except Exception:  # noqa: BLE001 - it does what only a text can
+                absent = {key: _NotSentText(key) for key in missing}
+                fill_in(template, absent)
+        except Exception:  # noqa: BLE001 - the real rendering says what is wrong
+            return set()
+        here, without = set(printed), set(said)
+        needed |= here
+        for key in here:
+            left = set(without)
+            worked = False
+            for sample in _SAMPLES:
+                try:
+                    fill_in(template, {**absent, key: sample})
+                except Exception:  # noqa: BLE001, S112 - not a value for this template
+                    continue
+                worked = True
+                left -= said
+            if worked and left:
+                explained.add(key)
+    return {key for key in named if key not in needed or key in explained}
+
+
+def _as_object(value: Any) -> Any:
+    """A JSON text as the object that a Jinja template gets for it."""
+    if isinstance(value, str) and value.strip()[:1] in ("[", "{"):
+        try:
+            return json.loads(value)
+        except (ValueError, RecursionError):
+            pass
+    return value
+
+
+def _as_text(value: Any) -> Any:
+    return "" if isinstance(value, jinja2.Undefined) else value
+
+
+def is_printed_only(name: str) -> bool:
+    """Whether a mapped name can only stand on its own, as ``{{name}}``: Jinja reads
+    "agent answer" as two names and "agent-answer" as a subtraction."""
+    return " " in name or "-" in name
+
+
 def _mapped_spaced_matches(
     template: str, safe_context: dict, fallback: dict
 ) -> tuple[str, list[re.Match[str]], list[str]]:
@@ -339,7 +749,9 @@ def _mapped_spaced_matches(
     names = []
     for match in PLACEHOLDER_PATTERN.finditer(template):
         stripped = match.group(1).strip()
-        if " " in stripped and (stripped in safe_context or stripped in fallback):
+        if is_printed_only(stripped) and (
+            stripped in safe_context or stripped in fallback
+        ):
             matches.append(match)
             names.append(stripped)
     return template, matches, names
@@ -356,7 +768,7 @@ def _binding_namer(
         nonlocal counter
         if stripped not in internal_names:
             name, counter = _unused_name(
-                _SPACED_FIELD_PREFIX,
+                SPACED_FIELD_PREFIX,
                 lambda candidate: (
                     candidate in safe_context
                     or candidate in fallback

@@ -143,6 +143,78 @@ describe("Code dataset playground model override", () => {
   });
 });
 
+describe("The row that the judge gets in a test", () => {
+  it("holds no result of an evaluation, as in the real run", async () => {
+    const column = (id, name, origin_type) => ({
+      id,
+      name,
+      origin_type,
+      data_type: "text",
+    });
+    const row = {
+      input: { cell_id: "cell", cell_value: "Example input" },
+      answer: { cell_id: "cell", cell_value: "https://files.test/answer.png" },
+      tone: { cell_id: "cell", cell_value: "Failed" },
+      why: { cell_id: "cell", cell_value: "https://files.test/why.png" },
+      compared: { cell_id: "cell", cell_value: "Passed" },
+    };
+    axios.get.mockImplementation(async (url) => ({
+      data:
+        url === endpoints.develop.getDatasetDetail("dataset")
+          ? {
+              result: {
+                column_config: [
+                  column("input", "input", "OTHERS"),
+                  column("answer", "answer", "run_prompt"),
+                  column("tone", "Tone", "evaluation"),
+                  column("why", "Tone-reason", "evaluation_reason"),
+                  column("compared", "Compared", "experiment_evaluation"),
+                ],
+                table: [row],
+                metadata: { total_rows: 1 },
+              },
+            }
+          : {
+              status: true,
+              result: { datasets: [{ id: "dataset", name: "Dataset" }] },
+            },
+    }));
+    axios.post.mockResolvedValue({
+      data: { status: true, result: { output: 1 } },
+    });
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId="eval"
+        initialDatasetId="dataset"
+        variables={["input", "Tone"]}
+        contextOptions={["dataset_row"]}
+      />,
+    );
+    await screen.findByTitle("Example input");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    const payload = axios.post.mock.calls.at(-1)[1];
+    expect(payload.row_context).toEqual({
+      input: "Example input",
+      answer: "https://files.test/answer.png",
+    });
+    expect(payload.config.image_urls).toEqual([
+      "https://files.test/answer.png",
+    ]);
+    // Who maps a variable to the result of another evaluation gets it.
+    expect(payload.config.mapping).toEqual({
+      input: "Example input",
+      Tone: "Failed",
+    });
+  });
+});
+
 describe("Dataset preview refused by the rate limit", () => {
   it("shows the server's 429 message instead of asking for a retry", async () => {
     const limit =

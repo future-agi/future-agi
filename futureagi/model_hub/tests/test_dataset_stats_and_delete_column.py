@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from accounts.models.organization_membership import OrganizationMembership
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from conftest import WorkspaceAwareAPIClient
+from mcp_server.generated_registry import registry as generated_tool_registry
 from model_hub.models.choices import (
     CellStatus,
     DataTypeChoices,
@@ -96,6 +97,44 @@ def test_get_prompt_stats_reconciles_legacy_seconds_and_excludes_untimed_cells(
     r2.delete()
     assert Cell.objects.filter(row_id=r2.id, deleted=False).exists()
     assert get_prompt_stats([rp], dataset.id)["avg_time"] == 1500.0
+
+
+def test_falcon_is_told_that_the_token_numbers_are_averages_per_row(
+    auth_client, organization, workspace, user
+):
+    dataset = _make_dataset(organization, workspace, user, name="tokens-ds")
+    rp = RunPrompter.objects.create(
+        name="Answer",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        model="gpt-4o-mini",
+    )
+    col = Column.objects.create(
+        name="Answer",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(rp.id),
+    )
+    for order, tokens in enumerate([(20, 10), (40, 30), (30, 14)], start=1):
+        Cell.objects.create(
+            dataset=dataset,
+            row=Row.objects.create(dataset=dataset, order=order),
+            column=col,
+            prompt_tokens=tokens[0],
+            completion_tokens=tokens[1],
+        )
+
+    resp = auth_client.get(f"/model-hub/dataset/{dataset.id}/run-prompt-stats/")
+    [prompt] = resp.json()["result"]["prompts"]
+    # The screen shows them under "Avg. token", so the numbers stay as they are.
+    assert (prompt["input_token"], prompt["output_token"]) == (30.0, 18.0)
+    assert prompt["total_token"] * 3 == 144
+
+    tool = generated_tool_registry.get("get_dataset_prompt_stats")
+    assert "averages per answer" in tool.description
+    assert "For a total, multiply by the number of rows" in tool.description
 
 
 def test_grid_prompt_averages_skip_cells_of_deleted_rows(

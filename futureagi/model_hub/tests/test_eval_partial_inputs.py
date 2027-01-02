@@ -194,7 +194,7 @@ def _run_validation_only(runner, row, mappings):
         ),
         patch(
             "evaluations.engine.preprocessing.preprocess_inputs",
-            side_effect=lambda _name, mapped: mapped,
+            side_effect=lambda _name, mapped, **_: mapped,
         ),
     ):
         # We don't care about the run result for these tests — we only
@@ -555,7 +555,7 @@ def test_cell_value_infos_do_not_show_the_model_an_agent_ran_on(
         ),
         patch(
             "evaluations.engine.preprocessing.preprocess_inputs",
-            side_effect=lambda _name, mapped: mapped,
+            side_effect=lambda _name, mapped, **_: mapped,
         ),
     ):
         eval_result, *_, partial_input_warning = runner._run_evaluation(
@@ -569,3 +569,140 @@ def test_cell_value_infos_do_not_show_the_model_an_agent_ran_on(
     assert "ran_on_model" not in value_infos
     assert "falcon_ai" not in value_infos
     assert "gpt-4o" in value_infos
+
+
+@pytest.mark.django_db
+def test_full_row_excludes_other_judges(
+    dataset_with_two_columns, custom_eval_template, user, workspace, organization
+):
+    ds = dataset_with_two_columns
+    ds["cell_a"].value = "student answer"
+    ds["cell_a"].save()
+    for source in (
+        "evaluation",
+        "evaluation_tags",
+        "evaluation_reason",
+        "experiment_evaluation",
+    ):
+        col = Column.objects.create(
+            dataset=ds["dataset"], name=source, source=source, data_type="text"
+        )
+        Cell.objects.create(
+            dataset=ds["dataset"], column=col, row=ds["row"], value="other verdict"
+        )
+    runner, metric = _make_runner(
+        custom_eval_template, ds["dataset"], user, workspace, organization
+    )
+    metric.config["data_injection"] = {"full_row": True}
+    result = _run_validation_only(
+        runner,
+        ds["row"],
+        {"content": str(ds["col_a"].id), "context": str(ds["col_b"].id)},
+    )
+    context = result[4].run.call_args.kwargs["row_context"]
+    assert context == {"content": "student answer", "context": ""}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", ["error", "running"])
+def test_whole_row_refuses_unready_answer(
+    dataset_with_two_columns,
+    custom_eval_template,
+    user,
+    workspace,
+    organization,
+    status,
+):
+    from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+
+    ds = dataset_with_two_columns
+    ds["cell_a"].value = "student answer"
+    ds["cell_a"].save()
+    column = Column.objects.create(
+        dataset=ds["dataset"], name="Answer", source="run_prompt", data_type="text"
+    )
+    Cell.objects.create(
+        dataset=ds["dataset"],
+        row=ds["row"],
+        column=column,
+        value="provider failure",
+        status=status,
+    )
+    runner, metric = _make_runner(
+        custom_eval_template, ds["dataset"], user, workspace, organization
+    )
+    metric.config["data_injection"] = {"full_row": True}
+    with pytest.raises(EvalConfigError, match="prompt"):
+        _run_validation_only(
+            runner,
+            ds["row"],
+            {"content": str(ds["col_a"].id), "context": str(ds["col_b"].id)},
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("status", ["pass", "error", "running"])
+def test_preview_whole_row(
+    dataset_with_two_columns,
+    custom_eval_template,
+    user,
+    workspace,
+    organization,
+    status,
+):
+    from model_hub.views.utils.evals import process_eval_for_single_row
+
+    ds = dataset_with_two_columns
+    template = custom_eval_template
+    template.config.update(
+        required_keys=[],
+        data_injection={"full_row": True},
+        eval_type_id="AgentEvaluator",
+    )
+    template.save(update_fields=["config"])
+    runner, _ = _make_runner(template, ds["dataset"], user, workspace, organization)
+    for name, source, value in [
+        ("Answer", "run_prompt", "DECISIVE ANSWER"),
+        ("Earlier", "evaluation", "Passed"),
+    ]:
+        col = Column.objects.create(
+            dataset=ds["dataset"], name=name, source=source, data_type="text"
+        )
+        Cell.objects.create(
+            dataset=ds["dataset"],
+            column=col,
+            row=ds["row"],
+            value=value,
+            status=status if name == "Answer" else "pass",
+        )
+    judge = MagicMock()
+    judge.run.return_value = SimpleNamespace(
+        eval_results=[{"data": "ok", "failure": False, "reason": "ok"}]
+    )
+    with (
+        patch.object(runner, "_create_eval_instance", return_value=judge),
+        patch.object(runner, "_handle_api_call", return_value=MagicMock(config="{}")),
+        patch.object(runner, "_prepare_template", return_value=template),
+        patch.object(runner, "_feedback_examples", return_value=[]),
+    ):
+        result = process_eval_for_single_row(
+            runner,
+            user,
+            ds["row"],
+            {},
+            {},
+            False,
+            None,
+            template,
+            False,
+            "dataset",
+            ds["dataset"].id,
+            organization=organization,
+        )
+    if status == "pass":
+        context = judge.run.call_args.kwargs["row_context"]
+        assert context["Answer"] == "DECISIVE ANSWER"
+        assert "Earlier" not in context
+    else:
+        judge.run.assert_not_called()
+        assert "prompt" in result["reason"]

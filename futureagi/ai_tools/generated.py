@@ -16,16 +16,18 @@ from pydantic import BaseModel as PydanticBaseModel
 
 from accounts.permissions import RefusesSupportSession
 from ai_tools import error_codes
-from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
+from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult, structure_in
 from ai_tools.registry import registry as tool_registry
 from mcp_server.api_executor import (
     APIExecutionError,
     DjangoAPIExecutor,
     MCPRequestContext,
+    argument_errors,
     load_urlconf_outside_workspace,
 )
 from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
 from mcp_server.generated_registry import registry as generated_registry
+from mcp_server.usage_helpers import ARGUMENT_ERROR_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,12 @@ def _error_code(status_code: int, data: dict | None) -> str:
     return _STATUS_TO_ERROR_CODE.get(status_code, error_codes.INTERNAL_ERROR)
 
 
+# Tools whose API answers only when a model has done its work. An agent's judge has 661
+# seconds (``AGENT_RUN_TIMEOUT_SECONDS``). Given up before it ends, it is paid for, its
+# verdict is lost, and the next try pays again.
+_TIMEOUT_SECONDS = {"run_evaluation": 720.0, "test_evaluation": 720.0}
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -77,6 +85,7 @@ class GeneratedAPITool(BaseTool):
         self.name = generated.name
         self.description = generated.description
         self.category = category_for_group(generated.group)
+        self.timeout_seconds = _TIMEOUT_SECONDS.get(generated.name)  # type: ignore[misc]  # one class for all of them
 
     @property
     def input_schema(self) -> dict:
@@ -111,15 +120,9 @@ class GeneratedAPITool(BaseTool):
                 error_code=error_codes.PERMISSION_DENIED,
             )
         _ensure_urlconf_loaded_once()
-        request_context = MCPRequestContext(
-            user=context.user,
-            organization=context.organization,
-            workspace=context.workspace,
-            support_session=bool(context.support_session),
-        )
         try:
             result = self._executor.execute_sync(
-                self.generated, arguments, request_context
+                self.generated, arguments, _request_context(context)
             )
         except APIExecutionError as exc:
             data = exc.data if isinstance(exc.data, dict) else None
@@ -142,6 +145,36 @@ class GeneratedAPITool(BaseTool):
             data=result if isinstance(result, dict) else {"result": result},
         )
 
+    def refusal_before_run(
+        self, raw_params: dict | None, context: ToolContext
+    ) -> ToolResult | None:
+        arguments = self._coerce_params(raw_params or {})
+        if wrong := argument_errors(self.generated, arguments):
+            return ToolResult.error(
+                f"{ARGUMENT_ERROR_PREFIX}{'; '.join(wrong)}",
+                error_code=error_codes.VALIDATION_ERROR,
+            )
+        _ensure_urlconf_loaded_once()
+        try:
+            self._executor.execute_sync(
+                self.generated, arguments, _request_context(context), check_only=True
+            )
+        except APIExecutionError as exc:
+            if exc.status_code >= 500:
+                return None
+            data = exc.data if isinstance(exc.data, dict) else None
+            return ToolResult.error(
+                str(exc), data=data, error_code=_error_code(exc.status_code, data)
+            )
+        return None
+
+    def read_params(self, raw_params: dict | None) -> dict[str, Any]:
+        """The API gets them as they are, and the schema has let no other type through."""
+        return self._clean_params(raw_params or {})
+
+    def _clean_params(self, raw_params: dict[str, Any]) -> dict[str, Any]:
+        return self._coerce_params(raw_params)
+
     def _coerce_params(self, raw_params: dict[str, Any]) -> dict[str, Any]:
         """Parse stringified JSON only where the schema expects a structure.
 
@@ -152,13 +185,7 @@ class GeneratedAPITool(BaseTool):
         cleaned: dict[str, Any] = {}
         for key, value in raw_params.items():
             if isinstance(value, str) and _expects_structure(properties.get(key)):
-                stripped = value.strip()
-                if stripped.startswith(("[", "{")):
-                    try:
-                        cleaned[key] = json.loads(stripped)
-                        continue
-                    except ValueError:
-                        pass
+                value = structure_in(value)
             cleaned[key] = value
         return cleaned
 
@@ -166,6 +193,15 @@ class GeneratedAPITool(BaseTool):
         payload = super().to_dict()
         payload["annotations"] = self.generated.annotations
         return payload
+
+
+def _request_context(context: ToolContext) -> MCPRequestContext:
+    return MCPRequestContext(
+        user=context.user,
+        organization=context.organization,
+        workspace=context.workspace,
+        support_session=bool(context.support_session),
+    )
 
 
 _urlconf_loaded = False

@@ -17,6 +17,7 @@ After any change: `python scripts/generate-mcp-tools.py` from the repository roo
 2. Add its words to `guide/<area>.yaml`. The API contract rarely explains an input, so an entry without words is a tool that agents fill in wrongly.
 3. Leave it out of `core`. It is found with `search_tools` from the first day.
 4. If its view answers 404 while a server setting is off, name the setting: `requires_settings: [HARNESS_VERSIONING_ENABLED]`. The tool is then listed, found and callable only while the setting is on, over MCP and in the app.
+5. If the contract calls an input a bare object although its view checks the fields, name the definition: `body_schemas: {query_config: DashboardQuery}`. The fields are then in the schema, without prose; any other object is still accepted.
 
 A tool moves to `core` when many people ask for its job, and something else leaves. Every tool there costs every user of every coding agent tokens on each request, and more choices make the right one harder.
 

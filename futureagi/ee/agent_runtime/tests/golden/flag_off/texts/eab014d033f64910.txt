@@ -1,0 +1,12 @@
+⟦tool_result⟧
+**Error:** Invalid parameters: 1 validation error for ItemInput
+limit
+  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='many', input_type=str]
+   
+
+Expected schema:
+  - item: string — 
+  - limit: integer — 
+
+You sent: {'limit': 'many'}
+⟦/tool_result⟧

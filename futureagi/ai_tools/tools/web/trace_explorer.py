@@ -14,6 +14,10 @@ The agent can:
 """
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
@@ -61,8 +65,62 @@ def clear_trace_data(eval_id: str) -> None:
     clear_context_data(eval_id)
 
 
+@dataclass(frozen=True)
+class JudgedProject:
+    """The project that what is being judged belongs to."""
+
+    id: str
+    organization: Any
+    workspace: Any = None
+
+
+# Named by the code that runs an evaluation, for as long as that run takes. It is
+# never read from the evaluated data or from what a model asks for.
+_judged_project: ContextVar[JudgedProject | None] = ContextVar(
+    "judged_project", default=None
+)
+
+
+@contextmanager
+def judging_project(project, workspace=None) -> Iterator[None]:
+    """Everything evaluated in here belongs to ``project``."""
+    token = _judged_project.set(
+        JudgedProject(
+            id=str(project.id),
+            organization=project.organization,
+            workspace=workspace or project.workspace,
+        )
+    )
+    try:
+        yield
+    finally:
+        _judged_project.reset(token)
+
+
+def current_judged_project() -> JudgedProject | None:
+    return _judged_project.get()
+
+
+@dataclass
+class _JudgedProjectContext(ToolContext):
+    """Reads the stored spans of one project and of nothing else."""
+
+    judged_project_id: str = field(default="", kw_only=True)
+
+
 # One `get` returns at most this many characters; a hosted call's long values are read in slices.
 GET_MAX_CHARS = 4000
+# `span_detail` shows at most this many characters of one field of a span.
+SPAN_FIELD_MAX_CHARS = 1000
+
+
+def _nothing_loaded(eval_id: str) -> ToolResult:
+    return ToolResult.error(
+        f"No context data loaded for eval {eval_id}. "
+        "This tool is only available when the eval prompt references "
+        "{{row}} / {{span}} / {{trace}} / {{session}} / {{call}}.",
+        error_code="NO_CONTEXT_DATA",
+    )
 
 
 def _hosted_call(root: str, data) -> bool:
@@ -123,9 +181,18 @@ class TraceExplorerTool(BaseTool):
     )
     category = "web"  # Same category as web_search so it loads together
     input_model = TraceExploreInput
+    # The most characters one read shows; None shows the value whole.
+    get_max_chars: int | None = GET_MAX_CHARS
+    span_field_max_chars: int | None = SPAN_FIELD_MAX_CHARS
 
     def execute(self, params: TraceExploreInput, context: ToolContext) -> ToolResult:
         data = _context_store.get((params.eval_id, params.root))
+        if data is None and "root" not in params.model_fields_set:
+            # Left out, and only one is there: it can only mean that one.
+            loaded = [r for (eid, r) in _context_store if eid == params.eval_id]
+            if len(loaded) == 1:
+                params = params.model_copy(update={"root": loaded[0]})
+                data = _context_store.get((params.eval_id, params.root))
         if data is None:
             # Legacy fallback: older call sites that predate the `root` param
             # stored data keyed only by eval_id. We translate that to
@@ -139,12 +206,7 @@ class TraceExplorerTool(BaseTool):
                     f"{params.eval_id}. Available roots: {available}.",
                     error_code="NO_CONTEXT_DATA",
                 )
-            return ToolResult.error(
-                f"No context data loaded for eval {params.eval_id}. "
-                "This tool is only available when the eval prompt references "
-                "{{row}} / {{span}} / {{trace}} / {{session}} / {{call}}.",
-                error_code="NO_CONTEXT_DATA",
-            )
+            return _nothing_loaded(params.eval_id)
 
         spans = _extract_spans(data) if isinstance(data, (dict, list)) else []
 
@@ -211,19 +273,14 @@ class TraceExplorerTool(BaseTool):
                 # Render using the same format as _span_detail's tail.
                 lines = [f"## Span Detail: {full_span.get('name', '?')}\n"]
                 for key, val in full_span.items():
-                    if val is None or val == "" or val == 0 or val == []:
+                    if self._leaves_out(val):
                         continue
                     val_str = (
                         json.dumps(val, default=str, indent=2)
                         if isinstance(val, (dict, list))
                         else str(val)
                     )
-                    if len(val_str) > 1000:
-                        val_str = (
-                            val_str[:1000]
-                            + f"\n... [truncated, {len(val_str)} chars total]"
-                        )
-                    lines.append(f"**{key}:** {val_str}")
+                    lines.append(f"**{key}:** {self._span_field(val_str)}")
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
@@ -311,9 +368,10 @@ class TraceExplorerTool(BaseTool):
             return found
         current, sliced = found
         rendered = _render(current)
-        if len(rendered) > GET_MAX_CHARS:
+        limit = self.get_max_chars
+        if limit is not None and len(rendered) > limit:
             more = _read_on(path, sliced, current) if hosted else ""
-            rendered = rendered[:GET_MAX_CHARS] + (
+            rendered = rendered[:limit] + (
                 f"\n... [truncated, {len(rendered)} chars total.{more}]"
                 if hosted
                 else f"\n... [truncated, {len(rendered)} chars total]"
@@ -620,6 +678,18 @@ class TraceExplorerTool(BaseTool):
 
         return ToolResult(content="\n".join(lines), data={"matches": len(matches)})
 
+    def _span_field(self, text: str) -> str:
+        """One field of a span as `span_detail` shows it."""
+        limit = self.span_field_max_chars
+        if limit is None or len(text) <= limit:
+            return text
+        return text[:limit] + f"\n... [truncated, {len(text)} chars total]"
+
+    @staticmethod
+    def _leaves_out(value: Any) -> bool:
+        """Whether `span_detail` says nothing of a field with this value."""
+        return bool(value is None or value == "" or value == 0 or value == [])
+
     def _span_detail(self, spans, span_id, context: ToolContext | None = None):
         """Get full details of a specific span.
 
@@ -665,18 +735,14 @@ class TraceExplorerTool(BaseTool):
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
-            if val is None or val == "" or val == 0 or val == []:
+            if self._leaves_out(val):
                 continue
             val_str = (
                 json.dumps(val, default=str, indent=2)
                 if isinstance(val, (dict, list))
                 else str(val)
             )
-            if len(val_str) > 1000:
-                val_str = (
-                    val_str[:1000] + f"\n... [truncated, {len(val_str)} chars total]"
-                )
-            lines.append(f"**{key}:** {val_str}")
+            lines.append(f"**{key}:** {self._span_field(val_str)}")
 
         return ToolResult(content="\n".join(lines), data={"span_id": target.get("id")})
 
@@ -1019,6 +1085,76 @@ class TraceExplorerTool(BaseTool):
         return " | ".join(parts)
 
 
+class JudgeTraceExplorerTool(TraceExplorerTool):
+    """`explore_trace` for a v2 judge run: every value it reads comes back whole.
+
+    A fact past the cut of one read used to be out of the judge's reach. How much
+    of a result the judge reads at once is decided by the run that holds it, which
+    keeps the rest behind a handle. Not registered: only the agent evaluator makes
+    one, so every other caller keeps the limits above.
+
+    What is judged is untrusted text. It can name the id of any span, trace or
+    evaluation, so what the judge asks for never decides what it gets:
+
+    - Loaded data: only that of its own run. The store is shared by all
+      evaluations of a worker.
+    - Stored spans, in a run without a user: only those of the project it judges.
+      Any other id gets the answer of an id that does not exist. When the project
+      is not known, no stored span is read.
+    - A run with a user reads what that user may read.
+    """
+
+    get_max_chars = None
+    span_field_max_chars = None
+
+    def __init__(
+        self,
+        *,
+        eval_id: str,
+        project: JudgedProject | None = None,
+        hide_media: Callable[[str], str] | None = None,
+    ):
+        self._eval_id = eval_id
+        self._project = project
+        self._hide_media = hide_media
+
+    def execute(  # type: ignore[override]
+        self, params: TraceExploreInput, context: ToolContext
+    ) -> ToolResult:
+        if params.eval_id != self._eval_id:
+            return _nothing_loaded(params.eval_id)
+        result = self._read(params, context)
+        if self._hide_media is not None:
+            # A recorded photo is longer than all a judge reads at once.
+            result.content = self._hide_media(result.content)
+        return result
+
+    @staticmethod
+    def _leaves_out(value: Any) -> bool:
+        # An output of 0 or false is an output.
+        return bool(value is None or value == "" or value == [])
+
+    def _read(self, params: TraceExploreInput, context: ToolContext) -> ToolResult:
+        if context.user is not None:
+            return super().execute(params, context)
+        from tfc.middleware.workspace_context import restored_workspace_context
+
+        scope = ToolContext.unauthenticated()
+        if self._project is not None:
+            scope = _JudgedProjectContext(
+                user=None,
+                organization=self._project.organization,
+                workspace=self._project.workspace,
+                judged_project_id=self._project.id,
+            )
+        # Bound even when it is empty: a read without a scope of its own takes the
+        # one it finds, and an earlier job may have left one in the worker.
+        with restored_workspace_context(
+            organization=scope.organization, workspace=scope.workspace
+        ):
+            return super().execute(params, scope)
+
+
 # An object with more keys than this names the first ones and points to action='keys' for the rest.
 _KEYS_NAMED = 20
 
@@ -1214,7 +1350,8 @@ def _scoped_projects_queryset(org, context: ToolContext | None = None):
     scope follows ``ai_tools.tools.tracing._scope.project_scope_q``: a workspace
     narrows to that workspace's scope, while ``workspace=None`` grants
     organization scope only to an organization Admin or Owner (and no projects
-    to anyone else). Background/internal callers without a tool context or
+    to anyone else). A judge without a user gets the one project it judges.
+    Background/internal callers without a tool context or
     ambient user keep ``Project.objects.filter(organization=org)``.
     """
     from ai_tools.tools.tracing._scope import project_scope_q
@@ -1223,6 +1360,11 @@ def _scoped_projects_queryset(org, context: ToolContext | None = None):
         get_current_workspace,
     )
     from tracer.models.project import Project
+
+    if isinstance(context, _JudgedProjectContext):
+        return Project.no_workspace_objects.filter(
+            id=context.judged_project_id, organization=org, deleted=False
+        )
 
     if context is not None and _has_tool_scope(context):
         effective = ToolContext(

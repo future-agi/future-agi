@@ -1241,6 +1241,51 @@ def allowed_root_spans_for_request(
     }
 
 
+def _feedback_span(request, span_id, config):
+    """Legacy results live in Postgres. A collector result belongs to the
+    task's project, which can differ from the config's authoring project."""
+    from tracer.models.eval_task import EvalTask
+    from tracer.services.clickhouse.v2.eval_loader import (
+        eval_read_source,
+        get_observation_span,
+    )
+
+    scope = _project_workspace_scope_q(request)
+    try:
+        return ObservationSpan.objects.get(
+            scope, id=span_id, project_id=config.project_id
+        )
+    except ObservationSpan.DoesNotExist:
+        pass
+
+    task_ids = set(
+        EvalLogger.objects.using("default")
+        .filter(
+            observation_span_id=span_id,
+            custom_eval_config=config,
+            eval_task_id__isnull=False,
+        )
+        .values_list("eval_task_id", flat=True)
+    )
+    tasks = dict(
+        EvalTask.objects.using("default")
+        .filter(
+            scope,
+            id__in=task_ids,
+            project__deleted=False,
+        )
+        .values_list("id", "project_id")
+    )
+    if len(tasks) != len(task_ids) or len(set(tasks.values())) != 1:
+        raise ObservationSpan.DoesNotExist
+    project_id = next(iter(tasks.values()))
+    with eval_read_source("clickhouse"):
+        span = get_observation_span(span_id, project_id=str(project_id))
+    if str(span.project_id) != str(project_id):
+        raise ObservationSpan.DoesNotExist
+    return span
+
+
 class _RecalculateLeftNoResult(Exception):
     """A recalculate's recompute saved no live result.
 
@@ -3288,15 +3333,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             feedback_improvement = validated_data.get("feedback_improvement", None)
 
             try:
-                observation_span = ObservationSpan.objects.get(
-                    _project_workspace_scope_q(request),
-                    id=observation_span_id,
-                    project__organization=_get_request_organization(request),
-                )
-            except ObservationSpan.DoesNotExist:
-                raise Exception("Observation span not found")  # noqa: B904
-
-            try:
                 custom_eval_config = CustomEvalConfig.objects.get(
                     _project_workspace_scope_q(request),
                     id=custom_eval_config_id,
@@ -3304,6 +3340,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
+
+            observation_span = _feedback_span(
+                request, observation_span_id, custom_eval_config
+            )
 
             # Primary: the result the user gives feedback on is shown from
             # ClickHouse and may be newer than a lagging replica. Two tasks
@@ -3338,8 +3378,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 workspace=observation_span.project.workspace,
             )
 
-            trace = Trace.objects.get(id=observation_span.trace.id)
-            trace_data = TraceSerializer(trace).data
+            # The ClickHouse loader attaches a project-scoped trace even
+            # when the collector has never written a Postgres trace row.
+            trace_data = TraceSerializer(observation_span.trace).data
 
             # get_fewshots = RAG()
             embedding_manager = EmbeddingManager()
@@ -3636,15 +3677,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 raise Exception("Feedback not found")  # noqa: B904
 
             try:
-                observation_span = ObservationSpan.objects.get(
-                    _project_workspace_scope_q(request),
-                    id=observation_span_id,
-                    project__organization=_get_request_organization(request),
-                )
-            except ObservationSpan.DoesNotExist:
-                raise Exception("Observation span not found")  # noqa: B904
-
-            try:
                 custom_eval_config = CustomEvalConfig.objects.get(
                     _project_workspace_scope_q(request),
                     id=custom_eval_config_id,
@@ -3652,6 +3684,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
+
+            observation_span = _feedback_span(
+                request, observation_span_id, custom_eval_config
+            )
 
             edit_fields: list[str] = []
             if "value" in validated_data:

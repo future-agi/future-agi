@@ -433,10 +433,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # less the 5 omega_hub teardown tests that now run once
         # scripts/omega-hub/teardown_bucket.py is present, less the 1 hosted
         # sandbox job limit skip, now that the cloud overlay's billing.yaml has
-        # that row.
+        # that row, plus the 23 of the agent engine tests: 16 need the real Omega
+        # engine (omega-engine-gates.yml runs them), 7 are cases that do not apply.
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 576)
+        self.assertEqual(self.MEASURED["total"], 599)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],

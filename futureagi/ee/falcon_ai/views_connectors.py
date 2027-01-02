@@ -677,14 +677,38 @@ class MCPConnectorTestView(FalconAILicenseRequired, APIView):
             return credential_auth_required_response()
 
         if result["success"]:
+            if connector.last_error == NOT_A_CONNECTOR and connector.discovered_tools:
+                save_connector(
+                    connector,
+                    {"is_verified": True, "last_error": ""},
+                    discard_stale=True,
+                )
             return Response({"status": True, "result": result})
         else:
-            if result.get("error") == NOT_A_CONNECTOR:
+            if result.get("error") == NOT_A_CONNECTOR and not (
+                result.get("web_page")
+                and connector.is_verified
+                and connector.discovered_tools
+            ):
                 proxy._save_error(connector, NOT_A_CONNECTOR)
             return _gm.custom_error_response(
                 status.HTTP_502_BAD_GATEWAY,
                 result.get("error", "Connection failed"),
             )
+
+
+def _discover_for_sign_in(proxy, connector, *, keep_known_tools=False):
+    if keep_known_tools:
+        result = proxy.discover_tools_sync(connector, keep_known_tools=True)
+    else:
+        result = proxy.discover_tools_sync(connector)
+    if result.get("success") and result.get("count") == 0:
+        message = (
+            "The connector returned no tools. Check its configuration and permissions."
+        )
+        proxy._save_error(connector, message)
+        return {"success": False, "error": message}
+    return result
 
 
 class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIView):
@@ -813,20 +837,17 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
         if test_result.get("success"):
             save_connector(connector, {"is_verified": True, "last_error": ""})
 
-            # Also discover tools on successful auth
-            discover_result = proxy.discover_tools_sync(connector)
-            if discover_result.get("code") == AUTH_REQUIRED:
+            # Discovery saves the final catalog and verification together.
+            test_result = _discover_for_sign_in(proxy, connector)
+            if test_result.get("code") == AUTH_REQUIRED:
                 return credential_auth_required_response()
-            if discover_result.get("success"):
-                save_connector(
-                    connector, {"discovered_tools": discover_result.get("tools", [])}
-                )
         else:
-            last_error = (
-                NOT_A_CONNECTOR
-                if test_result.get("error") == NOT_A_CONNECTOR
-                else "Connection failed"
-            )
+            from ee.falcon_ai.outbound import URL_NOT_ALLOWED
+
+            # The detail panel reloads the stored error after authentication.
+            last_error = test_result.get("error") or "Connection failed"
+            if last_error in ("MCP request failed", URL_NOT_ALLOWED):
+                last_error = "Connection failed"
             save_connector(connector, {"is_verified": False, "last_error": last_error})
 
         serializer = MCPConnectorDetailSerializer(connector)
@@ -835,7 +856,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 "status": test_result.get("success", False),
                 "result": serializer.data,
                 "message": (
-                    "Connected successfully"
+                    test_result.get("discovery_warning") or "Connected successfully"
                     if test_result.get("success")
                     else test_result.get("error", "Connection failed")
                 ),
@@ -1017,6 +1038,9 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         redirect_uri = _oauth_redirect_uri(request, connector.id)
 
+        # Token exchange itself sets is_verified. Only a working connector
+        # from before this sign-in has a trusted catalog to fall back to.
+        keep_known_tools = bool(connector.is_verified and connector.discovered_tools)
         try:
             exchange_code_for_tokens(connector, code, redirect_uri)
         except FalconCredentialError as error:
@@ -1049,70 +1073,43 @@ class MCPConnectorOAuthCallbackView(APIView):
                 status_code=status.HTTP_502_BAD_GATEWAY,
             )
 
-        # Token exchange succeeded — discover tools (best effort).
-        # If discovery fails, connector is still verified with valid tokens;
-        # the user can manually trigger discovery from the UI. A server whose
-        # tool list is not a connector answer is not verified, and the page
-        # says so.
-        changed = False
+        # Keep the grant for a retry, but report the actual discovery outcome.
+        proxy = MCPConnectorProxy()
         try:
-            proxy = MCPConnectorProxy()
-            result = proxy.discover_tools_sync(connector)
-            if result.get("code") == AUTH_REQUIRED:
-                return self._close_window_response(
-                    success=False,
-                    message=AUTH_REQUIRED,
-                    status_code=status.HTTP_409_CONFLICT,
-                )
-            if result.get("success"):
-                logger.info(
-                    "oauth_callback_tools_discovered",
-                    connector=connector.name,
-                    count=result.get("count", 0),
-                )
-            elif result.get("error") == CONNECTOR_CHANGED:
-                # Changed meanwhile (pointed elsewhere, or a newer sign-in):
-                # nothing more is written.
-                changed = True
-            else:
-                logger.warning(
-                    "oauth_callback_discovery_failed",
-                    connector=connector.name,
-                    error=result.get("error"),
-                )
-                if result.get("error") == NOT_A_CONNECTOR:
-                    # Discovery saved the connector as not verified, with the
-                    # sentence as its last error, unless the row changed
-                    # meanwhile; the sign-in's tokens stay.
-                    return self._close_window_response(
-                        success=False, message=NOT_A_CONNECTOR
-                    )
-                # Keep is_verified=True since tokens are valid
-                save_connector(
-                    connector,
-                    {"is_verified": True, "last_error": ""},
-                    discard_stale=True,
-                )
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
-            logger.warning(
-                "oauth_callback_discovery_error",
-                connector=connector.name,
-                error="OAuth request failed",
+            result = _discover_for_sign_in(
+                proxy, connector, keep_known_tools=keep_known_tools
             )
-            # Preserve verification only if this is still the same live grant.
-            save_connector(
-                connector, {"is_verified": True, "last_error": ""}, discard_stale=True
+        except Exception:  # noqa: BLE001 - do not expose remote text
+            logger.warning("oauth_callback_discovery_error", connector=connector.name)
+            proxy._save_error(connector, "Tool discovery failed.")
+            return self._close_window_response(
+                success=False, message="Tool discovery failed."
             )
-
-        if changed:
+        if result.get("code") == AUTH_REQUIRED:
+            return self._close_window_response(
+                success=False,
+                message=AUTH_REQUIRED,
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        if result.get("error") == CONNECTOR_CHANGED:
             return self._close_window_response(
                 success=False,
                 message=CONNECTOR_CHANGED,
                 status_code=status.HTTP_502_BAD_GATEWAY,
             )
-        logger.info("oauth_callback_success", connector=connector.name)
+        if not result.get("success"):
+            logger.warning("oauth_callback_discovery_failed", connector=connector.name)
+            return self._close_window_response(
+                success=False, message=result.get("error") or "Tool discovery failed."
+            )
+        logger.info(
+            "oauth_callback_success",
+            connector=connector.name,
+            count=result.get("count", 0),
+        )
         return self._close_window_response(
-            success=True, message="Connected successfully"
+            success=True,
+            message=result.get("discovery_warning") or "Connected successfully",
         )
 
     def _close_window_response(

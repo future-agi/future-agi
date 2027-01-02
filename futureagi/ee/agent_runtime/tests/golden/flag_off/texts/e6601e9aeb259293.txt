@@ -1,0 +1,10 @@
+**Error:** Invalid parameters: 1 validation error for ItemInput
+limit
+  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='many', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.13/v/int_parsing
+
+Expected schema:
+  - item: string — 
+  - limit: integer — 
+
+You sent: {'limit': 'many'}

@@ -166,17 +166,14 @@ def neutralize(text: Any) -> str:
         s = _DIRECT_BRACKET_RE.sub(lambda m: _BRACKET_CHAR_MAP[m.group(0)], s)
         if not s.isascii():
             # Fallback for any future compatibility codepoint added to Unicode.
-            out: list[str] = []
-            changed = False
-            for ch in s:
-                sub = _substitute_for_char(ch)
-                if sub is not None:
-                    out.append(sub)
-                    changed = True
-                else:
-                    out.append(ch)
-            if changed:
-                s = "".join(out)
+            # Each character is looked up once, however long the text is.
+            found = {
+                ord(ch): sub
+                for ch in set(s)
+                if (sub := _substitute_for_char(ch)) is not None
+            }
+            if found:
+                s = s.translate(found)
     return s
 
 

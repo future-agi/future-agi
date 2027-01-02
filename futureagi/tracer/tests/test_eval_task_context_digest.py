@@ -1037,7 +1037,7 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
     monkeypatch.setattr(runner, "prepare_run_params", lambda **_kwargs: {})
     monkeypatch.setattr(
         "evaluations.engine.preprocessing.preprocess_inputs",
-        lambda _name, params: params,
+        lambda _name, params, **_: params,
     )
     monkeypatch.setattr(runner, "extract_raw_result", lambda _raw, _template: {})
     seen_format_kwargs: dict = {}

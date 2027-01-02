@@ -1,0 +1,9 @@
+Confirmation required before running:
+- Create dataset (limit: 10)
+  `create_dataset` with parameters `{"item":"refunds"}`
+- Update dataset (item: refunds, limit: 3)
+  `update_dataset` with parameters `{"item":"refunds","limit":3}`
+
+Your answer also covers the other changes this may need: more of the same, add dataset rows.
+
+Reply "yes" to proceed, or "cancel" to stop.

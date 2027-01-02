@@ -6,8 +6,8 @@ that the present inputs refuse runs as in v1.68.3 if it was right there, and the
 answer says what to change. No input is ignored: each one reaches the API as before.
 
 To end this, delete this module, ``catalog/inputs_v1_68_3.json`` and the one use in
-``api_executor``. ``list_eval_configs`` and ``list_knowledge_bases`` are not in the
-file, because they call another route now.
+``api_executor``. ``list_eval_configs``, ``list_knowledge_bases`` and
+``get_knowledge_base`` are not in the file, because they call another route now.
 """
 
 from __future__ import annotations

@@ -8,11 +8,16 @@ import useFalconStore, {
 } from "src/sections/falcon-ai/store/useFalconStore";
 import useImagineStore from "../useImagineStore";
 
-const mocks = vi.hoisted(() => ({ sendChat: vi.fn(), sendStop: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  sendChat: vi.fn(),
+  sendAnswer: vi.fn(),
+  sendStop: vi.fn(),
+}));
 
 vi.mock("src/sections/falcon-ai/hooks/useFalconSocket", () => {
   const useFalconSocket = () => ({
     sendChat: mocks.sendChat,
+    sendAnswer: mocks.sendAnswer,
     sendStop: mocks.sendStop,
   });
   return { useFalconSocket, default: useFalconSocket };
@@ -71,6 +76,7 @@ function ask() {
 
 beforeEach(() => {
   mocks.sendChat.mockReset();
+  mocks.sendAnswer.mockReset();
   useFalconStore.getState().resetAll();
   useImagineStore.getState().reset();
 });
@@ -104,5 +110,55 @@ describe("ImagineChatPanel replies", () => {
 
     expect(box()).toHaveValue(QUESTION);
     expect(useFalconStore.getState().pendingPrompt).toBeNull();
+  });
+});
+
+describe("ImagineChatPanel question with Confirm and Cancel", () => {
+  // Falcon's reply to the first message ends with a question.
+  function asked() {
+    mocks.sendChat.mockReturnValue(true);
+    const store = ask();
+    act(() => {
+      const { streamingMessageId, askQuestion, setStreaming } =
+        store.getState();
+      askQuestion({
+        question_id: "q1",
+        message_id: streamingMessageId,
+        calls: [{ tool_name: "send_email", text: "Send the email" }],
+      });
+      setStreaming(false);
+    });
+    return store;
+  }
+  const confirm = () => screen.queryByRole("button", { name: "Confirm" });
+
+  it("a click answers in this chat, once, and leaves waiting files alone", () => {
+    mocks.sendAnswer.mockReturnValue(true);
+    const store = asked();
+    act(() => store.getState().addAttachedFile({ id: "f1", name: "a.csv" }));
+    act(() => {
+      const button = confirm();
+      button.click();
+      button.click();
+    });
+
+    expect(mocks.sendAnswer).toHaveBeenCalledTimes(1);
+    expect(mocks.sendAnswer).toHaveBeenCalledWith(
+      { question_id: "q1", answer: "confirm" },
+      "conv-1",
+      expect.objectContaining({ page: "imagine", entity_id: "trace-1" }),
+    );
+    expect(mocks.sendChat).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Yes")).toBeInTheDocument();
+    expect(store.getState().attachedFiles).toHaveLength(1);
+  });
+
+  it("without a connection the buttons come back", () => {
+    mocks.sendAnswer.mockReturnValue(false);
+    asked();
+    fireEvent.click(confirm());
+
+    expect(screen.getByText(NOT_CONNECTED)).toBeInTheDocument();
+    expect(confirm()).toBeEnabled();
   });
 });

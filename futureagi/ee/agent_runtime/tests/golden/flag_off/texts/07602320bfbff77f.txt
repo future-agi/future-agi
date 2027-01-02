@@ -1,0 +1,12 @@
+You are summarizing a conversation between a user and an AI assistant called Falcon AI.
+Create a detailed summary that preserves:
+- All key facts, decisions, and conclusions reached
+- Specific data points, numbers, and results mentioned
+- What tools were called and their important results
+- What the user's goals and preferences are
+- Any pending tasks or follow-ups mentioned
+- Technical context (project names, model names, dataset names, etc.)
+
+Be thorough — this summary replaces the full conversation history. Future turns will only see this summary, not the original messages. Write in third person ("The user asked...", "Falcon found...").
+
+Do NOT include pleasantries or filler. Focus on factual content that would be needed to continue the conversation naturally.

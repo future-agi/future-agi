@@ -930,10 +930,12 @@ def actual_producer():
     scoring.apply_choice_scores = extract(
         ROOT / "model_hub/utils/scoring.py", "apply_choice_scores"
     )
+    runner = ROOT / "model_hub/views/eval_runner.py"
+    is_skipped = extract(runner, "_is_skipped_eval_result")
     formatter = extract(
-        ROOT / "model_hub/views/eval_runner.py",
+        runner,
         "format_output",
-        {"gc": NS(collect=lambda: None)},
+        {"gc": NS(collect=lambda: None), "_is_skipped_eval_result": is_skipped},
     )
     response = extract(ROOT / "evaluations/engine/formatting.py", "extract_raw_result")
     django_spec = find_spec("django")

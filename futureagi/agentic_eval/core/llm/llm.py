@@ -1175,6 +1175,14 @@ class LLM:
             )
             return None
 
+    def _judges_texts(self) -> bool:
+        """Whether a hidden address is named to this model. Protect is no reader of
+        ours: it sorts the bare text of a customer, and keeps the word it knows."""
+        names = (getattr(self, "provider", None), getattr(self, "model_name", None))
+        return bool(getattr(self, "is_judge", False)) and not any(
+            str(name or "").startswith("protect") for name in names
+        )
+
     def _uses_caller_api_key(self) -> bool:
         """True when an explicit caller/org BYOK credential is set (not a deployment env var)."""
         if getattr(self, "_caller_supplied_api_key", None) is not None:
@@ -1364,7 +1372,9 @@ class LLM:
 
             payload = {
                 **payload,
-                "messages": sanitize_judge_messages(payload["messages"]),
+                "messages": sanitize_judge_messages(
+                    payload["messages"], say_what=self._judges_texts()
+                ),
             }
         if self._requires_managed_transport(model):
             return self._try_managed_ai_completion(
@@ -1579,7 +1589,9 @@ class LLM:
 
             payload = {
                 **payload,
-                "messages": sanitize_judge_messages(payload["messages"]),
+                "messages": sanitize_judge_messages(
+                    payload["messages"], say_what=self._judges_texts()
+                ),
             }
         if direct_job is not None and self._requires_managed_transport(
             payload.get("model")
@@ -1715,7 +1727,7 @@ class LLM:
             )
 
             stream_payload["messages"] = sanitize_judge_messages(
-                stream_payload["messages"]
+                stream_payload["messages"], say_what=self._judges_texts()
             )
         stream_payload["stream"] = True
         stream_payload["stream_options"] = {"include_usage": True}
@@ -3410,7 +3422,9 @@ class LLM:
         from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 
         payload = {
-            "messages": sanitize_judge_messages(messages),
+            "messages": sanitize_judge_messages(
+                messages, say_what=self._judges_texts()
+            ),
             "temperature": self.temperature,
             "max_tokens": _max_tokens,
             "model": _model,

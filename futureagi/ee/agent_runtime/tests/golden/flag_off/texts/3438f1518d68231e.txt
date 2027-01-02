@@ -1,0 +1,61 @@
+Summarize this conversation:
+
+[user]: message 0 word word word word word 
+
+[assistant]: message 1 word word word word word 
+[Tool calls:
+  - list_datasets: List 1]
+
+[user]: message 2 word word word word word 
+
+[assistant]: message 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word 
+
+[user]: message 4 word word word word word 
+
+[assistant]: message 5 word word word word word 
+[Tool calls:
+  - list_datasets: List 5]
+
+[user]: message 6 word word word word word 
+
+[assistant]: message 7 word word word word word 
+
+[user]: message 8 word word word word word 
+
+[assistant]: message 9 word word word word word 
+[Tool calls:
+  - list_datasets: List 9]
+
+[user]: message 10 word word word word word 
+
+[assistant]: message 11 word word word word word 
+
+[user]: message 12 word word word word word 
+
+[assistant]: message 13 word word word word word 
+[Tool calls:
+  - list_datasets: List 13]
+
+[user]: And now my datasets?
+
+[assistant]: Two.
+
+[user]: message 0 word word word word word 
+
+[assistant]: message 1 word word word word word 
+[Tool calls:
+  - list_datasets: List 1]
+
+[user]: message 2 word word word word word 
+
+[assistant]: message 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word 
+
+[user]: message 4 word word word word word 
+
+[assistant]: message 5 word word word word word 
+[Tool calls:
+  - list_datasets: List 5]
+
+[user]: message 6 word word word word word 
+
+[assistant]: message 7 word word word word word 

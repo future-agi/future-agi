@@ -12,6 +12,8 @@ from unittest.mock import Mock, patch
 import pytest
 from rest_framework import status
 
+from agentic_eval.core_evals.fi_utils.exceptions import MissingRequiredInputError
+
 MARKER = "MARKER-judge-text-7f3a"
 
 
@@ -977,7 +979,7 @@ class TestStandaloneEvalV2API:
             "Map each missing key to a field in this evaluator's variable mapping."
         )
         response = self._post_failing_engine(
-            sdk_client, eval_template, ValueError(message)
+            sdk_client, eval_template, MissingRequiredInputError(message)
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data

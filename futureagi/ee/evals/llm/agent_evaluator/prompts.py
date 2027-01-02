@@ -594,3 +594,11 @@ def hosted_reads_context_only(roots: set[str] | None) -> bool:
     """A hosted call loaded with no span-shaped root: read with `keys` and `get`, never `span_detail`.
     ``roots`` is None for any eval that is not a hosted call."""
     return roots is not None and not roots & _SPAN_ROOTS
+
+
+# The words for a file that is sent beside the text.
+ATTACHED_MEDIA = {
+    "audio": "[audio content provided as input — listen to the attached audio block to evaluate]",
+    "image": "[image content provided as input — see the attached image block]",
+    "pdf": "[PDF content provided as input — read the attached PDF block]",
+}

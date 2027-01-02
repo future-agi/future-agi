@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from django.db import connection
 
+from agentic_eval.core_evals.fi_utils.exceptions import MissingRequiredInputError
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from sdk.tests import test_evaluations as evaluation_fixtures
 
@@ -249,7 +250,9 @@ def test_a_wrapped_missing_input_keeps_its_own_text(
         "field in this evaluator's variable mapping."
     )
     evaluation = _evaluation(user, organization, workspace, eval_template)
-    _run_async(evaluation, StandaloneEvaluationError(ValueError(message)))
+    _run_async(
+        evaluation, StandaloneEvaluationError(MissingRequiredInputError(message))
+    )
 
     response = _poll(sdk_client, evaluation)
     result = response.data["result"]["result"]

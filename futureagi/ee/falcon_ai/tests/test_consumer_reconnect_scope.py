@@ -36,6 +36,9 @@ def stream_buffers(monkeypatch):
             reads.append(self.conversation_id)
             return streams.get(self.conversation_id, {}).get("status")
 
+        def turn_id(self):
+            return None
+
         def get_all_events(self):
             reads.append(self.conversation_id)
             return list(streams.get(self.conversation_id, {}).get("events", []))
@@ -145,7 +148,11 @@ def test_owner_reconnecting_from_another_workspace_does_not_replay_stream(
     )
     assert own_workspace_frames[0] == {
         "type": "reconnect_status",
-        "data": {"status": status, "event_count": len(events)},
+        "data": {
+            "status": status,
+            "event_count": len(events),
+            "conversation_id": str(conversation.id),
+        },
     }
     assert own_workspace_frames[1:] == events
     assert REPLAY_TEXT_MARKER in str(own_workspace_frames)
@@ -223,7 +230,11 @@ def test_owner_reconnecting_from_default_workspace_cannot_replay_private_convers
     )
     assert own_workspace_frames[0] == {
         "type": "reconnect_status",
-        "data": {"status": status, "event_count": len(events)},
+        "data": {
+            "status": status,
+            "event_count": len(events),
+            "conversation_id": str(private_conversation.id),
+        },
     }
     assert own_workspace_frames[1:] == events
     assert REPLAY_TEXT_MARKER in str(own_workspace_frames)

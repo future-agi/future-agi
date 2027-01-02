@@ -263,7 +263,7 @@ def test_the_unsaved_definition_matches_what_save_writes(
     template = _llm_eval(user, workspace)
     original = EvalTemplate.no_workspace_objects.get(id=template.id)
     edit = {
-        "instructions": "Rate {{output}} for {{audience}} using {{row.notes}}.",
+        "instructions": "Rate {{output}} for {{audience}} using {{details.notes}}.",
         "messages": [
             {"role": "system", "content": "Rate {{output}} for {{audience}}."},
             {"role": "user", "content": "Context: {{context}}"},
@@ -390,3 +390,37 @@ def test_the_engine_builds_the_judge_from_the_unsaved_definition(
     assert [judge.config["rule_prompt"] for judge in agent_judge] == [UNSAVED_PROMPT]
     assert agent_judge[0].config["agent_mode"] == "quick"
     assert agent_judge[0].config["check_internet"] is True
+
+
+@pytest.mark.django_db
+def test_unsaved_and_saved_llm_refuse_agent_context_alike(auth_client, user, workspace):
+    template = _llm_eval(user, workspace)
+    edit = {"instructions": "Rate {{output}} using {{row.notes}}."}
+    with patch("model_hub.views.separate_evals.run_eval_func") as run:
+        preview = _post(auth_client, template, edit, model="gpt-4o")
+    saved = auth_client.put(
+        f"/model-hub/eval-templates/{template.id}/update/", edit, format="json"
+    )
+    assert preview.status_code == saved.status_code == 400
+    assert preview.data["message"] == saved.data["message"]
+    assert "agent" in saved.data["message"]
+    run.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_legacy_call_mapping_survives_edits(auth_client, user, workspace):
+    from model_hub.utils.unsaved_eval_definition import unsaved_eval_template
+
+    template = _llm_eval(user, workspace)
+    template.config.update(
+        rule_prompt="Judge {{call}}", required_keys=["call"], messages=[]
+    )
+    template.save()
+    edit = {"instructions": "Check {{call}} for a greeting."}
+    assert unsaved_eval_template(template, edit).config["required_keys"] == ["call"]
+    response = auth_client.put(
+        f"/model-hub/eval-templates/{template.id}/update/", edit, format="json"
+    )
+    assert response.status_code == 200, response.data
+    template.refresh_from_db()
+    assert template.config["required_keys"] == ["call"]

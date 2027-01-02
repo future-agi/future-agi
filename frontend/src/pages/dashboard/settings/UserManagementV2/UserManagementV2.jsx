@@ -36,6 +36,7 @@ import { useUserManagementStore } from "./UserManagementStore";
 import { endpoints } from "src/utils/axios";
 import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { safeGridSortModelToMemberListSort } from "./memberListGridQuery";
+import { useFalconChange } from "src/sections/falcon-ai/helpers/falconChanges";
 
 const UserManagementV2 = ({ workspaceScope = false }) => {
   const { workspaceId: workspaceIdParam } = useParams();
@@ -279,6 +280,11 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
       gridApiRef?.current?.api?.refreshServerSide({ purge: true });
     }
   }, [searchQuery, selectedStatus, selectedRole, workspaceId, queryClient]);
+
+  useFalconChange(() => {
+    queryClient.invalidateQueries({ queryKey: ["user-detail"] });
+    gridApiRef.current?.api?.refreshServerSide({ purge: false });
+  });
 
   const onGridReady = useCallback(
     (params) => {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import AnalyzeTab from "../AnalyzeTab";
+import { MESSAGE_TYPE, STREAM_STATUS } from "../../constants";
 import { useErrorFeedStore } from "../../store";
 import {
   hydrateFromCache,
@@ -139,6 +140,33 @@ describe("Root cause tab", () => {
     expect(
       await screen.findByPlaceholderText("Ask a follow-up…"),
     ).toBeInTheDocument();
+  });
+
+  it("shows a cut follow-up answer with the reason beside it", async () => {
+    useErrorFeedStore.setState({
+      analyzeThreadsByCluster: {
+        [grouped.cluster_id]: {
+          runState: "done",
+          followUpRunState: "done",
+          messages: [
+            {
+              id: "f1",
+              type: MESSAGE_TYPE.SUBAGENT,
+              title: "AI",
+              status: STREAM_STATUS.DONE,
+              steps: [],
+              answer: "The charge will be",
+              error: "The connection failed.",
+            },
+          ],
+        },
+      },
+    });
+    render(<AnalyzeTab error={grouped} />);
+    expect(await screen.findByText(/The charge will be/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The connection failed.",
+    );
   });
 
   it("renders the replayed suggested_questions chips instead of starter chips", async () => {

@@ -9248,6 +9248,9 @@ def start_classic_eval_rerun(experiment, metric_ids, data, *, rerun_id=None):
             status=409,
         )
 
+    from model_hub.services.agent_engine_groups import settle_before_reset
+
+    settle_before_reset(Cell.objects.filter(cell_filter))
     row_ids = sorted({str(cell.row_id) for cell in target_cells}) if failed_only else []
 
     for cell in target_cells:
@@ -9630,8 +9633,13 @@ class ExperimentRerunCellsV2View(APIView):
                         Column.objects.filter(id__in=all_col_ids).update(
                             status=StatusType.RUNNING.value
                         )
+                        from model_hub.services.agent_engine_groups import (
+                            settle_before_reset,
+                        )
+
+                        settle_before_reset(Cell.objects.filter(cell_filter))
                         Cell.objects.filter(cell_filter).update(
-                            status=CellStatus.RUNNING.value, value=""
+                            status=CellStatus.RUNNING.value, value="", value_infos={}
                         )
                         workflow_id = _start_cells_rerun(
                             experiment,
@@ -9699,9 +9707,9 @@ class ExperimentRerunCellsV2View(APIView):
                         Column.objects.filter(id__in=eval_column_ids).update(
                             status=StatusType.RUNNING.value
                         )
-                        Cell.objects.filter(cell_filter).update(
-                            status=CellStatus.RUNNING.value, value=""
-                        )
+                        from model_hub.utils.eval_cell_status import start_eval_rerun
+
+                        start_eval_rerun(Cell.objects.filter(cell_filter))
                         workflow_id = _start_cells_rerun(
                             experiment,
                             dataset_id=snapshot_dataset_id,
@@ -9751,9 +9759,9 @@ class ExperimentRerunCellsV2View(APIView):
                         Column.objects.filter(id__in=eval_column_ids).update(
                             status=StatusType.RUNNING.value
                         )
-                        Cell.objects.filter(cell_filter).update(
-                            status=CellStatus.RUNNING.value, value=""
-                        )
+                        from model_hub.utils.eval_cell_status import start_eval_rerun
+
+                        start_eval_rerun(Cell.objects.filter(cell_filter))
                         workflow_id = start_rerun_cells_v2_workflow(
                             experiment_id=str(experiment.id),
                             dataset_id=snapshot_dataset_id,
@@ -9976,9 +9984,15 @@ class ExperimentRerunCellsV2View(APIView):
                     if failed_only:
                         cell_filter &= Q(status=CellStatus.ERROR.value)
 
+                    from model_hub.services.agent_engine_groups import (
+                        settle_before_reset,
+                    )
+
+                    settle_before_reset(Cell.objects.filter(cell_filter))
                     Cell.objects.filter(cell_filter).update(
                         status=CellStatus.RUNNING.value,
                         value="",
+                        value_infos={},
                     )
 
                 # Start workflow

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -12,9 +13,13 @@ import pytest
 from django.apps import apps
 
 from ai_tools.base import ToolContext, ToolResult
+from ee.agent_runtime.contracts import EngineChoice
 from ee.evals.llm.agent_evaluator.evaluator import _EvalConversation
+from ee.evals.llm.agent_evaluator.tests.v2_judge import LEGACY, judge, tool_call
 from ee.falcon_ai.agent import AgentLoop
 
+# .ci/engine-gates.sh runs this file on the real engine.
+ENGINES = [LEGACY, EngineChoice(name=os.environ.get("V2_TEST_ENGINE") or "python_v2")]
 ANSWER = '{"result": "Pass", "explanation": "The answer is correct."}'
 
 
@@ -85,6 +90,20 @@ async def test_agent_evaluation_uses_tool_and_answers_without_falcon(
     assert "Pass" in result["content"]
 
 
+@pytest.mark.parametrize("engine", ENGINES, ids=lambda engine: engine.name)
+def test_every_judge_uses_a_tool_and_answers_without_falcon(
+    without_falcon: None, engine: Any
+) -> None:
+    search = tool_call("search_knowledge_base", query="refund")
+
+    run = judge([search, ANSWER], engine=engine)
+
+    assert run.error is None
+    assert len(run.calls) == 2
+    assert run.verdict == "Pass", run.reason
+    assert run.record.get("engine", "python") == engine.name
+
+
 @pytest.mark.asyncio
 async def test_conversation_deleted_returns_false_without_falcon(
     without_falcon: None,
@@ -118,10 +137,8 @@ async def test_other_falcon_model_helpers_return_safely_without_falcon(
     conversation = _EvalConversation()
     agent = AgentLoop(context, conversation)
 
-    await agent._write_pending_destructive_confirmations([{"tool": "delete_dataset"}])
     await agent._write_pending_refused_access_changes([{"effect": "role_change"}])
 
-    assert agent._pending_destructive_confirmations == [{"tool": "delete_dataset"}]
-    assert agent._pending_refused_access_changes == [{"effect": "role_change"}]
+    assert agent._read_pending_refused_access_changes() == [{"effect": "role_change"}]
     assert await agent._load_memories() == []
     assert await agent._save_conversation_title("Generated title") is False

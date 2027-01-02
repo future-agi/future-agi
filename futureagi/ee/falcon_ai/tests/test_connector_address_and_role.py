@@ -14,6 +14,7 @@ test_connector_calls_through_the_address_check answer name lookups from a
 table and make loopback connections only.
 """
 
+import asyncio
 import json
 import secrets
 from unittest.mock import patch
@@ -215,6 +216,74 @@ def test_a_connector_at_a_public_address_is_created_after_its_host_is_checked(
     assert MCPConnector.no_workspace_objects.filter(
         workspace=workspace, name="Reports tools", server_url=STORED_URL
     ).exists()
+
+
+@pytest.fixture
+def private_install(monkeypatch, settings):
+    # Use the real policy here, without the local HTTP fixture exception.
+    monkeypatch.setenv(outbound.ALLOW_PRIVATE_ENV, "true")
+    settings.CLOUD_DEPLOYMENT = ""
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1",
+        "[::1]",
+        "[::ffff:127.0.0.1]",
+        "localhost",
+        "mixed.internal",
+        "169.254.10.10",
+        "169.254.169.254",
+        "[fd00:ec2::254]",
+    ],
+)
+def test_private_install_refuses_local_targets(
+    host, private_install, names, user, workspace, monkeypatch
+):
+    monkeypatch.setenv(calls.LINK_LOCAL_ALLOWED, "169.254.10.10/32")
+    names.add("localhost", "127.0.0.1")
+    names.add("mixed.internal", "10.0.0.7", "127.0.0.2")
+    response = create(
+        user, workspace, {"name": "Reports", "server_url": f"http://{host}/mcp"}
+    )
+    assert response.status_code == 400
+    assert response.data["detail"] == REFUSED_SENTENCE
+
+
+def test_private_install_rechecks_dns_before_connecting(
+    private_install, names, connects
+):
+    names.add(TOOLS_HOST, "10.0.0.7", "127.0.0.2")
+    calls.MCPConnectorProxy().execute_tool_sync(
+        calls.connector(STORED_URL), "lookup", {}
+    )
+    assert connects == []
+
+
+@pytest.mark.parametrize("method", ["sync", "async"])
+def test_proxy_only_dns_for_private_install(
+    method, private_install, names, connects, monkeypatch, user, workspace
+):
+    url = "http://mcp.partner.example/mcp"
+    with LoopbackServer(calls.tool_answer) as proxy:
+        monkeypatch.setenv("HTTP_PROXY", proxy.base)
+        response = create(user, workspace, {"name": "Reports", "server_url": url})
+        assert response.status_code == 201
+        connector = calls.connector(url)
+        client = calls.MCPConnectorProxy()
+        if method == "async":
+            result = asyncio.run(client.execute_tool(connector, "lookup", {}))
+        else:
+            result = client.execute_tool_sync(connector, "lookup", {})
+        assert result == calls.TOOL_ANSWERED
+        assert len(proxy.requests) == 1
+
+        # A newly local answer must be refused even with a proxy.
+        names.add("mcp.partner.example", "127.0.0.1")
+        result = client.execute_tool_sync(connector, "lookup", {})
+        assert result == calls.TOOL_FAILED
+        assert len(proxy.requests) == 1
 
 
 def test_a_self_hosted_install_creates_a_connector_on_its_own_network(

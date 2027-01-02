@@ -79,9 +79,10 @@ class ThreadSafeInMemoryChannelLayer(InMemoryChannelLayer):
         if home is None or home is loop or home.is_closed() or not home.is_running():
             return await fn(*args)
         fut = asyncio.run_coroutine_threadsafe(fn(*args), home)
-        return await asyncio.wait_for(
-            asyncio.wrap_future(fut), timeout=_CROSS_LOOP_TIMEOUT_S
-        )
+        # Not ``wait_for``: on Python 3.11 it loses a cancel that comes just as the call
+        # ends, and the Stop of a running chat with it.
+        async with asyncio.timeout(_CROSS_LOOP_TIMEOUT_S):
+            return await asyncio.wrap_future(fut)
 
     # -- channel layer API ----------------------------------------------------
 
@@ -115,10 +116,11 @@ class TimeLimitedRedisChannelLayer(RedisChannelLayer):
 
     async def _in_time(self, call):
         limits = time_limits()
+        limit = limits["socket_connect_timeout"] + limits["socket_timeout"]
         try:
-            return await asyncio.wait_for(
-                call, limits["socket_connect_timeout"] + limits["socket_timeout"]
-            )
+            # Not ``wait_for``, see ``_on_home``.
+            async with asyncio.timeout(limit):
+                return await call
         except TimeoutError as error:
             raise redis.TimeoutError("The channel layer gave no answer") from error
 

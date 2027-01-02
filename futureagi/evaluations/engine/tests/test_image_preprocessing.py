@@ -2,7 +2,7 @@
 Tests for image-input preprocessors registered in evaluations.engine.preprocessing.
 
 Pins three behaviors:
-  - Passthrough: None / empty / data-URI / base64 / file path are not touched.
+  - Passthrough: None / empty / base64 / file path are not touched.
   - SSRF guard: private / loopback / metadata hosts return the original URL
     untouched (sandbox handles the error gracefully). The guard itself
     (IP-pinning, redirect re-validation) is exercised via `_safe_get`
@@ -58,7 +58,6 @@ def test_image_preprocessors_registered():
         "",
         "   ",
         "aGVsbG8=",
-        "data:image/png;base64,iVBORw0KGgo...",
         "/tmp/img.png",
         42,
         b"bytes",

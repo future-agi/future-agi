@@ -86,8 +86,9 @@ def _save_model(scope, name, provider="openai", config=None, rates=(0, 0)):
 
 def _save_key(scope, provider, key):
     organization, workspace = scope
+    saved = {"config_json": key} if isinstance(key, dict) else {"key": key}
     ApiKey.no_workspace_objects.create(
-        organization=organization, workspace=workspace, provider=provider, key=key
+        organization=organization, workspace=workspace, provider=provider, **saved
     )
 
 
@@ -237,11 +238,14 @@ def test_a_custom_bedrock_model_uses_its_own_aws_keys(scope):
         "aws_secret_access_key": "own-secret",
         "aws_region_name": "eu-west-1",
     }
-    _save_model(scope, "bedrock/qwen.qwen3-32b-v1:0", "bedrock", config)
+    _save_model(scope, "bedrock/eu.anthropic.claude-haiku-5-5", "bedrock", config)
 
-    client = _run(_evaluator(scope, "bedrock/qwen.qwen3-32b-v1:0"))
+    client = _run(_evaluator(scope, "bedrock/eu.anthropic.claude-haiku-5-5"))
 
-    assert (client.provider, client.model) == ("bedrock", "qwen.qwen3-32b-v1:0")
+    assert (client.provider, client.model) == (
+        "bedrock",
+        "eu.anthropic.claude-haiku-5-5",
+    )
     assert client.aws_access_key_id == "AKIAOWNMODEL"
     assert client.aws_secret_access_key == "own-secret"
     assert client.bedrock_region == "eu-west-1"
@@ -313,7 +317,7 @@ def test_unusable_saved_credentials_name_what_to_fix(scope, provider, config, re
 @pytest.mark.parametrize(
     "provider,config",
     [
-        ("azure", {"key": OWN_KEY, "api_base": "https://acme.openai.azure.com"}),
+        ("cohere", {"key": OWN_KEY}),
         ("custom", {"url": "https://models.example.test/predict"}),
     ],
 )
@@ -365,10 +369,167 @@ def test_a_catalog_model_with_no_saved_key_names_the_provider(scope):
     assert error.provider == "groq"
 
 
+AZURE = {"api_key": "azure-key", "api_version": "2024-10-21"}
+ACME = "https://acme.openai.azure.com"
+
+
+@pytest.mark.parametrize(
+    "model, saved, url, header",
+    [
+        (
+            "azure/gpt-4o",
+            {**AZURE, "api_base": ACME},
+            f"{ACME}/openai/deployments/gpt-4o/chat/completions?api-version=2024-10-21",
+            "api-key",
+        ),
+        (
+            # No version saved: the address that needs none.
+            "azure/gpt-4o",
+            {"api_key": "azure-key", "api_base": f"{ACME}/"},
+            f"{ACME}/openai/v1/chat/completions",
+            "api-key",
+        ),
+        (
+            "azure/gpt-4o",
+            {**AZURE, "api_base": "https://acme.services.ai.azure.com/models"},
+            "https://acme.services.ai.azure.com/openai/v1/chat/completions",
+            "api-key",
+        ),
+        (
+            "azure/gpt-4o",
+            {**AZURE, "api_base": "https://one-model.eastus2.models.ai.azure.com"},
+            "https://one-model.eastus2.models.ai.azure.com/v1/chat/completions",
+            "Authorization",
+        ),
+    ],
+    ids=["resource", "no version", "foundry", "one model"],
+)
+def test_an_azure_model_runs_on_the_customers_own_azure(
+    scope, allowed_address, model, saved, url, header
+):
+    """It went to OpenAI, with OpenAI's key and the evaluated text."""
+    _save_key(scope, "openai", "openai-provider-key")
+    _save_key(scope, "azure", saved)
+
+    client = _run(_evaluator(scope, model))
+
+    assert (client.provider, client.model) == ("azure", "gpt-4o")
+    assert client._openai_chat_completions_url() == url
+    headers = client._openai_auth_headers(client.api_key)
+    assert headers == {
+        header: "azure-key" if header == "api-key" else "Bearer azure-key"
+    }
+
+
+@pytest.mark.parametrize("model", ["azure/gpt-4o", "azure/o3-mini"])
+def test_an_azure_model_without_azure_credentials_names_azure(scope, model):
+    _save_key(scope, "openai", "openai-provider-key")
+
+    error = _refused(_evaluator(scope, model), MissingProviderKeyError)
+
+    assert error.provider == "azure"
+
+
+def test_a_custom_azure_model_uses_its_own_key(scope, allowed_address):
+    saved = {"key": OWN_KEY, "api_base": ACME, "api_version": "2024-10-21"}
+    _save_key(scope, "openai", "openai-provider-key")
+    _save_model(scope, "azure/our judge", "azure", saved)
+
+    client = _run(_evaluator(scope, "azure/our judge"))
+
+    assert (client.provider, client.model, client.api_key) == (
+        "azure",
+        "our judge",
+        OWN_KEY,
+    )
+    assert (
+        "/openai/deployments/our%20judge/chat/" in client._openai_chat_completions_url()
+    )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "databricks/claude-sonnet",
+        "replicate/openai/gpt-oss",
+        "cerebras/gpt-oss-120b",
+        "azure/a-deployment-nobody-knows",
+    ],
+)
+def test_no_key_is_used_for_a_provider_the_name_does_not_say(scope, model):
+    for provider in ("openai", "anthropic"):
+        _save_key(scope, provider, f"{provider}-provider-key")
+
+    _refused(_evaluator(scope, model), EvalConfigError)
+
+
+def test_no_model_of_the_catalog_is_taken_for_another_providers():
+    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from ee.evals.llm.agent_evaluator.evaluator import _DIRECT_CLIENT_PROVIDERS
+
+    wrong = {}
+    for model in LiteLLMModelManager("gpt-4o").models:
+        name, provider = model["model_name"], str(model["providers"]).lower()
+        if provider == "turing" or str(name).startswith(("turing_", "protect")):
+            continue
+        taken_for = AgentEvaluator._provider_for_user_model(name)
+        if taken_for not in (None, _DIRECT_CLIENT_PROVIDERS.get(provider)):
+            wrong[name] = taken_for
+    assert wrong == {}
+
+
+@pytest.mark.parametrize(
+    "model", ["meta.llama3-1-70b-instruct-v1:0", "us.amazon.nova-pro-v1:0"]
+)
+def test_bedrock_models_that_are_not_claude_say_so(scope, model):
+    config = {
+        "aws_access_key_id": "AKIAOWNMODEL",
+        "aws_secret_access_key": "own-secret",
+        "aws_region_name": "us-west-2",
+    }
+    _save_model(scope, model, "bedrock", config)
+
+    error = _refused(_evaluator(scope, model), EvalConfigError)
+
+    assert "only use Claude models on Bedrock" in str(error) and model in str(error)
+
+
+@pytest.mark.parametrize(
+    "name", ["turing_flash", "turing_large", "my-server/turing_flash"]
+)
+def test_a_custom_model_with_a_managed_name_is_the_customers_own(
+    scope, allowed_address, name
+):
+    """It was judged by our Turing model, and the saved address never asked."""
+    _save_model(scope, name)
+
+    client = _run(_evaluator(scope, name))
+
+    assert (client.model, client.api_key) == (name, OWN_KEY)
+    assert client._openai_chat_completions_url() == f"{API_BASE}/chat/completions"
+
+
+@pytest.mark.parametrize(
+    "model, location",
+    [
+        ("vertex_ai/gemini-2.5-pro", "us-central1"),
+        ("vertex_ai/gemini-3.7-flash", "global"),
+        ("vertex_ai/gemini-4-neon", "global"),
+    ],
+)
+def test_a_vertex_key_without_a_location_goes_where_the_model_is(
+    scope, model, location
+):
+    key = {name: one for name, one in _FAKE_VERTEX_SA.items() if name != "location"}
+    _save_model(scope, model, "vertex_ai", key)
+
+    client = _run(_evaluator(scope, model))
+
+    assert f"/locations/{location}/" in client.api_url
+
+
 @pytest.mark.parametrize("model", ["turing_large", "protect"])
 def test_managed_only_models_still_need_a_license(scope, model):
-    # Also when a custom model is saved under the managed model's name.
-    _save_model(scope, model, config={"key": OWN_KEY})
     evaluator = _evaluator(scope, model)
     evaluator._current_eval_id = "eval-1"
 

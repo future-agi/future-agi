@@ -39,7 +39,7 @@ import {
 } from "src/sections/common/ux/oneview/Hint";
 import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 import { notify } from "src/sections/common/ux/toast";
-import { searchGlossary } from "src/sections/common/ux/glossary";
+import { namesTerm, searchGlossary } from "src/sections/common/ux/glossary";
 import { isGlossaryShown } from "src/launch/launchSwitch";
 import usePhone from "src/sections/common/ux/usePhone";
 import {
@@ -430,11 +430,13 @@ export default function CommandPalette({ host = "app" }) {
       if (group === "Go to" && !firstListing(c, !registered.has(c))) return;
       add(group, c);
     });
+    let asksForTerm = false;
     if (q.length >= 3 && !onConsole) {
       // L6 launch switch: no glossary term of a hidden surface.
       const terms = searchGlossary(q)
         .filter(({ key }) => isGlossaryShown(key))
         .slice(0, 2);
+      asksForTerm = terms.some(({ entry }) => namesTerm(q, entry));
       terms.forEach(({ key, entry }) =>
         add("Glossary", {
           id: `glossary.${key}`,
@@ -483,7 +485,9 @@ export default function CommandPalette({ host = "app" }) {
       !runsUnavailable &&
       !list.some((g) => g.group !== "Glossary" && g.items.length)
     ) {
-      list.push({
+      // A question comes before a term that only shares a word with it: Enter
+      // takes the first line.
+      list[asksForTerm ? "push" : "unshift"]({
         group: "Falcon",
         items: [
           {

@@ -12,6 +12,7 @@ import {
 } from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import { useRouter } from "src/routes/hooks";
+import { plainFormulas } from "../helpers/plainFormulas";
 
 const SafeLink = safeMarkdownComponents.a;
 
@@ -120,7 +121,25 @@ FalconLink.propTypes = {
 // Everything SafeMarkdown does, with Falcon's own link handling in place of
 // its `a`. SafeMarkdown always puts its own components last, so the override
 // has to be applied here rather than passed in.
-const MARKDOWN_COMPONENTS = { ...safeMarkdownComponents, a: FalconLink };
+// A table wider than the chat scrolls sideways in a box of its own.
+function ScrollingTable({ node, children, ...rest }) {
+  return (
+    <Box data-table-scroll="" sx={{ overflowX: "auto", my: 1.5 }}>
+      <table {...rest}>{children}</table>
+    </Box>
+  );
+}
+
+ScrollingTable.propTypes = {
+  node: PropTypes.object,
+  children: PropTypes.node,
+};
+
+const MARKDOWN_COMPONENTS = {
+  ...safeMarkdownComponents,
+  a: FalconLink,
+  table: ScrollingTable,
+};
 
 function CodeBlockWrapper({ children, className }) {
   const [copied, setCopied] = useState(false);
@@ -263,13 +282,14 @@ export default function TextBlock({ content }) {
         "& table": {
           borderCollapse: "collapse",
           width: "100%",
-          my: 1.5,
           fontSize: 11,
           borderRadius: "8px",
           overflow: "hidden",
           border: 1,
           borderColor: "border.default",
         },
+        // Words and numbers stay whole; the box around the table scrolls.
+        "& th, & td": { wordBreak: "normal", overflowWrap: "normal" },
         "& th": {
           bgcolor: "background.neutral",
           fontWeight: 600,
@@ -359,7 +379,7 @@ export default function TextBlock({ content }) {
           },
         }}
       >
-        {content}
+        {plainFormulas(content)}
       </ReactMarkdown>
     </Box>
   );

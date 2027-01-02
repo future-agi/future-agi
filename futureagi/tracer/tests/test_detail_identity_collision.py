@@ -339,7 +339,7 @@ def test_pin_outside_scope_or_without_the_id_answers_like_a_missing_id(
         "unknown": str(uuid.uuid4()),
         "empty": str(replayed_trace.empty.id),
     }[pin]
-    missing = _get(auth_client, endpoint, None)
+    missing = _get(auth_client, endpoint, None, project_id=project_id)
     replayed_trace.analytics.calls.clear()
 
     response = _get(

@@ -18,6 +18,7 @@ from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderUnclassifiableError,
     bind_spaced_placeholders,
     bind_spaced_placeholders_as_text,
+    handled_when_missing,
     nest_dotted_value,
     render_variables,
     replace_placeholders_literally,
@@ -511,3 +512,190 @@ def test_bind_spaced_probe_name_avoids_name_in_template():
     out, bindings = bind_spaced_placeholders(template, {"Field Name": "v"})
     assert out == "{{fi_spaced_probe_0x}} {{ fi_spaced_field_0 }}"
     assert bindings == {"fi_spaced_field_0": "v"}
+
+
+SENT = {"output": "Gladly!", "mode": "easy", "Agent Reply": "Hi", "turns": '[{"a": 1}]'}
+
+
+def handled(template, missing=("context",), **sent):
+    return handled_when_missing(
+        missing, ["Judge it.", None, template], {**SENT, **sent}, parse_json=True
+    )
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{% if context %}Context: {{ context }}{% endif %} {{ output }}",
+        "{% if output and not context %}None.{% else %}{{ context }}{% endif %}",
+        "{% if lang %}{% elif context is defined %}{{ context }}{% endif %}",
+        "{% if context|length > 0 %}{{ context }}{% endif %} {{ output }}",
+        "{% if context|trim %}{{ context }}{% endif %}",
+        "{% if context != '' %}{{ context }}{% endif %}",
+        "{% if context is not none %}{{ context }}{% endif %}",
+        "{{ context | default('none', true) }} {{ output }}",
+        "{{ context|d('none') }}",
+        "{{ context if context else 'none' }}",
+        "{{ context or 'none' }}",
+        "{{ output or context }}",
+        "{{ output | default(context) }}",
+        "{% set shown = context or 'none' %}{{ shown }}",
+        "{% set has = context is defined and context|length > 0 %}"
+        "{% if has %}{{ context }}{% endif %}",
+        "{% macro show(body) %}{% if body %}{{ body }}{% endif %}{% endmacro %}"
+        "{{ show(context) }}",
+        "{% if mode == 'strict' %}Policy: {{ context }}{% endif %} {{ output }}",
+        "{% for one in context %}{{ one }}{% else %}none{% endfor %}",
+        "{% if context %}{% for one in context %}{{ one }}{% endfor %}{% endif %}",
+        "{% if context.text %}{{ context.text }}{% endif %}",
+        "{% if context > 5 %}{{ context }}{% endif %}",
+        "{% if not context %}The agent said nothing: fail.{% endif %} {{ context }}",
+        # A name of ours in the same template, which Jinja cannot read.
+        "{{Agent Reply}} {{ context | default('none', true) }}",
+        # What only a text or a number can do.
+        "{% if context.strip() %}{{ context }}{% endif %}",
+        "{% if context.lower() == 'de' %}{{ context }}{% endif %}{{ output }}",
+        "{% if context.split(',')|length > 2 %}{{ context }}{% endif %}",
+        "{% if context|int >= 3 %}{{ context }}{% endif %}",
+        "{% if context|float|round > 0.5 %}{{ context }}{% endif %}",
+        "{% if context * 2 %}{{ context }}{% endif %}",
+        "{% if context|tojson == '1' %}{{ context }}{% endif %}",
+        # Printed, and the author says what it means when it is not there.
+        "{% if context %}Use it.{% else %}There is none.{% endif %} {{ context }}",
+        "{% if context == '' %}There is none.{% endif %} {{ context }}",
+        "{% if context|length == 0 %}There is none.{% endif %} {{ context }}",
+        "{% if not context|trim %}There is none.{% endif %} {{ context }}",
+        "{% if not context.strip() %}There is none.{% endif %} {{ context }}",
+        "{% if output and not context %}There is none.{% endif %} {{ context }}",
+        "{% set has = context|length > 0 %}{% if has %}Use it.{% else %}There is none."
+        "{% endif %} {{ context }}",
+        "{{ 'Use it.' if context else 'There is none.' }} {{ context }}",
+        "{% if context is undefined %}There is none.{% endif %} {{ context }}",
+    ],
+)
+def test_a_template_can_say_what_happens_without_an_input(template):
+    assert handled(template) == {"context"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Context: {{ context }}",
+        "{{ context | upper }} {% if output %}{{ output }}{% endif %}",
+        "{{ 'Context: ' ~ context }}",
+        "{{ context.text }}",
+        # Asked for, and printed all the same.
+        "{% if context|length > 500 %}Be strict. {% endif %}Answer: {{ context }}",
+        "{% if context and output %}Both. {% endif %}{{ context }}",
+        "{% if output == context %}Same. {% endif %}{{ context }}",
+        "{% for context in turns %}{% if context %}x{% endif %}{% endfor %}{{ context }}",
+        "{% set shown = context %}{{ shown }}",
+        "{% macro show(body) %}{{ body }}{% endmacro %}{{ show(context) }}",
+        "{% for one in context %}{{ one }}{% endfor %}",
+        "{{ context.strip() }}",
+        "{{ context.upper()|trim }}",
+        "{{ context[:100] }}",
+        "{{ context|int }}",
+        "{{ context|tojson }}",
+        # The author says the same of an input that is there.
+        "{% if context|length > 500 %}Strict.{% else %}Mild.{% endif %} {{ context }}",
+        "{% if context|length < 500 %}It is short.{% endif %} {{ context }}",
+        "{% if context == 'de' %}German.{% else %}Another one.{% endif %} {{ context }}",
+        "{% if context|int >= 3 %}High.{% else %}Low.{% endif %} {{ context }}",
+        "{% if context > 5 %}High.{% else %}Low.{% endif %} {{ context }}",
+        "{% if output == context %}Same.{% else %}Not.{% endif %} {{ context }}",
+        "{% if context %}, and {% else %}. {% endif %}{{ context }}",
+        "{# {% if context %} #}{{ context }}",
+        "{% raw %}{% if context %}{% endraw %}{{ context }}",
+        "{% if context %}{{ context }}",  # Jinja cannot read it
+        "Is the answer polite?",  # nobody would learn that it is missing
+        "",
+    ],
+)
+def test_an_input_that_is_only_printed_is_needed(template):
+    assert handled(template) == set()
+
+
+def test_one_input_with_a_method_does_not_hide_what_is_said_of_another():
+    """One call that the trial could not make refused every missing input."""
+    template = (
+        "{% if lang.lower() == 'de' %}German.{% endif %}"
+        "{% if context %}{{ context }}{% endif %}{{ page }}"
+    )
+
+    assert handled(template, ["lang", "context", "page"]) == {"lang", "context"}
+
+
+def test_the_values_that_were_sent_are_not_changed():
+    user = {"name": "Ann"}
+    sent = {"user": user, "user.age": 4}
+
+    handled_when_missing(["user.mail"], ["{% if user.mail %}x{% endif %}"], sent)
+
+    assert user == {"name": "Ann"}
+
+
+def test_an_input_that_one_of_the_texts_prints_is_needed():
+    texts = ["{% if context %}{{ context }}{% endif %}", "Context: {{ context }}"]
+
+    assert handled_when_missing(["context"], texts, SENT) == set()
+
+
+@pytest.mark.parametrize(
+    ("template", "missing", "left"),
+    [
+        (
+            "{% if user.name %}{{ user.name }}{% endif %}{{ user.age }}",
+            ["user.name", "user.age"],
+            {"user.name"},
+        ),
+        ("{% if spans.0.kind %}x{% endif %}", ["spans.0.kind", "y"], {"spans.0.kind"}),
+        ("{% if a %}{{ a }} ({{ b }}){% endif %}", ["a", "b"], {"a", "b"}),
+        ("{% if a %}{{Source Name}}: {{ a }}{% endif %}", ["a", "Source Name"], None),
+        ("{{Source Name}} {% if a %}{{ a }}{% endif %}", ["a", "Source Name"], {"a"}),
+    ],
+)
+def test_each_missing_input_is_decided_by_itself(template, missing, left):
+    assert handled(template, missing) == (set(missing) if left is None else left)
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        "{{ 'Context: ' + docs }}",
+        "{{ {'context': docs}|tojson }}",
+        "{{ [output, docs]|join(' / ') }}",
+        "{{ 'Context: %s'|format(docs) }}",
+        "{{ 'Context: {}'.format(docs) }}",
+        "{{ 'Context: %s' % docs }}",
+        "{% for k, v in docs|dictsort %}{{ k }}: {{ v }}{% endfor %}",
+        "{% for d in docs|sort(attribute='rank') %}Doc: {{ d.text }}{% endfor %}",
+        "{% for d in docs|list %}Doc: {{ d }}{% endfor %}",
+        "{% set c = docs|trim %}Context: {{ c }}",
+        "{% set c = 'Context: ' + docs %}{{ c }}",
+        "{% set all = docs|list %}{% for d in all %}{{ d }}{% endfor %}",
+    ],
+)
+def test_an_input_is_needed_in_whatever_form_it_is_shown(criteria):
+    """The judge read "Context: " and nothing behind it, and gave its verdict."""
+    template = f"Is {{{{ output }}}} right? {criteria}"
+
+    assert handled_when_missing(["docs"], [template], {"output": "4"}) == set()
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        "{% if docs %}{{ 'Context: ' + docs }}{% endif %}",
+        "{% if docs %}{% for d in docs|sort %}{{ d }}{% endfor %}{% endif %}",
+        "{% set c = docs|trim %}{% if c %}Context: {{ c }}{% else %}No context.{% endif %}",
+        "{% set n = docs|length %}{% if n == 0 %}There is no context.{% endif %}",
+        "{% set has = docs is defined and docs|length > 0 %}{% if has %}{{ docs }}{% endif %}",
+        "{{ docs|default('No context.') }}",
+        "{% for d in docs|sort %}{{ d }}{% else %}No documents.{% endfor %}",
+    ],
+)
+def test_criteria_that_say_what_happens_without_an_input_still_handle_it(criteria):
+    template = f"Is {{{{ output }}}} right? {criteria}"
+
+    assert handled_when_missing(["docs"], [template], {"output": "4"}) == {"docs"}

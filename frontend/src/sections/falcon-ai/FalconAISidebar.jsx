@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback } from "react";
 import PropTypes from "prop-types";
-import { useLocation } from "react-router-dom";
 import Box from "@mui/material/Box";
 import SideDrawer from "src/components/side-drawer";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -12,8 +11,10 @@ import {
 } from "./store/falconSubmission";
 import useFalconSocket from "./hooks/useFalconSocket";
 import useFalconCatalog from "./hooks/useFalconCatalog";
+import useConfirmationAnswer from "./hooks/useConfirmationAnswer";
 import { useFalconContext } from "./hooks/useFalconContext";
 import { createConversation } from "./hooks/useFalconAPI";
+import { chatTitle } from "./helpers/chatTitle";
 import FalconAIHeader from "./components/FalconAIHeader";
 import MessageList from "./components/MessageList";
 import ChatInput from "./components/ChatInput";
@@ -37,16 +38,16 @@ export default function FalconAISidebar({ variant = "docked" }) {
   const setPendingPrompt = useFalconStore((s) => s.setPendingPrompt);
   const messages = useFalconStore((s) => s.messages);
 
-  const { pathname } = useLocation();
-  const { sendChat, sendStop, sendFeedback } = useFalconSocket();
+  const {
+    sendChat,
+    sendAgain,
+    sendAnswer,
+    sendStop,
+    sendFeedback,
+    sendReconnect,
+  } = useFalconSocket({ keepUnsent: true });
   const context = useFalconContext();
-
-  // Auto-close sidebar when navigating to Falcon AI full page
-  useEffect(() => {
-    if (pathname.startsWith("/dashboard/falcon-ai") && isSidebarOpen) {
-      closeSidebar();
-    }
-  }, [pathname, isSidebarOpen, closeSidebar]);
+  const handleAnswer = useConfirmationAnswer(sendAnswer, context);
 
   const loadSkillsAndConnectors = useFalconCatalog(isSidebarOpen);
 
@@ -63,11 +64,9 @@ export default function FalconAISidebar({ variant = "docked" }) {
 
       if (!convId) {
         try {
-          const resp = await createConversation(
-            text.slice(0, 50),
-            context.page,
-            { submissionId },
-          );
+          const resp = await createConversation(chatTitle(text), context.page, {
+            submissionId,
+          });
           if (
             !isCurrent() ||
             useFalconStore.getState().pendingDraft?.id !== submissionId
@@ -159,7 +158,11 @@ export default function FalconAISidebar({ variant = "docked" }) {
         overflow: "hidden",
       }}
     >
-      <FalconAIHeader onClose={closeSidebar} mode="sidebar" />
+      <FalconAIHeader
+        onClose={closeSidebar}
+        onResume={sendReconnect}
+        mode="sidebar"
+      />
       <Box
         sx={{
           flex: 1,
@@ -171,6 +174,8 @@ export default function FalconAISidebar({ variant = "docked" }) {
         <MessageList
           onQuickAction={handleQuickAction}
           onFeedback={sendFeedback}
+          onAnswer={handleAnswer}
+          onSendAgain={sendAgain}
         />
         {messages.length === 0 && (
           <Box sx={{ px: 2, pb: 2 }}>

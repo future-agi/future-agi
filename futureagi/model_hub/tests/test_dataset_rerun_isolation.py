@@ -241,7 +241,8 @@ def assert_rows_finished(rerun, rows):
     for row in rows:
         for column in (rerun.column, rerun.reason_column):
             cell = Cell.objects.get(row=row, column=column)
-            assert (cell.status, cell.value) == (CellStatus.ERROR.value, FAILED_REASON)
+            expected = "previous result" if column == rerun.column else FAILED_REASON
+            assert (cell.status, cell.value) == (CellStatus.ERROR.value, expected)
 
 
 def test_selected_rows_do_not_share_runner_initialization(rerun):
@@ -452,12 +453,10 @@ def test_failed_future_finishes_only_its_selected_row(rerun, failure_stage):
     failed = Cell.objects.get(row=rerun.rows[0], column=rerun.column)
     reason = Cell.objects.get(row=rerun.rows[0], column=rerun.reason_column)
     assert failed.status == reason.status == CellStatus.ERROR.value
-    assert "previous" not in str(failed.value_infos) + str(reason.value_infos)
-    assert (
-        failed.value
-        == reason.value
-        == "Evaluation failed. Please rerun the evaluation."
-    )
+    assert failed.value == "previous result"
+    assert json.loads(failed.value_infos)["preserved_value"] == failed.value
+    assert reason.value == FAILED_REASON
+    assert "previous" not in str(reason.value_infos)
     successful = Cell.objects.get(row=rerun.rows[1], column=rerun.column)
     assert (successful.status, successful.value) == (CellStatus.PASS.value, "row-1")
     untouched = Cell.objects.filter(row=rerun.rows[2])
@@ -480,7 +479,7 @@ def test_runner_constructor_failure_finishes_all_selected_rows(rerun):
     assert cells.count() == 4
     assert all(
         cell.status == CellStatus.ERROR.value
-        and "previous" not in str(cell.value_infos)
+        and json.loads(cell.value_infos)["reason"] == FAILED_REASON
         for cell in cells
     )
     assert all(
@@ -688,9 +687,10 @@ def test_db_error_in_later_metric_setup_fails_only_that_metric(rerun, step):
     ]
     assert status_of(rerun.metric) == StatusType.FAILED.value
     for column in (rerun.column, rerun.reason_column):
+        expected = "previous result" if column == rerun.column else FAILED_REASON
         assert column_state(column) == [
-            (CellStatus.ERROR.value, FAILED_REASON),
-            (CellStatus.ERROR.value, FAILED_REASON),
+            (CellStatus.ERROR.value, expected),
+            (CellStatus.ERROR.value, expected),
             (CellStatus.PASS.value, "previous result"),
         ]
     assert completion_counts(rerun) == [
@@ -818,7 +818,7 @@ def test_overlapping_reruns_keep_the_failure_of_another_run(rerun, passing_runs)
         (row.order, StatusType.FAILED.value) for row in [failing_row, *passing_rows]
     ]
     assert column_state(rerun.column) == [
-        (CellStatus.ERROR.value, FAILED_REASON),
+        (CellStatus.ERROR.value, "previous result"),
         *[(CellStatus.PASS.value, f"row-{row.order}") for row in passing_rows],
         *[(CellStatus.PASS.value, "previous result")] * (2 - passing_runs),
     ]
@@ -958,7 +958,7 @@ def test_failed_row_whose_terminal_write_fails_twice_still_fails_the_metric(
     assert_rows_finished(rerun, rerun.rows[1:2])
     # Neither write landed, so this row keeps the task's RUNNING reset.
     stuck = Cell.objects.get(row=stuck_row, column=rerun.column)
-    assert (stuck.status, stuck.value) == (CellStatus.RUNNING.value, None)
+    assert (stuck.status, stuck.value) == (CellStatus.RUNNING.value, "previous result")
     assert status_of(rerun.metric) == StatusType.FAILED.value
     assert status_of(healthy) == StatusType.COMPLETED.value
     assert column_state(healthy_column) == [
@@ -1080,3 +1080,53 @@ def test_a_cell_of_a_first_run_keeps_its_usage_event_id(rerun, usage_events):
     assert None not in first_try and len(first_try) == len(rerun.rows)
     assert ids(attempt=2) == first_try
     assert ids(run="run-2").isdisjoint(first_try)
+
+
+def test_failed_rerun_keeps_last_verdict(rerun):
+    with patch.object(
+        EvaluationRunner,
+        "_process_eval_result",
+        return_value=({"reason": "No reply"}, CellStatus.ERROR.value, "ERROR"),
+    ):
+        run_selected(rerun)
+    cell = Cell.objects.get(row=rerun.rows[0], column=rerun.column)
+    assert cell.status == CellStatus.ERROR.value
+    assert cell.value == "previous result"
+    info = json.loads(cell.value_infos)
+    assert info["reason"] == "No reply"
+    assert info["preserved_value"] == "previous result"
+
+
+def test_failed_fanout_finishes_queued_rows(rerun):
+    with patch(
+        "model_hub.views.develop_dataset.ThreadPoolExecutor",
+        side_effect=RuntimeError("cannot start"),
+    ):
+        run_selected(rerun)
+    assert status_of(rerun.metric) == StatusType.FAILED.value
+    assert column_state(rerun.column) == [
+        (CellStatus.ERROR.value, "previous result"),
+        (CellStatus.ERROR.value, "previous result"),
+        (CellStatus.PASS.value, "previous result"),
+    ]
+
+
+@pytest.mark.parametrize("preserved", [None, "0.8"])
+def test_error_text_never_becomes_a_score(rerun, preserved):
+    info = {"reason": "Earlier failure"}
+    if preserved:
+        info["preserved_value"] = preserved
+    Cell.objects.filter(column=rerun.column).update(
+        value=preserved or "Evaluation stopped by user",
+        status=CellStatus.ERROR.value,
+        value_infos=json.dumps(info),
+    )
+    with patch.object(
+        EvaluationRunner,
+        "_process_eval_result",
+        return_value=({"reason": "Next failure"}, CellStatus.ERROR.value, "ERROR"),
+    ):
+        run_selected(rerun)
+    cell = Cell.objects.get(column=rerun.column, row=rerun.rows[0])
+    assert cell.value == (preserved or "ERROR")
+    assert json.loads(cell.value_infos).get("preserved_value") == preserved

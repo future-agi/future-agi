@@ -96,6 +96,9 @@ def aggregate_summaries(children: list[CompositeChildResult]) -> str:
     """
     parts = []
     for child in children:
+        if child.status == "skipped":
+            parts.append(f"[{child.child_name}] (skipped)")
+            continue
         if child.status == "failed":
             parts.append(
                 f"[{child.child_name}] (FAILED: {child.error or 'unknown error'})"

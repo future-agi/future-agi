@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import csv
 import io
 import posixpath
+import time
 import uuid
 import zlib
 from contextlib import closing
 from tempfile import SpooledTemporaryFile
+from typing import NamedTuple
 from xml.etree.ElementTree import Element, ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, LargeZipFile, ZipFile, ZipInfo
 
 import structlog
 from defusedxml import DefusedXmlException
-from defusedxml.ElementTree import iterparse
+from defusedxml.ElementTree import DefusedXMLParser, iterparse
 from django.db.models import Count, Max
 from django.http import HttpResponse
 from drf_yasg import openapi
@@ -22,6 +25,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai import file_text
 from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Conversation, FalconFile, Message
 from ee.falcon_ai.serializers import (
@@ -39,6 +43,7 @@ from ee.falcon_ai.serializers_contracts import (
     MessageFeedbackResponseSerializer,
     StreamStatusResponseSerializer,
 )
+from ee.falcon_ai.toolkit.clean import clean_text
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import reads_every_workspace, without_workspace
 from tfc.utils.general_methods import GeneralMethods
@@ -139,6 +144,9 @@ class StreamStatusView(FalconAILicenseRequired, APIView):
 class ConversationListView(FalconAILicenseRequired, APIView):
     """List and create conversations."""
 
+    # A chat belongs to one person, and a Viewer has chats as everybody does. What
+    # Falcon may do in them is decided by ``read_only_role``.
+    workspace_write_exempt = True
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
@@ -248,6 +256,7 @@ class ConversationListView(FalconAILicenseRequired, APIView):
 class ConversationDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a conversation."""
 
+    workspace_write_exempt = True  # One's own chat, as in ``ConversationListView``.
     permission_classes = [IsAuthenticated]
 
     def _get_conversation(self, request, conversation_id):
@@ -328,6 +337,7 @@ class ConversationDetailView(FalconAILicenseRequired, APIView):
 class MessageFeedbackView(FalconAILicenseRequired, APIView):
     """Update feedback on a message."""
 
+    workspace_write_exempt = True  # One's own chat, as in ``ConversationListView``.
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -409,6 +419,7 @@ def _validate_office_parts(
 
 _VML_REL_SUFFIX = "/vmldrawing"
 _SHARED_STRINGS_REL_SUFFIX = "/sharedstrings"
+_REL_KINDS = (_VML_REL_SUFFIX, _SHARED_STRINGS_REL_SUFFIX)
 
 
 def _normalize_office_part_name(name: str) -> str:
@@ -492,6 +503,38 @@ def _office_part_is_xml(
     return not stripped_head and any(ws in raw_head for ws in b" \t\r\n")
 
 
+_MAX_NAMESPACE_CHARS = 1_000
+
+
+def _refuse_long_namespace(prefix: str | None, uri: str | None) -> None:
+    if len(uri or "") > _MAX_NAMESPACE_CHARS:
+        raise _OfficeArchiveError("Office file has an XML namespace that is too long")
+
+
+class LastCell(NamedTuple):
+    """The last row and column of a worksheet that hold a value, 0 if none does."""
+
+    row: int
+    column: int
+    open_formulas: int = 0  # cells with a formula whose result is not in the file
+
+
+_LAST_COLUMN = 16_384
+
+
+def _column_of(cell: str) -> int:
+    """The number of a cell's column. One that does not say it can be anywhere."""
+    letters = cell.rstrip("0123456789")
+    if len(letters) > 3:  # XFD is the last one, and an address can have millions.
+        return _LAST_COLUMN
+    column = 0
+    for letter in letters.upper():
+        if not "A" <= letter <= "Z":
+            return _LAST_COLUMN
+        column = column * 26 + ord(letter) - 64
+    return min(column or _LAST_COLUMN, _LAST_COLUMN)
+
+
 def _validate_office_xml_part(
     stream,
     *,
@@ -501,12 +544,51 @@ def _validate_office_xml_part(
     defaults: dict[str, str] | None = None,
     rels_filename: str | None = None,
     rel_targets: dict[str, set[str]] | None = None,
+    last_cells: dict[str, LastCell] | None = None,
+    part_name: str = "",
 ) -> int:
-    """Stream an XML part, collecting manifest types and relationship targets."""
+    """Stream an XML part, collecting manifest types and relationship targets.
+
+    ``last_cells`` gets the last cell of a worksheet with a value. A formula without a
+    stored result, or with "", holds none.
+    """
+    last_row = last_column = open_formulas = 0
+    has_formula = has_result = False
     stack: list[Element] = []
-    for event, element in iterparse(stream, ("start", "end"), forbid_dtd=True):
+    row_number = column = 0
+    parser = DefusedXMLParser(forbid_dtd=True)
+    # Every name below it is written out with its namespace: a file of 2 KB can make
+    # a hundred billion characters of it. Refused where it is declared.
+    parser.parser.StartNamespaceDeclHandler = _refuse_long_namespace
+    for event, element in iterparse(
+        stream, ("start", "end"), parser=parser, forbid_dtd=True
+    ):
         if event == "end":
             stack.pop()
+            # worksheet > sheetData > row > c > v, or is > t for a text in the cell
+            if (
+                last_cells is not None
+                and element.text
+                and (
+                    (len(stack) == 4 and element.tag.endswith("}v"))
+                    or (
+                        len(stack) > 4
+                        and element.tag.endswith("}t")
+                        and stack[4].tag.endswith("}is")
+                    )
+                )
+            ):
+                last_row = max(last_row, row_number)
+                last_column = max(last_column, column)
+            if last_cells is not None and len(stack) == 4:
+                if element.tag.endswith("}f"):
+                    has_formula = True
+                elif element.tag.endswith("}v"):
+                    # An empty text is a result, and Excel says that it is a text.
+                    has_result = bool(element.text) or stack[3].get("t") == "str"
+            elif len(stack) == 3:
+                open_formulas += has_formula and not has_result
+                has_formula = has_result = False
             if stack:
                 stack[-1].remove(element)
             element.clear()
@@ -536,8 +618,24 @@ def _validate_office_xml_part(
                 if mode != "external" and target:
                     resolved = _resolve_office_rel_target(rels_filename, target)
                     rel_type = element.attrib.get("Type", "").strip().lower()
-                    rel_targets.setdefault(resolved, set()).add(rel_type)
+                    # Only what is asked for later. Any number of types can name one
+                    # part, and any number of parts can have that name.
+                    kind = next(
+                        (one for one in _REL_KINDS if rel_type.endswith(one)), ""
+                    )
+                    rel_targets.setdefault(resolved, set()).add(kind)
+        if len(stack) == 2 and element.tag.endswith("}row"):
+            # As openpyxl counts them.
+            number = element.attrib.get("r")
+            row_number = row_number + 1 if number is None else int(float(number))
+            column = 0
+        if last_cells is not None and len(stack) == 3:
+            # A cell without an address stands beside the one before it.
+            address = element.attrib.get("r")
+            column = _column_of(address) if address else min(column + 1, _LAST_COLUMN)
         stack.append(element)
+    if last_cells is not None:
+        last_cells[part_name] = LastCell(last_row, last_column, open_formulas)
     return remaining_elements
 
 
@@ -549,8 +647,12 @@ def _prepare_office_archive(
     max_xml_elements: int,
     max_xml_depth: int,
     max_worksheet_elements: int = 0,
+    last_cells: dict[str, LastCell] | None = None,
 ) -> SpooledTemporaryFile[bytes]:
     """Validate an Office ZIP container and return a verified copy for parsing.
+
+    ``last_cells`` gets the last row and column with a value of each worksheet, by part
+    name.
 
     Checks archive entry count, declared and actual expanded bytes, compression
     methods, duplicate entry names, and XML structure before any upload is
@@ -653,6 +755,8 @@ def _prepare_office_archive(
                             defaults=defaults if is_manifest else None,
                             rels_filename=name if is_rels else None,
                             rel_targets=rel_targets if is_rels else None,
+                            last_cells=last_cells if kind == _WORKSHEET_TYPE else None,
+                            part_name=norm_name,
                         )
                         if worksheet:
                             worksheet_left = left
@@ -660,7 +764,13 @@ def _prepare_office_archive(
                             xml_left = left
         except _OfficeArchiveError:
             raise
-        except (DefusedXmlException, ParseError, LookupError, ValueError) as exc:
+        except (
+            DefusedXmlException,
+            ParseError,
+            LookupError,
+            OverflowError,
+            ValueError,
+        ) as exc:
             raise _OfficeArchiveError("Invalid Office XML content") from exc
 
         checked.seek(0)
@@ -670,6 +780,92 @@ def _prepare_office_archive(
         raise
 
 
+def _csv_line(row, max_chars: int) -> str:
+    """One row as CSV, so that a comma or a line break in a cell stays in it.
+
+    Longer than ``max_chars`` when the row is, but never by more than one cell: many
+    cells of a small file can show the same long text.
+    """
+    cells: list[str] = []
+    for cell in row:
+        cells.append("" if cell is None else str(cell)[: max_chars + 1])
+        max_chars -= len(cells[-1]) + 1
+        if max_chars < 0:
+            break
+    line = io.StringIO()
+    csv.writer(line, lineterminator="").writerow(cells)
+    return line.getvalue()
+
+
+def _load_workbook(archive):
+    """The workbook for reading. openpyxl, without what can only go wrong here."""
+    from openpyxl.chartsheet import Chartsheet
+    from openpyxl.reader.excel import ExcelReader
+
+    class Reader(ExcelReader):
+        def read_workbook(self):
+            super().read_workbook()
+            sheets = self.parser.find_sheets
+
+            def each_part_once():
+                # A sheet that does not say its size is read through here, for each
+                # name again, and no limit counts yet.
+                parts = set()
+                for sheet, rel in sheets():
+                    if rel.target not in parts:
+                        parts.add(rel.target)
+                        yield sheet, rel
+
+            self.parser.find_sheets = each_part_once
+            # Names of cells are not used, and a chart sheet has no place for them.
+            self.parser.assign_names = lambda: None
+
+        def read_chartsheet(self, sheet, rel):
+            # Only its name. An unusual font in a chart ended the whole loading.
+            self.wb._add_sheet(Chartsheet(parent=self.wb, title=sheet.name))
+
+    reader = Reader(archive, read_only=True, data_only=True, keep_links=False)
+    reader.read()
+    return reader.wb
+
+
+class _OutOfTime(Exception):
+    """Reading this workbook has taken as long as it may."""
+
+
+class _SheetSource:
+    """The XML of a worksheet until the time is up.
+
+    openpyxl can go through millions of cells before it hands out the next row.
+    """
+
+    def __init__(self, source, until: float):
+        self._source = source
+        self._until = until
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._source.close()
+
+    def read(self, size: int = -1) -> bytes:
+        if time.thread_time() > self._until:
+            raise _OutOfTime
+        data: bytes = self._source.read(size)
+        return data
+
+
+def _sheet_rows(ws, *, max_row: int, max_col: int | None, until: float):
+    """The rows of a read-only worksheet as tuples of values."""
+    if open_source := getattr(ws, "_get_source", None):
+        ws._get_source = lambda: _SheetSource(open_source(), until)
+    for row in ws.iter_rows(max_row=max_row, max_col=max_col, values_only=True):
+        if time.thread_time() > until:
+            raise _OutOfTime
+        yield row
+
+
 def _extract_xlsx_text(
     wb,
     *,
@@ -677,71 +873,201 @@ def _extract_xlsx_text(
     max_rows_per_sheet: int,
     max_total_rows: int,
     max_sheets: int,
+    max_cells: int,
+    max_seconds: float,
+    last_cells: dict[str, LastCell] | None = None,
 ) -> str:
-    """Extract CSV-formatted workbook text, stopping as soon as budgets fill."""
+    """CSV-formatted workbook text, stopping as soon as budgets fill.
+
+    Its last line says what of the workbook is not in it, or that it is whole.
+    ``last_cells`` holds the last row and column with a value of each worksheet, by part
+    name.
+
+    ``max_cells`` and ``max_seconds`` of this thread's own time bound the work, not
+    only what is kept: a file of 5 KB can have a billion cells without a value.
+    """
     if max_chars <= 0:
         return ""
     chunks: list[str] = []
     remaining = max_chars
     total_rows = 0
-    has_sheet = False
     visited: set[str] = set()
+    missing: list[str] = []
+    open_formulas = 0
+    until = time.thread_time() + max_seconds
 
-    def append_text(piece: str) -> bool:
+    def name_only(sheet_name: str, remark: str) -> None:
         nonlocal remaining
-        if remaining <= 0:
-            return False
-        if len(piece) >= remaining:
-            chunks.append(piece[:remaining])
-            remaining = 0
-            return False
-        chunks.append(piece)
-        remaining -= len(piece)
-        return True
+        line = f"\n\n## Sheet: {sheet_name}\n({remark})"
+        line = line if chunks else line.lstrip()
+        if len(line) <= remaining:
+            chunks.append(line)
+            remaining -= len(line)
 
     for sheet_index, sheet_name in enumerate(wb.sheetnames):
-        if remaining <= 0 or total_rows >= max_total_rows:
-            break
-        if sheet_index >= max_sheets:
+        if (
+            remaining <= 0
+            or total_rows >= max_total_rows
+            or sheet_index >= max_sheets
+            or max_cells <= 0
+            or time.thread_time() > until
+        ):
+            left = wb.sheetnames[sheet_index:]
+            names = ", ".join(file_text.sheet_name(name) for name in left[:20])
+            missing.append(f"{len(left)} more sheets were not kept: {names}.")
             break
         ws = wb[sheet_name]
-        # ReadOnlyWorksheet can expose the same package part under two names.
-        part_path = getattr(ws, "_worksheet_path", None)
+        if not hasattr(ws, "iter_rows"):
+            name_only(sheet_name, "a chart, no cells")
+            continue
+        # The list of sheets can name the same package part twice.
+        part_path = getattr(ws, "_worksheet_path", None) or ""
         if part_path:
             if part_path in visited:
                 continue
             visited.add(part_path)
+        rows_in_all, columns, formulas = (last_cells or {}).get(
+            _normalize_office_part_name(part_path), (None, None, 0)
+        )
+        open_formulas += formulas
+        if rows_in_all == 0:
+            # Empty, or only formulas whose results are not in the file.
+            name_only(sheet_name, "no stored values")
+            continue
         row_limit = min(max_rows_per_sheet, max_total_rows - total_rows)
-        first_row = True
-        for row in ws.iter_rows(max_row=row_limit, values_only=True):
-            total_rows += 1
-            row_parts: list[str] = []
-            row_len = 0
-            row_cap = remaining
-            for cell in row:
-                text = str(cell)[:row_cap] if cell is not None else ""
-                if row_parts:
-                    row_len += 1
-                row_parts.append(text)
-                row_len += len(text)
-                if row_len >= row_cap:
+        if rows_in_all is not None:
+            # Below and beside these there are only formatted cells and formulas
+            # without a result.
+            row_limit = min(row_limit, rows_in_all)
+        kept_rows = 0
+        seen_rows = 0
+        # Rows without a value: kept when a row with one follows.
+        blank = 0
+        prefix = "\n\n" if chunks else ""
+        more = False
+        # A sheet that does not say its size has rows of different lengths. They are
+        # not filled up, or one long row would make all the others as long.
+        sized = getattr(ws, "max_column", None) is not None
+        rows = _sheet_rows(
+            ws, max_row=row_limit, max_col=columns if sized else None, until=until
+        )
+        try:
+            for row in rows:
+                max_cells -= len(row) + 1
+                if max_cells <= 0:
+                    more = True
                     break
-            line = ",".join(row_parts)
-            if first_row:
-                prefix = "\n\n" if has_sheet else ""
-                first_row = False
-                has_sheet = True
-                if not append_text(f"{prefix}## Sheet: {sheet_name}\n{line}"):
+                seen_rows += 1
+                row = row[:columns]
+                if row.count(None) == len(row) or all(
+                    cell is None or cell == "" for cell in row
+                ):
+                    blank += 1
+                    continue
+                line = ",\n" * blank + _csv_line(row, remaining)
+                heading = f"{prefix}## Sheet: {sheet_name}"
+                line = f"\n{line}" if kept_rows else f"{heading}\n{line}"
+                if len(line) > remaining:
+                    # Half a row can hold half a number. Only a first one is cut.
+                    more = True
+                    if not kept_rows:
+                        chunks.append(line[:remaining])
+                    remaining = 0
                     break
-            else:
-                if not append_text(f"\n{line}"):
-                    break
-            if total_rows >= max_total_rows:
-                break
-        if remaining <= 0 or total_rows >= max_total_rows:
-            break
+                kept_rows += blank + 1
+                total_rows += blank + 1
+                blank = 0
+                chunks.append(line)
+                remaining -= len(line)
+        except _OutOfTime:
+            more = more or seen_rows != rows_in_all
+        if rows_in_all is None:
+            more = more or seen_rows >= row_limit
+        else:
+            more = more or rows_in_all > seen_rows
+        if more:
+            name = file_text.sheet_name(sheet_name)
+            of = f" of its {rows_in_all:,}" if rows_in_all else ""
+            missing.append(
+                f"Of sheet {name} the first {kept_rows:,}{of} rows were kept."
+            )
+        elif not kept_rows:
+            # A dialog sheet, or a macro sheet of only formulas: the archive check
+            # looks for the last value in worksheets only.
+            name_only(sheet_name, "no stored values")
 
-    return "".join(chunks)
+    text = "".join(chunks)
+    remark = ""
+    if open_formulas:
+        cells = (
+            "1 cell holds" if open_formulas == 1 else f"{open_formulas:,} cells hold"
+        )
+        remark = (
+            f"{cells} a formula without a stored result. What it gives is not known "
+            "here, and the place is empty. Excel stores the results when the file is "
+            "opened and saved there."
+        )
+    if missing:
+        return file_text.with_note(text, " ".join([*missing, remark]))
+    return file_text.whole_workbook(text, remark) if text else ""
+
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+# What only stands around paragraphs, tables, rows or cells, such as a form field.
+_DOCX_WRAPPERS = frozenset({f"{_W}sdt", f"{_W}sdtContent", f"{_W}customXml"})
+# And around the runs of a paragraph. What was deleted or moved away is not here.
+_DOCX_INLINE = _DOCX_WRAPPERS | {
+    f"{_W}{name}"
+    for name in ("hyperlink", "ins", "moveTo", "fldSimple", "smartTag", "dir", "bdo")
+}
+# Word's own limit. The file can say any number.
+_MAX_DOCX_COLUMNS = 63
+
+
+def _docx_parts(element, *tags: str):
+    """The parts of ``element`` with these tags, in the order of the document."""
+    for child in element.iterchildren():
+        if child.tag in tags:
+            yield child
+        elif child.tag in _DOCX_WRAPPERS:
+            yield from _docx_parts(child, *tags)
+
+
+def _docx_text(paragraph) -> str:
+    """The text of a paragraph as Word shows it, with changes that are only proposed."""
+    return "".join(
+        part.text if part.tag == f"{_W}r" else _docx_text(part)
+        for part in paragraph.iterchildren()
+        if part.tag == f"{_W}r" or part.tag in _DOCX_INLINE
+    )
+
+
+def _docx_rows(table):
+    """The rows of a table as texts. A merged cell has its text once, and is empty
+    where it goes on, so that every column keeps its place."""
+    for row in _docx_parts(table, f"{_W}tr"):
+        cells = [""] * min(row.grid_before, _MAX_DOCX_COLUMNS)
+        for cell in _docx_parts(row, f"{_W}tc"):
+            lines = []
+            for part in _docx_parts(cell, f"{_W}p", f"{_W}tbl"):
+                if part.tag == f"{_W}p":
+                    lines.append(_docx_text(part))
+                else:
+                    # Not as CSV: quotes in quotes double with each table in a table.
+                    lines += [" | ".join(inner) for inner in _docx_rows(part)]
+            cells.append("\n".join(line for line in lines if line.strip(" |")))
+            cells += [""] * (min(cell.grid_span, _MAX_DOCX_COLUMNS) - 1)
+        yield cells
+
+
+def _docx_lines(body, max_chars: int):
+    """Each paragraph, and each row of a table as a line of CSV, as in a sheet."""
+    for part in _docx_parts(body, f"{_W}p", f"{_W}tbl"):
+        if part.tag == f"{_W}p":
+            yield _docx_text(part)
+            continue
+        for cells in _docx_rows(part):
+            yield _csv_line(cells, max_chars) if any(cells) else ""
 
 
 def _extract_docx_text(
@@ -749,45 +1075,45 @@ def _extract_docx_text(
     *,
     max_chars: int,
     max_paragraphs: int,
+    max_seconds: float,
 ) -> str:
-    """Extract non-empty DOCX paragraphs, stopping once budgets fill."""
+    """The paragraphs and table rows of a DOCX that have a text, in the order of the
+    document, stopping once budgets fill. ``max_seconds`` are of this thread's own time.
+    """
     if max_chars <= 0:
         return ""
     chunks: list[str] = []
     remaining = max_chars
-    has_paragraph = False
-    for index, paragraph in enumerate(doc.paragraphs):
-        if remaining <= 0 or index >= max_paragraphs:
+    missing = ""
+    until = time.thread_time() + max_seconds
+    for index, text in enumerate(_docx_lines(doc.element.body, max_chars)):
+        if index >= max_paragraphs or time.thread_time() > until:
+            missing = f"Its first {index:,} paragraphs and table rows were kept."
             break
-        text = paragraph.text
-        if not text or not text.strip():
+        if not text.strip():
             continue
-        if has_paragraph:
-            if remaining <= 1:
-                chunks.append("\n")
-                remaining = 0
-                break
-            piece = f"\n{text[: remaining - 1]}"
-        else:
-            piece = text[:remaining]
-        has_paragraph = True
-        if len(piece) >= remaining:
-            chunks.append(piece[:remaining])
-            remaining = 0
+        piece = f"\n{text}" if chunks else text
+        chunks.append(piece[:remaining])
+        if len(piece) > remaining:
+            missing = f"Its first {max_chars:,} characters were kept."
             break
-        chunks.append(piece)
         remaining -= len(piece)
-    return "".join(chunks)
+    text = "".join(chunks)
+    return file_text.with_note(text, missing) if missing else text
 
 
 class FileUploadView(FalconAILicenseRequired, APIView):
     """Upload a file for use in Falcon AI conversations."""
 
+    workspace_write_exempt = True  # One's own chat, as in ``ConversationListView``.
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser]
 
     MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-    MAX_TEXT_CONTENT_CHARS = 50_000
+    # The chat shows a part of it and can read on in the rest (``file_text``).
+    MAX_TEXT_CONTENT_CHARS = file_text.MAX_KEPT_CHARS
+    # Less of a workbook: reading its cells takes seconds, and the upload waits.
+    MAX_XLSX_TEXT_CHARS = 400_000
     # Worksheet rows are streamed. Retain the smaller budget for Word, which
     # materializes the document, and a separate element limit for metadata.
     MAX_OFFICE_EXPANDED_BYTES = 12 * MAX_FILE_SIZE
@@ -798,10 +1124,15 @@ class FileUploadView(FalconAILicenseRequired, APIView):
     # Roughly 2.5 million numeric cells (a cell and a value element each),
     # shared across all worksheet parts of a 10 MiB upload.
     MAX_XLSX_WORKSHEET_ELEMENTS = MAX_FILE_SIZE // 2
-    MAX_XLSX_ROWS_PER_SHEET = 200
-    MAX_XLSX_TOTAL_ROWS = 1_000
+    MAX_XLSX_ROWS_PER_SHEET = 50_000
+    MAX_XLSX_TOTAL_ROWS = 100_000
     MAX_XLSX_SHEETS = 20
-    MAX_DOCX_PARAGRAPHS = 5_000
+    # About a second for cells without a value. Cells with one take far longer.
+    MAX_XLSX_CELLS = 20_000_000
+    MAX_XLSX_READ_SECONDS = 10
+    MAX_DOCX_PARAGRAPHS = 5_000  # and table rows
+    MAX_DOCX_READ_SECONDS = 10
+    MAX_PDF_PAGES = 50
     XLSX_CONTENT_TYPE = (
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
@@ -969,6 +1300,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                 is_docx = True
 
         verified_office_archive: SpooledTemporaryFile[bytes] | None = None
+        last_cells: dict[str, LastCell] = {}
         if is_xlsx or is_docx:
             expanded_limit = self.MAX_OFFICE_EXPANDED_BYTES
             if is_docx:
@@ -983,6 +1315,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     max_worksheet_elements=(
                         self.MAX_XLSX_WORKSHEET_ELEMENTS if is_xlsx else 0
                     ),
+                    last_cells=last_cells,
                 )
             except _OfficeArchiveError as error:
                 return _gm.bad_request(str(error))
@@ -1039,35 +1372,40 @@ class FileUploadView(FalconAILicenseRequired, APIView):
             text_content = ""
             if is_text:
                 try:
-                    decoded = file_bytes.decode("utf-8", errors="replace")
-                    text_content = decoded[: self.MAX_TEXT_CONTENT_CHARS]
+                    decoded, is_readable = file_text.read_text(file_bytes)
+                    text_content = file_text.keep_text(
+                        decoded,
+                        self.MAX_TEXT_CONTENT_CHARS,
+                        table=content_type == "text/csv" or ext == ".csv",
+                    )
+                    if not is_readable:
+                        text_content = file_text.with_remark(
+                            text_content,
+                            "Some of its characters could not be read. Each of them "
+                            "stands as \N{REPLACEMENT CHARACTER}.",
+                        )
                 except Exception:
                     pass
 
             # Excel (.xlsx) extraction
             elif is_xlsx and verified_office_archive is not None:
                 try:
-                    import openpyxl
-
-                    with closing(
-                        openpyxl.load_workbook(
-                            verified_office_archive,
-                            read_only=True,
-                            data_only=True,
-                            keep_links=False,
-                        )
-                    ) as wb:
+                    with closing(_load_workbook(verified_office_archive)) as wb:
                         text_content = _extract_xlsx_text(
                             wb,
-                            max_chars=self.MAX_TEXT_CONTENT_CHARS,
+                            max_chars=self.MAX_XLSX_TEXT_CHARS,
                             max_rows_per_sheet=self.MAX_XLSX_ROWS_PER_SHEET,
                             max_total_rows=self.MAX_XLSX_TOTAL_ROWS,
                             max_sheets=self.MAX_XLSX_SHEETS,
+                            max_cells=self.MAX_XLSX_CELLS,
+                            max_seconds=self.MAX_XLSX_READ_SECONDS,
+                            last_cells=last_cells,
                         )
                 except ImportError:
                     text_content = "Excel parsing unavailable (openpyxl not installed)"
                 except Exception as e:
-                    text_content = f"Failed to parse Excel: {str(e)}"
+                    # It can quote the file, an address of millions of letters too.
+                    text_content = f"Failed to parse Excel: {str(e)[:300]}"
 
             # PDF extraction
             elif is_pdf:
@@ -1076,12 +1414,20 @@ class FileUploadView(FalconAILicenseRequired, APIView):
 
                     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
                         pages_text = []
-                        for i, page in enumerate(pdf.pages[:50]):  # Limit to 50 pages
+                        for i, page in enumerate(pdf.pages[: self.MAX_PDF_PAGES]):
                             page_text = page.extract_text()
                             if page_text:
                                 pages_text.append(f"--- Page {i + 1} ---\n{page_text}")
                         joined = "\n\n".join(pages_text)
-                        text_content = joined[: self.MAX_TEXT_CONTENT_CHARS]
+                        text_content = file_text.keep_text(
+                            joined, self.MAX_TEXT_CONTENT_CHARS, table=False
+                        )
+                        if joined and len(pdf.pages) > self.MAX_PDF_PAGES:
+                            text_content = file_text.with_note(
+                                file_text.split_note(text_content)[0],
+                                f"The file has {len(pdf.pages):,} pages. Text was "
+                                f"taken from its first {self.MAX_PDF_PAGES} pages.",
+                            )
                 except ImportError:
                     text_content = "PDF parsing unavailable (pdfplumber not installed)"
                 except Exception as e:
@@ -1097,6 +1443,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                         doc,
                         max_chars=self.MAX_TEXT_CONTENT_CHARS,
                         max_paragraphs=self.MAX_DOCX_PARAGRAPHS,
+                        max_seconds=self.MAX_DOCX_READ_SECONDS,
                     )
                 except ImportError:
                     text_content = (
@@ -1107,6 +1454,9 @@ class FileUploadView(FalconAILicenseRequired, APIView):
         finally:
             if verified_office_archive is not None:
                 verified_office_archive.close()
+
+        # Postgres takes no NUL, and the text of a file can have one anywhere.
+        text_content = clean_text(text_content)
 
         falcon_file = FalconFile.objects.create(
             organization=org,

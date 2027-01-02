@@ -150,7 +150,11 @@ from model_hub.services.composite_versions import (
     _truncate_utf16,
     _validate_child_matches_axis,
 )
-from model_hub.services.eval_criteria_prompt import sync_prompt_from_criteria
+from model_hub.services.eval_criteria_prompt import (
+    declared_llm_input,
+    llm_context_error,
+    sync_prompt_from_criteria,
+)
 from model_hub.services.eval_log_source_navigation import (
     MAX_SOURCE_PROJECTS,
     SourceNavigation,
@@ -215,6 +219,7 @@ from model_hub.utils.workspace_scope import (
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
+    failed_evaluation_reason,
     run_eval_func,
     run_eval_func_task,
 )
@@ -3604,6 +3609,27 @@ def _user_eval_name_error(
     return None
 
 
+def _unused_agent_messages(
+    messages: list[dict] | None, instructions: str | None
+) -> str | None:
+    """Why ``messages`` cannot be saved with an agent evaluation, if they hold anything.
+
+    They belong to LLM evaluations. An agent judge reads only the instructions, so a
+    rule in a message was dropped without a word.
+    """
+    for message in messages or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if content.strip() not in (instructions or ""):
+            return (
+                "`messages` are only used by LLM evaluations (eval_type 'llm'). An agent "
+                "evaluation reads only its `instructions`: put the text of the "
+                f"{message.get('role') or 'extra'} message there."
+            )
+    return None
+
+
 class EvalTemplateCreateV2View(APIView):
     """
     POST /model-hub/eval-templates/create-v2/
@@ -3676,6 +3702,11 @@ class EvalTemplateCreateV2View(APIView):
                 if name_error:
                     return _user_eval_name_error_response(name_error)
 
+            if req.eval_type == "agent" and (
+                error := _unused_agent_messages(req.messages, req.instructions)
+            ):
+                return self._gm.bad_request(error)
+
             # 4. Validate instructions/code (skip for drafts)
             if not is_draft:
                 if req.eval_type == "code":
@@ -3707,9 +3738,17 @@ class EvalTemplateCreateV2View(APIView):
                             if isinstance(_m, dict):
                                 _prompt_texts.append(_m.get("content", "") or "")
                     _combined_prompt = "\n".join(t for t in _prompt_texts if t)
+                    uses_variable = bool(re.search(variable_pattern, _combined_prompt))
+                    if not uses_variable and req.template_format == "jinja":
+                        from model_hub.utils.jinja_variables import (
+                            extract_jinja_variables,
+                        )
+
+                        # "{% if escalated %}" uses one without printing it.
+                        uses_variable = any(map(extract_jinja_variables, _prompt_texts))
                     if (
                         _combined_prompt.strip()
-                        and not re.search(variable_pattern, _combined_prompt)
+                        and not uses_variable
                         and not has_data_injection
                     ):
                         return self._gm.bad_request(
@@ -3791,7 +3830,7 @@ class EvalTemplateCreateV2View(APIView):
                 for t in _all_text:
                     if t.strip():
                         variables.extend(extract_jinja_variables(t))
-                variables = list(set(variables))
+                variables = list(dict.fromkeys(variables))
             else:
                 variables = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text)
                 variables = [v.strip() for v in variables]
@@ -3803,7 +3842,8 @@ class EvalTemplateCreateV2View(APIView):
                     _auto_flags_from_instructions[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
                 else:
                     _filtered_vars.append(v)
-            required_keys = list(set(_filtered_vars))
+            # In the order of the instructions: a set has another one in every process.
+            required_keys = list(dict.fromkeys(_filtered_vars))
 
             # Build choices (shared)
             if req.choice_scores:
@@ -3845,11 +3885,10 @@ class EvalTemplateCreateV2View(APIView):
                 if code_params_schema:
                     config["function_params_schema"] = code_params_schema
                 criteria = req.code or ""
-                choices_list = (
-                    ["Passed", "Failed"] if req.output_type == "pass_fail" else []
-                )
                 if choices_list:
                     config["choices"] = choices_list
+                if req.multi_choice:
+                    config["multi_choice"] = True
 
             elif req.eval_type == "agent":
                 # Merge auto-detected context flags with any explicit
@@ -3958,6 +3997,8 @@ class EvalTemplateCreateV2View(APIView):
                     config["few_shot_examples"] = req.few_shot_examples
                 if req.messages:
                     config["messages"] = req.messages
+            if error := llm_context_error(config):
+                return self._gm.bad_request(error)
             jev_error = validate_jev_template_save(
                 config,
                 model=req.model,
@@ -4851,7 +4892,11 @@ class EvalTemplateUpdateView(APIView):
                     _filtered: list = []
                     for v in _raw_vars:
                         head = v.split(".", 1)[0].strip()
-                        if head in _AUTO_CTX_ROOTS:
+                        if head in _AUTO_CTX_ROOTS and (
+                            declared := declared_llm_input(template.config, v)
+                        ):
+                            _filtered.append(declared)
+                        elif head in _AUTO_CTX_ROOTS:
                             _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
                         else:
                             _filtered.append(v)
@@ -5019,6 +5064,15 @@ class EvalTemplateUpdateView(APIView):
                         template.config.pop("function_params_schema", None)
 
                 # LLM-as-a-judge fields
+                if (req.eval_type or template.eval_type) == "agent" and (
+                    error := _unused_agent_messages(
+                        req.messages,
+                        req.instructions
+                        if req.instructions is not None
+                        else (template.config or {}).get("rule_prompt"),
+                    )
+                ):
+                    return self._gm.bad_request(error)
                 if req.messages is not None:
                     if template.config is None:
                         template.config = {}
@@ -5065,7 +5119,11 @@ class EvalTemplateUpdateView(APIView):
                         _filtered = []
                         for v in _raw_vars:
                             head = v.split(".", 1)[0].strip()
-                            if head in _AUTO_CTX_ROOTS:
+                            if head in _AUTO_CTX_ROOTS and (
+                                declared := declared_llm_input(template.config, v)
+                            ):
+                                _filtered.append(declared)
+                            elif head in _AUTO_CTX_ROOTS:
                                 _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
                             else:
                                 _filtered.append(v)
@@ -5196,6 +5254,17 @@ class EvalTemplateUpdateView(APIView):
                     )
                     if label_error:
                         return self._gm.bad_request(label_error)
+                if any(
+                    value is not None
+                    for value in (
+                        req.instructions,
+                        req.messages,
+                        req.template_format,
+                        req.eval_type,
+                    )
+                ):
+                    if error := llm_context_error(jev_config):
+                        return self._gm.bad_request(error)
                 jev_error = validate_jev_template_save(
                     jev_config,
                     model=effective_model,
@@ -5473,6 +5542,8 @@ class EvalTemplateVersionCreateView(APIView):
                         supplied_snapshot.get("rule_prompt") or req.criteria,
                         previous_criteria=template.criteria,
                     )
+                if error := llm_context_error(effective_config):
+                    return self._gm.bad_request(error)
                 jev_error = validate_jev_template_save(
                     effective_config,
                     model=effective_model,
@@ -6760,9 +6831,10 @@ def _persist_composite_evaluation(
                 model_name=model,
                 status=(
                     StatusChoices.COMPLETED
-                    if cr.status == "completed"
+                    if cr.status in ("completed", "skipped")
                     else StatusChoices.FAILED
                 ),
+                metadata={"status": "skipped"} if cr.status == "skipped" else None,
                 input_data={"mapping": mapping} if mapping else {},
                 eval_config={
                     "child_of": str(parent_template.id),
@@ -6826,8 +6898,9 @@ class CompositeEvalExecuteView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
+            paths = None
             if isinstance(req.config, dict):
-                req.config.pop("mapping_paths", None)
+                paths = req.config.pop("mapping_paths", None)
 
             org = _request_organization(request)
             if org is None:
@@ -6897,6 +6970,11 @@ class CompositeEvalExecuteView(APIView):
                 error_localizer=req.error_localizer,
                 source="composite_eval",
                 prepared_children=prepared_children,
+                mapped_keys=_keys_mapped_on_the_page(
+                    paths,
+                    [link.child for link in child_links],
+                    sends_no_paths=bool(req.session_context or call_context),
+                ),
             )
 
             # Persist Evaluation records: 1 parent + N children
@@ -6991,8 +7069,9 @@ class CompositeEvalAdhocExecuteView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
+            paths = None
             if isinstance(req.config, dict):
-                req.config.pop("mapping_paths", None)
+                paths = req.config.pop("mapping_paths", None)
 
             if req.aggregation_function not in AGGREGATION_FUNCTIONS:
                 return self._gm.bad_request(
@@ -7101,6 +7180,11 @@ class CompositeEvalAdhocExecuteView(APIView):
                 error_localizer=req.error_localizer,
                 source="composite_eval_adhoc",
                 prepared_children=prepared_children,
+                mapped_keys=_keys_mapped_on_the_page(
+                    paths,
+                    [link.child for link in child_links],
+                    sends_no_paths=bool(req.session_context or call_context),
+                ),
             )
 
             completed = sum(
@@ -9285,6 +9369,22 @@ def _chspan_to_eval_playground_view(ch_span):
     )
 
 
+def _keys_mapped_on_the_page(mapping_paths, templates, *, sends_no_paths) -> list[str]:
+    """The inputs that were mapped to a field of the chosen row. The page leaves out
+    those for which this row has no value: they are empty, and not forgotten. For a
+    session or a call it does not say which ones, but it runs only when all are mapped.
+    """
+    if isinstance(mapping_paths, dict) and mapping_paths:
+        return list(mapping_paths)
+    if not sends_no_paths:
+        return []
+    return [
+        key
+        for template in templates
+        for key in (template.config or {}).get("required_keys") or []
+    ]
+
+
 def _execute_playground_eval(
     *,
     runtime_config,
@@ -9305,6 +9405,7 @@ def _execute_playground_eval(
     resolved_version=None,
     playground_call_id=None,
     actor_user_id=None,
+    mapped_keys=(),
 ):
     """Run a validated playground evaluation with its resolved contexts."""
     gm = GeneralMethods()
@@ -9333,6 +9434,7 @@ def _execute_playground_eval(
             playground_call_id=playground_call_id,
             # The signed-in user an agent evaluator's tools run as.
             actor_user_id=actor_user_id,
+            mapped_keys=mapped_keys,
         )
 
         return gm.success_response(
@@ -9398,6 +9500,11 @@ def _execute_playground_eval(
             logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
             return jev_error
         status_code = getattr(exc, "status_code", None)
+        reason = failed_evaluation_reason(exc)
+        if status_code != 401 and reason != EVALUATION_FAILED_REASON:
+            # A retry cannot help: the reason of the provider or of the judge, as a
+            # dataset cell shows it. The runner recorded and logged the failed run.
+            return gm.bad_request(reason)
         if status_code in (401, 403):
             return gm.bad_request(
                 "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
@@ -9433,10 +9540,13 @@ class EvalPlayGroundAPIView(APIView):
             from model_hub.services.experiment_eval_preview import preview_evaluation
 
             return preview_evaluation(request)
+        return self.evaluate(request, request.validated_data)
 
+    def evaluate(self, request, validated_data):
+        """Run a saved template on the given inputs. Also for the test of a template by
+        its ID (``TestEvaluationTemplateAPIView``)."""
         from tfc.ee_gates import ee_model_gate_for_template
 
-        validated_data = request.validated_data
         # The serializer fills in turing_large, which the engine puts ahead of the
         # evaluation's own model. An agent that names no model means the saved one.
         use_saved_model = getattr(request, "mcp_response", False) and not (
@@ -9634,8 +9744,16 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-
             for_agent = getattr(request, "mcp_response", False)
+            if (
+                not for_agent
+                and getattr(eval_template, "template_type", "single") == COMPOSITE
+            ):
+                # It has no evaluator of its own. "Please retry" would never help.
+                return self._gm.bad_request(
+                    "This is a composite evaluation, which cannot be run here. Test "
+                    "each of its single evaluations instead."
+                )
             if for_agent:
                 if eval_template.template_type == COMPOSITE:
                     from model_hub.models.evals_metric import CompositeEvalChild
@@ -9691,6 +9809,7 @@ class EvalPlayGroundAPIView(APIView):
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
+                from tracer.services.clickhouse.v2.eval_loader import eval_read_source
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
@@ -9768,7 +9887,11 @@ class EvalPlayGroundAPIView(APIView):
                     # trace id path above decides its trace context; the
                     # trace row's own fields are served as they are. A failed
                     # evidence read hands nothing over.
-                    with span_recordings_withheld(org), session_mapping_limits():
+                    with (
+                        eval_read_source("clickhouse"),
+                        span_recordings_withheld(org),
+                        session_mapping_limits(),
+                    ):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
                             _ss_for_mapping,
@@ -9881,6 +10004,8 @@ class EvalPlayGroundAPIView(APIView):
 
             from model_hub.utils.jev_templates import validate_jev_binding
 
+            if error := llm_context_error(eval_template.config or {}):
+                return self._gm.bad_request(error)
             jev_error = validate_jev_binding(
                 eval_template, model=model, runtime_config=runtime_config
             )
@@ -10239,6 +10364,11 @@ class EvalPlayGroundAPIView(APIView):
                     _playground_call.context["id"] if _playground_call else None
                 ),
                 actor_user_id=str(request.user.pk),
+                mapped_keys=_keys_mapped_on_the_page(
+                    mapping_paths,
+                    [eval_template],
+                    sends_no_paths=bool(_session_id or _named_call_id),
+                ),
             )
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
@@ -10987,6 +11117,39 @@ class TestEvaluationTemplateAPIView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    def _test_saved(self, request, validated_data):
+        """Run a saved template as it is, with the model that is saved on it."""
+        try:
+            template = _get_accessible_eval_template(
+                validated_data["template_id"], None, request=request
+            )
+        except EvalTemplate.DoesNotExist:
+            return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+        mapping = validated_data.get("mapping")
+        config = validated_data.get("config")
+        if not mapping and isinstance(config, dict):
+            mapping = config.get("mapping")
+        needed = (template.config or {}).get("required_keys") or []
+        given = mapping if isinstance(mapping, dict) else {}
+        missing = [key for key in needed if key not in given]
+        if missing or not given:
+            # Before anything is paid for.
+            return self._gm.bad_request(
+                "mapping must give a text for each input of this template: "
+                f"{', '.join(map(str, missing or needed)) or 'its variables'}."
+            )
+        saved_model = template.model or (template.config or {}).get("model")
+        return EvalPlayGroundAPIView().evaluate(
+            request,
+            {
+                "template_id": template.id,
+                "mapping": mapping,
+                "model": validated_data.get("model") or saved_model or "turing_large",
+                "input_data_types": validated_data.get("input_data_types") or {},
+                "error_localizer": validated_data.get("error_localizer", False),
+            },
+        )
+
     @validated_request(
         request_serializer=TestEvalTemplateSerializer,
         responses={
@@ -11001,6 +11164,9 @@ class TestEvaluationTemplateAPIView(APIView):
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
+        if TestEvalTemplateSerializer.names_a_saved_template(validated_data):
+            return self._test_saved(request, validated_data)
+        validated_data.setdefault("model", "turing_large")
         template_type = validated_data.get("template_type", None)
         gate_eval_type = (
             "code"

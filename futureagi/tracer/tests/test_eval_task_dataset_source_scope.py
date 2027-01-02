@@ -124,7 +124,7 @@ def test_default_workspace_member_cannot_target_other_workspace_project():
 
 
 @pytest.mark.django_db
-def test_default_workspace_fallback_skips_older_project_in_other_workspace():
+def test_no_unscored_task_is_created_in_either_workspace():
     org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:6]}")
     ws_default = Workspace.objects.create(
         name="Default",
@@ -149,12 +149,8 @@ def test_default_workspace_fallback_skips_older_project_in_other_workspace():
     )
     older = datetime.now(UTC) - timedelta(days=2)
     newer = datetime.now(UTC) - timedelta(days=1)
-    project_b = _make_project(
-        org, ws_other, f"proj-b-{uuid.uuid4().hex[:6]}", created_at=older
-    )
-    project_default = _make_project(
-        org, ws_default, f"proj-w0-{uuid.uuid4().hex[:6]}", created_at=newer
-    )
+    _make_project(org, ws_other, f"proj-b-{uuid.uuid4().hex[:6]}", created_at=older)
+    _make_project(org, ws_default, f"proj-w0-{uuid.uuid4().hex[:6]}", created_at=newer)
 
     resp = _post_dataset_source(
         member,
@@ -167,10 +163,9 @@ def test_default_workspace_fallback_skips_older_project_in_other_workspace():
         },
     )
 
-    assert resp.status_code == 200
-    created = EvalTask.no_workspace_objects.get(id=resp.data["result"]["id"])
-    assert created.project_id == project_default.id
-    assert not EvalTask.no_workspace_objects.filter(project=project_b).exists()
+    assert resp.status_code == 400
+    assert "evaluation column" in str(resp.data)
+    assert not EvalTask.no_workspace_objects.exists()
 
 
 @pytest.mark.django_db
@@ -239,7 +234,7 @@ def test_cross_workspace_and_cross_project_evals_rejected():
 
 
 @pytest.mark.django_db
-def test_omitted_project_resolves_from_evals_and_default_ws_admits_null_workspace():
+def test_no_unscored_task_with_omitted_project_or_default_workspace():
     org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:6]}")
     ws_default = Workspace.objects.create(
         name="Default",
@@ -271,10 +266,9 @@ def test_omitted_project_resolves_from_evals_and_default_ws_admits_null_workspac
             "run_immediately": False,
         },
     )
-    assert resp_eval.status_code == 200
-    task_eval = EvalTask.no_workspace_objects.get(id=resp_eval.data["result"]["id"])
-    assert task_eval.project_id == project_w0.id
-    assert list(task_eval.evals.values_list("id", flat=True)) == [eval_w0.id]
+    assert resp_eval.status_code == 400
+    assert "evaluation column" in str(resp_eval.data)
+    assert not EvalTask.no_workspace_objects.exists()
 
     resp_null = _post_dataset_source(
         member,
@@ -286,6 +280,25 @@ def test_omitted_project_resolves_from_evals_and_default_ws_admits_null_workspac
             "run_immediately": False,
         },
     )
-    assert resp_null.status_code == 200
-    task_null = EvalTask.no_workspace_objects.get(id=resp_null.data["result"]["id"])
-    assert task_null.project_id == project_null.id
+    assert resp_null.status_code == 400
+    assert "evaluation column" in str(resp_null.data)
+    assert not EvalTask.no_workspace_objects.exists()
+
+
+@pytest.mark.django_db
+def test_refuse_unscored_dataset_task(user, organization, workspace, project):
+    dataset = Dataset.no_workspace_objects.create(
+        name="rows",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+    )
+    response = _post_dataset_source(
+        user,
+        organization,
+        workspace,
+        {"dataset_id": str(dataset.pk), "project": str(project.pk)},
+    )
+    assert response.status_code == 400
+    assert "evaluation column" in str(response.data)
+    assert not EvalTask.no_workspace_objects.filter(project=project).exists()

@@ -281,6 +281,15 @@ def test_an_agent_reads_the_whole_row_as_its_columns(
         model="other-model",
         config={"mapping": {}, "run_config": {"model": "other-model"}},
     )
+    other = Column.no_workspace_objects.create(
+        dataset=dataset, name="Earlier judge", source="evaluation", data_type="text"
+    )
+    Cell.no_workspace_objects.create(
+        dataset=dataset,
+        column=other,
+        row=Row.no_workspace_objects.get(dataset=dataset, order=3),
+        value="prior verdict",
+    )
     response = start(auth_client, dataset, agent, column_mapping={})
     assert response.status_code == 200, response.data
     used = UserEvalMetric.objects.get(pk=response.data["result"]["evaluator_metric_id"])
@@ -329,6 +338,7 @@ def test_an_agent_reads_the_whole_row_as_its_columns(
     )
     assert status == "completed", errors
     assert progress(auth_client, dataset, run_id)["persisted_score"] == 0.75
+    assert "prior verdict" not in str(calls)
     assert {call["row_context"]["model_answer"] for call in calls} == {
         f"answer {n}" for n in range(7)
     }
@@ -759,10 +769,12 @@ def test_a_composite_is_scored_with_the_children_its_version_saved(
 
 def test_a_composite_row_with_a_failed_child_is_an_error_and_not_a_score():
     evaluator = job.CompositeRowEvaluator(
-        dataset=SimpleNamespace(organization=None, workspace=None),
+        dataset=SimpleNamespace(
+            organization=None, organization_id=None, workspace=None
+        ),
         template=None,
         version=None,
-        metric=SimpleNamespace(model=None),
+        metric=SimpleNamespace(id="metric", model=None),
         mapping={},
         pair={"metric_id": "metric"},
     )
@@ -806,3 +818,26 @@ def test_progress_is_only_for_a_promoted_run_of_this_dataset(
     assert auth_client.get(url, {"run_id": run_id}).status_code == 404
     assert auth_client.get(url, {"run_id": str(uuid.uuid4())}).status_code == 404
     assert auth_client.get(url).status_code == 400
+
+
+def test_unknown_promoted_column_fails_before_dispatch(
+    auth_client, dataset, template, queue
+):
+    response = start(
+        auth_client, dataset, template, column_mapping={"output": "invented"}
+    )
+    assert response.status_code == 400
+    assert "invented" in str(response.data)
+    queue.assert_not_called()
+    assert not ExperimentRun.no_workspace_objects.exists()
+
+
+def test_promote_existing_empty_column(auth_client, dataset, template, queue):
+    Column.no_workspace_objects.create(
+        dataset=dataset, name="notes", source="OTHERS", data_type="text"
+    )
+    response = start(
+        auth_client, dataset, template, column_mapping={**MAPPING, "context": "notes"}
+    )
+    assert response.status_code == 200, response.data
+    queue.assert_called_once()

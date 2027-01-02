@@ -1,0 +1,286 @@
+{
+ "requests": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "abbdb5b088b346de"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": "Reading.",
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  }
+ ],
+ "events": [
+  {
+   "type": "mode_detected",
+   "data": {
+    "mode": "datasets",
+    "tool_count": 1,
+    "total_tools_available": 1
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 1,
+    "max_iterations": 15
+   }
+  },
+  {
+   "type": "text_delta",
+   "data": {
+    "delta": "Reading. ",
+    "message_id": "<id-2>"
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 1
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 1
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 2,
+    "max_iterations": 15
+   }
+  },
+  {
+   "type": "text_delta",
+   "data": {
+    "delta": "{\"result\": \"Fail\", \"explanation\": \"The refund was not made.\"}",
+    "message_id": "<id-2>"
+   }
+  }
+ ],
+ "loop_results": [
+  {
+   "id": "<id-2>",
+   "content": "Reading. {\"result\": \"Fail\", \"explanation\": \"The refund was not made.\"}",
+   "tool_calls": [
+    {
+     "call_id": "tc_1",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 1
+    }
+   ],
+   "completion_card": null,
+   "model_used": "served-model",
+   "mode": "datasets",
+   "input_tokens": 200,
+   "output_tokens": 20,
+   "title": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "outcome": {
+  "name": "AgentEvaluator",
+  "display_name": "Agent Evaluation",
+  "data": {
+   "result": "Fail"
+  },
+  "failure": true,
+  "metadata": {
+   "$text": "e0d8ce512dd7e4c4"
+  },
+  "reason": "The refund was not made.",
+  "runtime": "<ms>",
+  "model": "turing_large",
+  "metrics": [
+   {
+    "id": "agent_eval_score",
+    "value": "Fail"
+   }
+  ],
+  "datapoint_field_annotations": null
+ },
+ "tokens": {
+  "total_tokens": 220,
+  "prompt_tokens": 200,
+  "completion_tokens": 20
+ },
+ "unused_replies": 0
+}

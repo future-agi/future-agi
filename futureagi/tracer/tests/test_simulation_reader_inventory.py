@@ -774,6 +774,34 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseVectorDB.vector_similarity_search": _EMBEDDING_STORE,
         "ClickHouseVectorDB.vector_similarity_search_with_threshold": _EMBEDDING_STORE,
     },
+    # The benchmark of the agents: run by hand on a test database, never in the product.
+    "ee.agent_bench.calibration_check": {
+        "_inputs_of": filed(
+            NO_SPAN_TABLE,
+            why="reads the inputs of stored corrections",
+            table="feedbacks",
+        ),
+    },
+    "ee.agent_bench.chat.changes": {
+        name: filed(
+            NO_SPAN_TABLE,
+            why="reads the change log of a seeded test workspace",
+            table="agent_bench.change and agent_bench.world_row, in Postgres",
+        )
+        for name in ("erase", "now", "remember", "rows_of", "since", "undo")
+    },
+    "ee.agent_bench.chat.look": {
+        "Look.spans": filed(
+            NOT_A_USER_READ,
+            why="finds the true answer of a task in a seeded test workspace",
+        ),
+    },
+    "ee.agent_bench.chat.store": {
+        "fingerprint": filed(
+            NOT_A_USER_READ,
+            why="compares the tables of the test database before and after a task",
+        ),
+    },
     "ee.agenthub.insights.evidence": {
         **{
             f"EvidenceQueryBuilder.{name}": filed(
@@ -919,6 +947,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="usage_apicalllog",
         ),
+    },
+    "model_hub.services.eval_calibration": {
+        name: filed(
+            NO_SPAN_TABLE,
+            why="reads the vectors of the corrections that a frozen set names",
+            table="feedbacks",
+        )
+        for name in (
+            "CalibrationFeedbackVectorDB.vector_similarity_search",
+            "_REVISIONS_QUERY",
+            "_SET_VECTORS_QUERY",
+        )
     },
     "model_hub.utils.optimization_feedback": {
         "_FEEDBACK_VECTOR_IDS_QUERY": filed(
@@ -4175,7 +4215,7 @@ def operator_tooling(module):
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
         # Benchmarks, run by hand against a disposable test database.
-        or module.startswith("tracer.benchmarks.")
+        or module.startswith(("tracer.benchmarks.", "ee.agent_bench."))
         # The Vapi recording backfill workflow: only the backfill_vapi_minimal
         # command starts it, and only the Temporal worker registry imports it.
         or module == "tfc.temporal.backfill.minimal_backfill"

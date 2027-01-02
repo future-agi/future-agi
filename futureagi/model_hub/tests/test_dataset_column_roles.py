@@ -163,6 +163,32 @@ def test_a_new_static_column_keeps_its_role(auth_client, dataset, body, role):
     assert _columns(auth_client, dataset)["expected_reply"]["role"] == role
 
 
+def test_an_unknown_column_type_is_answered_with_the_known_ones(auth_client, dataset):
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_static_column/",
+        {"new_column_name": "reply", "column_type": "string"},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Use one of: text, boolean, integer, float" in str(response.data)
+
+
+def test_the_column_tool_names_every_type():
+    from ai_tools.generated import register_generated_tools
+    from ai_tools.registry import registry
+    from model_hub.models.choices import DataTypeChoices
+
+    register_generated_tools()
+    column_type = registry.get("create_dataset_column").input_schema["properties"][
+        "column_type"
+    ]
+    # The app fills columns of the other two kinds itself.
+    assert set(column_type["enum"]) == {kind.value for kind in DataTypeChoices} - {
+        "persona",
+        "others",
+    }
+
+
 def test_a_new_static_column_refuses_an_unknown_role(auth_client, dataset):
     response = auth_client.post(
         f"/model-hub/develops/{dataset.id}/add_static_column/",
@@ -187,3 +213,14 @@ def test_a_copy_keeps_the_roles(auth_client, dataset):
     assert response.status_code == 200, response.data
     copy = Dataset.no_workspace_objects.get(name="Support tickets copy")
     assert _columns(auth_client, copy)["question"]["role"] == "input"
+
+
+def test_adding_a_column_goes_through_the_row_history():
+    """Its decorator had slipped onto a helper, and the history could say "System"."""
+    from model_hub.views.develop_dataset import AddStaticColumnView
+
+    layers, view = [], AddStaticColumnView.post
+    while view is not None:
+        layers.append(view.__code__.co_filename)
+        view = getattr(view, "__wrapped__", None)
+    assert any(layer.endswith("row_activity_writes.py") for layer in layers)

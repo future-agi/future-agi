@@ -117,12 +117,32 @@ class Evaluation(BaseModel):
         Override save to automatically populate type-specific output fields
         based on the value and output type, following the inline_evals logic.
         """
-        if self.value is not None:
+        from evaluations.result_status import is_skipped
+
+        if is_skipped(self.metadata):
+            self.output_bool = None
+            self.output_float = None
+            self.output_str = None
+            self.output_str_list = None
+        elif self.value is not None:
             try:
                 # Before persistence this TextField can still hold native values.
                 data: Any = self.value
 
-                if isinstance(data, bool) or data in [["Passed"], ["Failed"]]:
+                # The run's resolved output wins over a later edit of its
+                # template. Older callers only set the template.
+                output_type = self.output_type
+                if not output_type and self.eval_template_id:
+                    output_type = (self.eval_template.config or {}).get("output")
+                choice_output = output_type == "choices"
+                if choice_output and isinstance(data, str):
+                    # A later save can see the TextField representation of
+                    # the original list or score dict. Keep its typed labels.
+                    if not self.output_str_list and self.output_str is None:
+                        self.output_str = data
+                elif isinstance(data, bool) or (
+                    not choice_output and data in [["Passed"], ["Failed"]]
+                ):
                     self.output_bool = data == ["Passed"] or data is True
                 elif isinstance(data, float) or isinstance(data, int):
                     self.output_float = float(data)
@@ -147,7 +167,7 @@ class Evaluation(BaseModel):
                     choice = data.get("choice")
                     if isinstance(choice, str):
                         self.output_str = choice
-                        if choice in ("Passed", "Failed"):
+                        if not choice_output and choice in ("Passed", "Failed"):
                             self.output_bool = choice == "Passed"
                         populated = True
                     if not populated:

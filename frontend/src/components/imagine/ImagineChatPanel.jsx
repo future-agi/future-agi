@@ -15,6 +15,8 @@ import { useFalconSocket } from "src/sections/falcon-ai/hooks/useFalconSocket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import MessageList from "src/sections/falcon-ai/components/MessageList";
 import ChatInput from "src/sections/falcon-ai/components/ChatInput";
+import { ANSWER_TEXT } from "src/sections/falcon-ai/helpers/confirmation";
+import { chatTitle } from "src/sections/falcon-ai/helpers/chatTitle";
 import useImagineStore from "./useImagineStore";
 
 /**
@@ -30,6 +32,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
     projectId,
     entityType = "trace",
     onWidgetRender,
+    widgets,
     store: externalStore,
   },
   ref,
@@ -55,7 +58,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
   // onto the next request's trace/project.
   const stoppedRef = useRef(false);
   const stoppedMessageIdsRef = useRef(new Set());
-  const { sendChat, sendStop } = useFalconSocket({
+  const { sendChat, sendAnswer, sendStop } = useFalconSocket({
     store: panelStore,
     onWidgetRender: (data) => {
       // Drop late frames from a stopped run.
@@ -146,8 +149,9 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
     setStreaming,
   ]);
 
+  // `confirmation`: a click on Confirm or Cancel, {question_id, answer}.
   const handleSend = useCallback(
-    async (text) => {
+    async (text, confirmation) => {
       // One request at a time in this panel: replies are stamped with the trace
       // and project of the latest request, so a second one sent while this
       // panel is still answering would take over the first one's replies.
@@ -172,7 +176,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       if (!convId) {
         creatingRef.current = true;
         try {
-          const resp = await createConversation(text.slice(0, 50), "imagine");
+          const resp = await createConversation(chatTitle(text), "imagine");
           convId = resp.result?.id || resp.id;
           setImagineConversationId(convId, conversationKey);
           setCurrentConversation(convId);
@@ -188,9 +192,19 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         setCurrentConversation(convId);
       }
 
+      const { takeAnswer, clearAttachedFiles } = panelStore.getState();
+      if (
+        confirmation &&
+        !takeAnswer(confirmation.question_id, confirmation.answer)
+      )
+        return;
+
       stoppedRef.current = false;
 
-      const { attachedFiles, clearAttachedFiles } = panelStore.getState();
+      // Files in the message box wait for the next message, not for a click.
+      const attachedFiles = confirmation
+        ? []
+        : panelStore.getState().attachedFiles;
       const userMsg = {
         id: `user-${Date.now()}`,
         role: "user",
@@ -275,6 +289,13 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         page: "imagine",
         entity_type: entityType,
         entity_id: traceId,
+        // What the view shows now: Falcon can change or remove a widget only by
+        // its id, and a saved view or an earlier message may have drawn it.
+        widgets: (widgets ?? []).map(({ id, type, title }) => ({
+          id,
+          type,
+          title,
+        })),
         extra: {
           projectId,
           instruction:
@@ -291,7 +312,10 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         messageId: null,
       });
       const fileIds = attachedFiles.map((file) => file.id);
-      if (sendChat(text, convId, context, fileIds) === false) {
+      const sent = confirmation
+        ? sendAnswer(confirmation, convId, context)
+        : sendChat(text, convId, context, fileIds);
+      if (sent === false) {
         // The socket is not open, so nothing went out and no reply is this
         // request's: frames the reopened socket replays keep the request that
         // asked for them, and with nothing answering it resumes no run.
@@ -306,7 +330,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         return;
       }
       // Sent: the files are in the chat now. Unsent ones stay for "Ask again".
-      clearAttachedFiles();
+      if (!confirmation) clearAttachedFiles();
     },
     [
       viewKey,
@@ -322,8 +346,16 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       updateMessage,
       setStreaming,
       sendChat,
+      sendAnswer,
       panelStore,
+      widgets,
     ],
+  );
+
+  const handleAnswer = useCallback(
+    (question_id, answer) =>
+      handleSend(ANSWER_TEXT[answer], { question_id, answer }),
+    [handleSend],
   );
 
   // Expose send and panel state readers to parent via ref
@@ -384,7 +416,11 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       {/* Messages */}
       <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-        <MessageList onQuickAction={handleSend} store={panelStore} />
+        <MessageList
+          onQuickAction={handleSend}
+          onAnswer={handleAnswer}
+          store={panelStore}
+        />
       </Box>
 
       {/* Input */}
@@ -404,6 +440,7 @@ ImagineChatPanel.propTypes = {
   projectId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
   onWidgetRender: PropTypes.func,
+  widgets: PropTypes.arrayOf(PropTypes.object),
   store: PropTypes.func,
 };
 

@@ -2,7 +2,7 @@
 // error with no way to ask again, and after a reload (which keeps the empty
 // reply but not its error) it showed nothing at all under the question.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 import useFalconStore from "../../store/useFalconStore";
 import AssistantMessage from "../AssistantMessage";
 
@@ -13,6 +13,15 @@ vi.mock("../TextBlock", () => ({
 vi.mock("../ToolCallCard", () => ({ default: () => null }));
 vi.mock("../CompletionCard", () => ({
   default: () => <div>Completion card</div>,
+}));
+
+// The steps each trail was given.
+const trail = [];
+vi.mock("../ThinkingTrail", () => ({
+  default: ({ toolCalls }) => {
+    trail.push(toolCalls);
+    return null;
+  },
 }));
 
 const question = { id: "q1", role: "user", content: "Why did run 42 fail?" };
@@ -65,6 +74,89 @@ describe("AssistantMessage without an answer", () => {
     expect(useFalconStore.getState().pendingPrompt).toBe(
       "Why did run 42 fail?",
     );
+  });
+
+  it("a failed reply loaded again keeps its reason next to the steps it ran", () => {
+    useFalconStore.setState({ currentConversationId: "c1" });
+    const loaded = {
+      id: "r1",
+      role: "assistant",
+      content: "",
+      tool_calls: [
+        { call_id: "tc_1", tool_name: "create_column", status: "completed" },
+      ],
+      error: "The AI model is busy right now. Wait a minute, then ask again.",
+    };
+    useFalconStore.getState().setMessages([question, loaded]);
+    const [, reply] = useFalconStore.getState().messages;
+    render(<AssistantMessage message={reply} />);
+
+    expect(screen.getByText(loaded.error)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(useFalconStore.getState().pendingPrompt).toBe(
+      "Why did run 42 fail?",
+    );
+  });
+
+  it("a stopped reply keeps its text and says that it isn't finished", () => {
+    show({
+      id: "r1",
+      role: "assistant",
+      content: "Rivers shape the land.",
+      stopped: true,
+    });
+
+    expect(screen.getByText("Rivers shape the land.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Stopped. This answer isn't finished."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+  });
+
+  it("says that the model is slow only while it is waited for", () => {
+    const waiting = "The AI model is slow right now.";
+    const reply = { id: "r1", role: "assistant", content: "Two", waiting };
+    show(reply, { streaming: true });
+    expect(screen.getByRole("status")).toHaveTextContent(waiting);
+    cleanup();
+    show(reply);
+    expect(screen.queryByText(waiting)).toBeNull();
+  });
+
+  it("finds what became of a held step behind a reply that was stopped at once", () => {
+    const held = {
+      call_id: "tc_1",
+      tool_name: "delete_dataset",
+      params: { id: "1" },
+      status: "error",
+      requires_confirmation: true,
+    };
+    const asked = {
+      id: "r1",
+      role: "assistant",
+      content: "",
+      tool_calls: [held],
+      blocks: [],
+    };
+    const made = { ...held, status: "completed", requires_confirmation: false };
+    useFalconStore.setState({
+      messages: [
+        question,
+        asked,
+        { id: "q2", role: "user", content: "yes" },
+        { id: "r2", role: "assistant", content: "", stopped: true },
+        { id: "q3", role: "user", content: "yes" },
+        { id: "r3", role: "assistant", content: "Done.", tool_calls: [made] },
+      ],
+    });
+    render(<AssistantMessage message={asked} />);
+    expect(trail.at(-1)[0].status).toBe("completed");
+  });
+
+  it("a finished reply says nothing of a stop", () => {
+    show({ id: "r1", role: "assistant", content: "Two.", stopped: false });
+
+    expect(screen.queryByText(/^Stopped/)).toBeNull();
   });
 
   it("a reply still being written shows no failure", () => {

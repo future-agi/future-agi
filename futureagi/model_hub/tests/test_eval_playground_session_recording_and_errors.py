@@ -549,3 +549,29 @@ def test_session_context_fails_closed_and_logs_error_type_only(
     assert warning["error_type"] == expected_error_type
     assert warning["log_level"] == "warning"
     assert not [e for e in logs if e.get("exc_info")]
+
+
+def test_collector_only_session_path(harness, project, monkeypatch, settings):
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2 import eval_loader
+
+    settings.EVAL_SPAN_READ_SOURCE = "postgres"
+    sid, tid = str(uuid.uuid4()), uuid.uuid4().hex
+    harness["seed_session"](
+        session_id=sid,
+        display_name="CH session",
+        trace_ids=[tid],
+        spans=[],
+        evidence_spans_by_trace={},
+    )
+
+    def load(trace_id, *, project_id, reader):
+        assert eval_loader._read_source() == "clickhouse"
+        assert str(project_id) == str(project.pk)
+        return Trace(id=trace_id, project=project, name="from collector")
+
+    monkeypatch.setattr(eval_loader, "get_trace", load)
+    response = harness["post"](sid, mapping_paths={"output": "traces.0.name"})
+    assert response.status_code == 200, response.data
+    assert "from collector" in str(harness["run_eval"].call_args)
+    assert eval_loader._read_source() == "postgres"

@@ -22,6 +22,9 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 )
 from tfc.utils.ssrf_guard import SsrfBlocked, SsrfResponse
 
+# What the judge is told of a link that nobody opened for it.
+ONLY_THE_ADDRESS = 'for a link in "clip" you are given only the address'
+
 
 @pytest.fixture
 def media_server(monkeypatch):
@@ -39,6 +42,14 @@ def media_server(monkeypatch):
         "/picture.png": (png, "image/png"),
         "/picture": (png, "application/octet-stream"),
         "/picture.mp4": (png, "image/png"),
+        "/article": (
+            b"<!doctype html><p>Opening hours</p>",
+            "text/html; charset=utf-8",
+        ),
+        "/data": (b'{"open": "9-5"}', "application/json"),
+        "/archive": (b"PK synthetic", "application/zip"),
+        "/terms.txt": (b"Signed by A, not by B.", "text/plain"),
+        "/orders.csv": (b"party,signed\nA,yes", "text/csv"),
     }
     base_url = "https://media.example.test"
     requests = []
@@ -236,8 +247,12 @@ def test_media_is_fetched_once_and_the_judge_sees_the_same_input(
     # The previous path: sniff without keeping, then fetch the media again.
     original = AgentEvaluator.detect_eval_media
 
-    def sniff_only(input_dict, *, raise_on_unfetchable=False, kept_media=None):
-        return original(input_dict, raise_on_unfetchable=raise_on_unfetchable)
+    def sniff_only(input_dict, *, raise_on_unfetchable=False, unread_links=None, **_):
+        return original(
+            input_dict,
+            raise_on_unfetchable=raise_on_unfetchable,
+            unread_links=unread_links,
+        )
 
     with monkeypatch.context() as patched:
         patched.setattr(AgentEvaluator, "detect_eval_media", staticmethod(sniff_only))
@@ -247,6 +262,32 @@ def test_media_is_fetched_once_and_the_judge_sees_the_same_input(
     assert user == before_user
     for field in ("data", "failure", "reason", "metrics"):
         assert result[field] == before[field]
+
+
+@pytest.mark.parametrize("path", ["/article", "/data"])
+def test_a_link_to_a_page_is_judged_as_the_text_it_is(
+    media_server, judge_requests, path
+):
+    """ "Is {{source}} an official page?" could never be judged: the page was taken for
+    a file that no judge can read."""
+    base_url, *_ = media_server
+
+    message = run_eval(base_url + path, judge_requests)
+
+    assert f"<clip>{base_url}{path}</clip>" in message["content"]
+    assert ONLY_THE_ADDRESS in message["content"]
+
+
+@pytest.mark.parametrize("path", ["/archive", "/missing", "/terms.txt", "/orders.csv"])
+def test_a_link_to_what_no_judge_can_read_names_the_input(
+    media_server, judge_requests, path
+):
+    base_url, *_ = media_server
+
+    with pytest.raises(MediaNotAccessibleError, match="for 'clip'"):
+        run_eval(base_url + path, judge_requests)
+
+    assert judge_requests == []
 
 
 def test_unreachable_media_still_fails_before_the_judge(media_server, judge_requests):
@@ -402,3 +443,40 @@ def test_explicit_text_type_keeps_image_url_as_text(media_server):
     assert rendered == f"Assess {url}"
     assert not any(b.get("type") == "image_url" for b in blocks)
     assert requests == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "You can return it within 30 days. Full policy: {}/policy.pdf",
+        "Listen to the call: {}/call.mp3?sig=1",
+        "The jacket: {}/jacket.png",
+        "{}/terms says so, see also {}/policy.pdf",
+        "{}/ is our site.",
+    ],
+)
+def test_a_text_that_ends_in_a_link_is_judged_by_the_chosen_model(
+    media_server, judge_requests, monkeypatch, text
+):
+    """It counted as a PDF, though nothing was attached: the text left the model that
+    the customer had chosen, and failed where no multimodal model is set up."""
+    monkeypatch.setattr(
+        AgentEvaluator,
+        "_resolve_multimodal_override",
+        lambda self, kind: pytest.fail(f"another model was taken for {kind}"),
+    )
+    text = text.replace("{}", media_server[0])
+
+    message = run_eval(text, judge_requests)
+
+    assert isinstance(message["content"], str)
+    assert f"<clip>{text}</clip>" in message["content"]
+
+
+@pytest.mark.parametrize("path", ["/policy.pdf", "/call.mp3?sig=1", "/policy.PDF "])
+def test_a_link_to_a_document_still_needs_a_model_that_reads_it(path, monkeypatch):
+    urls, kinds, _ = AgentEvaluator.detect_eval_media(
+        {"clip": f"https://media.example.test{path}"}
+    )
+
+    assert len(urls) == 1 and set(kinds.values()) <= {"pdf", "audio"}

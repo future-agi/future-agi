@@ -10,6 +10,7 @@ import uuid
 
 import pytest
 
+from agentic_eval.core_evals.fi_utils.exceptions import MissingRequiredInputError
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
 from tracer.models.trace import Trace
 from tracer.services.eval_tasks import run_entry as run_entry_module
@@ -32,7 +33,7 @@ def test_a_missing_mapped_input_errors_the_entry_once(
 
     def config_error(entry, config, **_kwargs):
         runs.append(entry.id)
-        raise ValueError(_MESSAGE)
+        raise MissingRequiredInputError(_MESSAGE)
 
     monkeypatch.setattr(run_entry_module, "_run_for_target", config_error)
     trace = Trace.objects.create(project=project, name="t")

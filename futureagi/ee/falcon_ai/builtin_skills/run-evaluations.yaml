@@ -17,6 +17,7 @@ tool_names:
 - list_eval_templates
 - get_eval_template
 - create_eval_template
+- run_evaluation
 - test_evaluation
 - list_eval_groups
 - get_eval_group
@@ -52,7 +53,8 @@ instructions: |-
   4. Select or create the target dataset
   5. Attach the eval with configure_dataset_evaluation, run it with run_dataset_evals,
      and read results with list_dataset_evaluations
-  6. To judge a single item against ad-hoc criteria, use evaluate_with_agent
+  6. To judge a single item with a saved eval use run_evaluation, and against ad-hoc
+     criteria evaluate_with_agent
   6. Analyze results and highlight areas of concern
 
   Explain what each metric means in plain English.

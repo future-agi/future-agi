@@ -25,6 +25,8 @@ class UpdateWorkspaceTool(BaseTool):
     )
     category = "users"
     input_model = UpdateWorkspaceInput
+    # Falcon asks first where the chat holds text from outside.
+    mutating = True
 
     def execute(self, params: UpdateWorkspaceInput, context: ToolContext) -> ToolResult:
         from accounts.models.workspace import Workspace

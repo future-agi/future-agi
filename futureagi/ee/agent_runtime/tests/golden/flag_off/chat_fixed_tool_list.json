@@ -1,0 +1,399 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": "Only look."
+      },
+      {
+       "role": "user",
+       "content": "Look"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "desk_list_tickets",
+        "description": "Test tool desk_list_tickets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "f9899b357377ffd9"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "search",
+          "arguments": "{}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "desk_list_tickets",
+          "arguments": "{}"
+         }
+        },
+        {
+         "id": "toolu_2",
+         "type": "function",
+         "function": {
+          "name": "whoami",
+          "arguments": "{}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"results\": [{\"title\": \"Refunds\"}, {\"title\": \"Orders\"}]}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": "⟦tool_result⟧\nnone\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_2",
+       "content": "⟦tool_result⟧\n**Permission Denied:** Tool 'whoami' is not enabled for this run.\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "desk_list_tickets",
+        "description": "Test tool desk_list_tickets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 2,
+      "total_tools_available": 2
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "search",
+      "tool_description": "Test tool search.",
+      "params": {},
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "desk_list_tickets",
+      "tool_description": "Test tool desk_list_tickets.",
+      "params": {},
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "whoami",
+      "tool_description": "Execute whoami",
+      "params": {},
+      "step": 3
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "search",
+      "status": "completed",
+      "result_summary": "Found 2 docs: Refunds, Orders",
+      "result_full": "{\"results\": [{\"title\": \"Refunds\"}, {\"title\": \"Orders\"}]}",
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "desk_list_tickets",
+      "status": "completed",
+      "result_summary": "none",
+      "result_full": "none",
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "whoami",
+      "status": "error",
+      "result_summary": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "result_full": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "step": 3
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 2,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Nothing.",
+      "message_id": "<id-1>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Nothing.",
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "search",
+      "tool_description": "Test tool search.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "Found 2 docs: Refunds, Orders",
+      "result_full": "{\"results\": [{\"title\": \"Refunds\"}, {\"title\": \"Orders\"}]}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "desk_list_tickets",
+      "tool_description": "Test tool desk_list_tickets.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "none",
+      "result_full": "none",
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "whoami",
+      "tool_description": "Execute whoami",
+      "params": {},
+      "status": "error",
+      "result_summary": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "result_full": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "step": 3
+     }
+    ],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "general",
+    "input_tokens": 200,
+    "output_tokens": 20,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "search",
+     "desk_list_tickets"
+    ],
+    "all_tools": [
+     "search",
+     "desk_list_tickets"
+    ],
+    "partial_content": "Nothing.",
+    "final_turn_content": "Nothing.",
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "search",
+      "tool_description": "Test tool search.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "Found 2 docs: Refunds, Orders",
+      "result_full": "{\"results\": [{\"title\": \"Refunds\"}, {\"title\": \"Orders\"}]}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "desk_list_tickets",
+      "tool_description": "Test tool desk_list_tickets.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "none",
+      "result_full": "none",
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "whoami",
+      "tool_description": "Execute whoami",
+      "params": {},
+      "status": "error",
+      "result_summary": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "result_full": "**Permission Denied:** Tool 'whoami' is not enabled for this run.",
+      "step": 3
+     }
+    ],
+    "tokens": [
+     200,
+     20
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  }
+ ],
+ "ran": {
+  "search": [
+   {
+    "item": "one",
+    "limit": 10
+   }
+  ]
+ }
+}

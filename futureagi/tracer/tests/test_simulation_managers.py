@@ -526,15 +526,16 @@ def _served_project(read, response):
     return result["observation_span"]["project"]
 
 
-def _missing_answer(read, world):
-    """The status and body ``read`` gives for a trace that does not exist."""
+def _missing_answer(read, world, **params):  # noqa: F811 - the fixture's value
+    """The status and body ``read`` gives for a trace that does not exist. The text says
+    whether the search was limited, so the same limits belong to it."""
     nowhere = SimpleNamespace(
         trace_id=str(uuid.uuid4()),
         span_id=str(uuid.uuid4()),
         project=world.prod,
         version=1,
     )
-    response = _read(read, world, nowhere)
+    response = _read(read, world, nowhere, **params)
     world.analytics.calls.clear()
     return response.status_code, response.data
 
@@ -547,7 +548,7 @@ def test_by_id_reads_refuse_the_hidden_project_without_a_run(
     read, case, build, forbidden, world
 ):
     params, target = build(world)
-    missing = _missing_answer(read, world)
+    missing = _missing_answer(read, world, **params)
 
     response = _read(read, world, target, **params)
 
@@ -562,7 +563,7 @@ def test_by_id_reads_serve_it_with_a_readable_run_of_the_same_agent_only(
     read, case, build, world
 ):
     params, target, expected = build(world)
-    missing = _missing_answer(read, world)
+    missing = _missing_answer(read, world, **params)
 
     response = _read(read, world, target, **params)
 

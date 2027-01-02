@@ -30,7 +30,7 @@ config:
         text = kwargs.get("text", output or "")
         pattern = kwargs.get("pattern", "")
         if not pattern:
-            return {"score": 0.0, "reason": "No regex pattern provided"}
+            return {"status": "error", "error_code": "pattern_missing"}
         text = str(text)
         match = re.search(pattern, text)
         if match:

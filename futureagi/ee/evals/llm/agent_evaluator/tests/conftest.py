@@ -11,8 +11,20 @@ collected tests run.
 import os
 import random
 
+# AGENT_ENGINE_TEST=python|python_v2|omega runs the tests of this folder on that loop.
+from ee.agent_runtime.tests.engine_under_test import (  # noqa: F401
+    agent_engine_under_test,
+    leave_out_old_rules,
+    no_custom_models_without_a_database,
+    no_mark_around_inputs,
+    pytest_terminal_summary,
+    random_mark,
+    tools_without_a_database,
+)
+
 
 def pytest_collection_modifyitems(config, items):
+    leave_out_old_rules(config, items)
     fraction_raw = os.environ.get("LIVE_LLM_SAMPLE_FRACTION")
     if not fraction_raw:
         return

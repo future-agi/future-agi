@@ -17,6 +17,18 @@ from tfc.utils.ssrf_guard import safe_fetch
 logger = structlog.get_logger(__name__)
 
 URL_PATTERN = re.compile(r'https?://[^\s<>"\']+')
+_LINK_START = re.compile("https?://")
+# What a sentence or Markdown puts behind a link.
+AFTER_A_LINK = ".,:;!?'\"`|\\…。，、；：！？’”»"
+# These belong to the link unless the same sign opens before it: IDs end in "_" too.
+_EMPHASIS_RUNS = {
+    sign: re.compile(rf"(?<!\w){re.escape(sign)}+|{re.escape(sign)}+(?!\w)")
+    for sign in "*_~"
+}
+# How far back an opening sign is looked for, on the same line.
+_EMPHASIS_CHARS = 200
+BRACKETS = {"(": ")", "[": "]", "{": "}", "（": "）", "「": "」", "【": "】"}
+_CLOSING = frozenset(BRACKETS.values())
 MAX_CONTENT_LENGTH = 50000
 # The most of a page that is read. A larger page counts as not fetched.
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -63,9 +75,54 @@ class HTMLTextExtractor(HTMLParser):
         return " ".join(p for p in self.text_parts if p).strip()
 
 
+def _end_of_link(text, start, end):
+    """Where a link ends at the latest: before a closing bracket it did not open."""
+    open_brackets = []
+    for at in range(start, end):
+        sign = text[at]
+        if sign in BRACKETS:
+            open_brackets.append(BRACKETS[sign])
+        elif sign in _CLOSING and (not open_brackets or open_brackets.pop() != sign):
+            return at
+    return end
+
+
+def _without_the_sentence(text, start, end, *, alone):
+    """The link at ``text[start:end]`` without what the text around it put there.
+
+    In the brackets of Markdown a link is written exactly. One that is the whole
+    message was pasted, and a browser would open it with its last dot.
+    """
+    before = text[max(0, start - _EMPHASIS_CHARS) : start].rpartition("\n")[2]
+    if before.endswith("](") and text[end : end + 1] == ")":
+        return text[start:end]
+    signs = AFTER_A_LINK
+    if alone:
+        signs = signs.replace(".", "").replace("!", "")
+    for sign, runs in _EMPHASIS_RUNS.items():
+        if sign in text[max(start, end - 20) : end] and len(runs.findall(before)) % 2:
+            signs += sign
+    return text[start:end].rstrip(signs)
+
+
 def extract_urls(text):
-    """Extract URLs from text."""
-    return URL_PATTERN.findall(text)
+    """The links in a text, in order, each one once.
+
+    As browsers and GitHub read them: the sentence or the Markdown around a link is no
+    part of it, but brackets and signs that belong to the link are.
+    """
+    links: dict[str, None] = {}
+    length = len(text.strip())
+    for run in URL_PATTERN.finditer(text):
+        at = run.start()
+        # In [https://a.com](https://a.com) a second link follows without a space.
+        while begin := _LINK_START.search(text, at, run.end()):
+            at = _end_of_link(text, begin.end(), run.end())
+            alone = at - begin.start() == length
+            link = _without_the_sentence(text, begin.start(), at, alone=alone)
+            if len(link) > len(begin.group()):
+                links[link] = None
+    return list(links)
 
 
 def _could_not_fetch(url):

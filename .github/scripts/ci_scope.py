@@ -57,6 +57,8 @@ BACKEND_READS = (
     # agentcc/tests/test_provider_catalog.py compares the page's provider lists.
     "frontend/src/components/custom-model-dropdown/KeysHelper.js",
     "frontend/src/generated/**",
+    # ee/falcon_ai/tests/test_prompt_builder.py reads its list of dashboard links.
+    "frontend/src/routes/sections/__tests__/dashboard-routes.test.jsx",
     # model_hub/tests/test_derived_metrics.py loads it.
     "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
     "frontend/src/sections/dashboards/__tests__/fixtures/**",

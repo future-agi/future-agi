@@ -343,6 +343,7 @@ def test_an_evaluation_of_a_missing_row_is_refused_not_left_running(
     version = stored(
         {"topic": "cats"},
         output=["on c", "on a", "on t", "on s"],
+        metadata=[{"usage": {}}] * 4,
         evaluation_results={str(binding.id): {"name": "binding", "results": results}},
     )
     started = Mock()

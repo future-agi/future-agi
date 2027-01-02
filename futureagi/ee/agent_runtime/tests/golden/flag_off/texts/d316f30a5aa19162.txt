@@ -1,0 +1,7 @@
+STOP: You have had multiple consecutive tool call failures. You MUST try a DIFFERENT tool or DIFFERENT parameters. Do NOT call the same tool with the same approach again.
+
+Available tools you can use: whoami, search, list_datasets, read_rows, broken_report, refuse_report, slow_report, create_dataset, update_dataset, add_dataset_rows, delete_dataset, make_key
+
+Common tools: list_datasets, list_eval_templates, whoami, list_projects, search_traces, get_usage_overview, list_experiments, list_prompt_templates.
+
+If you cannot complete the task, explain what went wrong and ask the user for help.

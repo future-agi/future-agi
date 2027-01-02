@@ -173,3 +173,35 @@ def test_a_valid_code_eval_still_returns_its_result(
     response = call(auth_client, _py_code_eval(user, workspace))
 
     assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("label", ["good", ["good", "bad"]])
+def test_saved_choice_code_eval_passes_raw_label_to_the_playground(auth_client, label):
+    response = auth_client.post(
+        "/model-hub/eval-templates/create-v2/",
+        {
+            "name": "code-label",
+            "eval_type": "code",
+            "code": "def evaluate(output, expected):\n    return 'good' if output == expected else 'bad'",
+            "code_language": "python",
+            "output_type": "deterministic",
+            "choice_scores": {"good": 1, "bad": 0},
+            "multi_choice": isinstance(label, list),
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    template = EvalTemplate.no_workspace_objects.get(pk=response.data["result"]["id"])
+    with mock.patch(
+        "agentic_eval.core_evals.fi_utils.sandbox.execute_sandboxed_python",
+        return_value={"status": "success", "data": label},
+    ) as execute:
+        result = _playground(auth_client, template)
+    assert result.status_code == 200, result.data
+    assert execute.call_args.kwargs["raw_result"] is True
+    output = result.data["result"]["output"]
+    if isinstance(label, list):
+        assert output == {"choices": label, "score": 0.5}
+    else:
+        assert output == {"choice": label, "score": 1}

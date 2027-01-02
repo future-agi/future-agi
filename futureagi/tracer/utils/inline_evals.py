@@ -363,6 +363,18 @@ def _get_logger_kwargs(inline_eval: InlineEval, span: ObservationSpan):
         "error": failure,
     }
 
+    from evaluations.result_status import is_skipped
+    from tracer.models.observation_span import EvalEntryStatus
+
+    if not failure and is_skipped(output_metadata):
+        logger_kwargs.update(
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason="not_applicable",
+            output_bool=None,
+            output_float=None,
+            output_str=None,
+            output_str_list=[],
+        )
     return logger_kwargs
 
 

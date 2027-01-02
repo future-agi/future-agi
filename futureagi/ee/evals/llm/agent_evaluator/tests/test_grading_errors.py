@@ -13,6 +13,7 @@ from structlog.testing import capture_logs
 
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from ai_tools.base import ToolContext, ToolResult
+from ee.agent_runtime.tests.engine_under_test import ENGINE
 from ee.evals.llm.agent_evaluator.evaluator import (
     USER_FACING_EVAL_FAILED,
     AgentEvaluator,
@@ -240,12 +241,16 @@ def test_refusal_raised_inside_the_agent_loop_keeps_its_reason(drive):
 
 
 @pytest.mark.parametrize(
-    "failure", [http_error(429, retry_after="3600"), http_error(503)]
+    "failure, said",
+    [
+        (http_error(429, retry_after="3600"), "The rate limit of the judge's model"),
+        (http_error(503), USER_FACING_EVAL_FAILED),
+    ],
 )
-def test_retryable_status_keeps_the_neutral_message(drive, failure):
+def test_retryable_status_says_nothing_of_the_provider(drive, failure, said):
     _, _, error, _, _ = drive([failure])
     assert not isinstance(error, ProviderRequestRefusalError)
-    assert str(error) == USER_FACING_EVAL_FAILED
+    assert str(error).startswith(said)
 
 
 class _UnreadJSONStream(httpx.AsyncByteStream):
@@ -367,7 +372,7 @@ def test_rate_limit_longer_than_a_window_fails_fast(drive, monkeypatch, retry_af
     assert result is None
     assert len(calls) == 1
     sleep.assert_not_awaited()
-    assert str(error) == USER_FACING_EVAL_FAILED
+    assert "rate limit" in str(error)
     assert error.code == "rate_limited"
     assert error.diagnostics["retry_after_seconds"] == float(retry_after)
     terminal = [e for e in logs if e.get("log_level") == "error"]
@@ -431,14 +436,29 @@ def test_transport_and_structured_recovery_share_budget(drive):
     assert len(calls) == 2
 
 
-def test_partial_stream_failure_never_uses_partial_verdict_or_retries(drive):
+OTHER = '{"result": "Fail", "explanation": "no"}'
+
+
+@pytest.mark.parametrize("broken", [httpx.ReadTimeout, httpx.RemoteProtocolError])
+def test_a_reply_that_breaks_off_is_asked_for_once_more(drive, broken):
+    """Nobody has seen the half reply, and nothing of it counts."""
+    evaluator, result, error, calls, _ = drive([(VALID, broken("interrupted")), OTHER])
+
+    assert error is None
+    assert result.eval_results[0]["data"]["result"] == "Fail"
+    assert len(calls) == 2
+    # Both were paid for.
+    assert evaluator.token_usage["total_tokens"] == 16
+
+
+def test_a_reply_that_breaks_off_twice_is_no_verdict(drive):
     evaluator, result, error, calls, logs = drive(
-        [(VALID, httpx.ReadTimeout("interrupted"))]
+        [(VALID, httpx.ReadTimeout("interrupted"))] * 3
     )
     assert result is None
     assert error is not None
-    assert len(calls) == 1
-    assert evaluator.token_usage["total_tokens"] == 8
+    assert len(calls) == 2
+    assert evaluator.token_usage["total_tokens"] == 16
     assert len([e for e in logs if e.get("log_level") == "error"]) == 1
 
 
@@ -448,7 +468,10 @@ def test_finalization_does_not_repeat_completed_tool_calls(drive, response):
     assert error is None
     assert result.eval_results[0]["data"]["result"] == "Pass"
     assert len(calls) == 3
-    assert calls[-1]["tools"] is None
+    # A v2 judge is asked with its tools again after an empty reply: it may have been
+    # in the middle of its evidence.
+    if response or ENGINE == "python":
+        assert calls[-1]["tools"] is None
 
 
 def test_large_evidence_does_not_end_the_investigation(drive):

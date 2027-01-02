@@ -1,0 +1,206 @@
+name: Omega engine gates
+
+# The safety tests of Falcon chat and of the agent judge (confirmations, access,
+# redaction, support sessions, workspace scope) on the two loops that a setting can turn
+# on: python_v2, and omega with the real engine as Node 26 runs it. The same files run on
+# the default loop in Backend CI. On omega also: 1,000 random runs that must ask for
+# exactly what the Python loop asks for (test_same_requests.py), and every other test
+# that needs the engine, which Backend CI does not have.
+#
+# futureagi/ee/agent_runtime/tests/gate_files.txt names the files, python_only.py the
+# tests that pin a sentence of the old loop, with the test that holds the rule on v2.
+# A run that the engine lost fails its test, so green means the engine made it.
+#
+# "Omega Engine Gates Pass" is the one summary check. It reports on every pull request
+# and merge group (no workflow-level paths filter), so branch rules can require it. A
+# change of none of the paths in the changes job skips the gates and still passes.
+#
+# Only opened, synchronize and reopened start a run: a run started by an edit would hide
+# this check from the queue (#4332, #4001).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [dev]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One active run per pull request. A merge group, a push and a rerun have a group of
+  # their own, so none of them waits for or cancels another.
+  group: >-
+    omega-engine-gates-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gates: ${{ steps.scope.outputs.gates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # The entry ahead in the queue may hold unlanded changes of its own, so a merge
+      # group is compared with what has landed on its target (as in model-serving-ci.yml).
+      - name: Resolve landed base
+        id: landed
+        if: github.event_name == 'merge_group'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branch = base_ref.replace(/^refs\/heads\//, '');
+            const { data } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            if (!data.merge_base_commit?.sha) throw new Error('Cannot resolve the landed base');
+            return data.merge_base_commit.sha;
+
+      - name: Decide whether the gates are needed
+        id: scope
+        env:
+          LANDED: ${{ steps.landed.outputs.result }}
+        run: |
+          set -euo pipefail
+          paths=(
+            futureagi/ee/agent_runtime futureagi/ee/agent_bench futureagi/ee/falcon_ai
+            futureagi/ee/evals/llm/agent_evaluator futureagi/ee/agenthub/untrusted_content.py
+            futureagi/ai_tools futureagi/mcp_server futureagi/omega-engine
+            futureagi/evaluations/engine/params.py
+            futureagi/model_hub/models/agent_engine.py
+            futureagi/model_hub/services/agent_engine_groups.py
+            futureagi/model_hub/services/eval_calibration.py
+            futureagi/model_hub/views/eval_runner.py
+            futureagi/conftest.py futureagi/pytest.ini futureagi/uv.lock
+            futureagi/docker-compose.test.yml futureagi/tfc/tests
+            futureagi/tfc/settings futureagi/tfc/ee_gating.py
+            futureagi/.ci/engine-gates.sh .github/actions/backend-test-packages
+            .github/workflows/omega-engine-gates.yml
+          )
+          # A pull request is checked out as its merge commit, and dev lands merge
+          # commits: the first parent is what was there before.
+          base=HEAD^1
+          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
+            [[ $LANDED =~ ^[0-9a-f]{40}$ ]]
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$LANDED"
+            base=$LANDED
+          fi
+          gates=true
+          if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]] &&
+            git diff --quiet --no-renames "$base" HEAD -- "${paths[@]}"; then
+            gates=false
+          fi
+          echo "gates=$gates" | tee -a "$GITHUB_OUTPUT"
+
+  gates:
+    name: Gates on ${{ matrix.engine }}
+    needs: changes
+    if: needs.changes.outputs.gates == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [python_v2, omega]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: matrix.engine == 'omega'
+        with:
+          node-version: "26.15.1"
+          cache: npm
+          cache-dependency-path: futureagi/omega-engine/package-lock.json
+
+      - name: Build the engine
+        if: matrix.engine == 'omega'
+        working-directory: futureagi/omega-engine
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node build.mjs
+
+      - id: uv
+        name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.13.9"
+          enable-cache: "true"
+          prune-cache: "false"
+          cache-suffix: "no-torch-v2"
+          cache-dependency-glob: futureagi/uv.lock
+
+      - name: Start test services and sync backend dependencies
+        working-directory: futureagi
+        env:
+          PROFILE: tuned
+          UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
+          UV_PYTHON: "3.12.3"
+          SERVICES: test-db test-redis test-clickhouse
+          INCLUDE_TORCH: "false"
+        run: |
+          date +%s > "$RUNNER_TEMP/backend-setup-start"
+          bash ../.github/actions/backend-test-packages/environment/setup.sh
+
+      - name: Run the gates
+        working-directory: futureagi
+        env:
+          ENGINE: ${{ matrix.engine }}
+          # As the shards of Backend CI: the ClickHouse this job started, by name (pytest
+          # refuses parallel workers without it), and no price list from the network.
+          FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+          FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+          CH25_DATABASE: test_tfc
+          CH_DATABASE: test_tfc
+          LITELLM_MODE: PRODUCTION
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          PYTHONHASHSEED: "0"
+        run: |
+          uv run bash .ci/engine-gates.sh "$ENGINE" --create-db -n 4 --dist worksteal \
+            --durations=15 --junitxml="$RUNNER_TEMP/gates-$ENGINE.xml"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine-gates-${{ matrix.engine }}
+          path: ${{ runner.temp }}/gates-${{ matrix.engine }}.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pass:
+    name: Omega Engine Gates Pass
+    if: always()
+    needs: [changes, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless the gates passed or were not needed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.gates }}
+          GATES: ${{ needs.gates.result }}
+        run: |
+          echo "changes: $CHANGES, gates needed: ${NEEDED:-<none>}, gates: $GATES"
+          if [[ $CHANGES == success && $NEEDED == true && $GATES == success ]]; then
+            echo "Every gate passed on python_v2 and on omega."
+          elif [[ $CHANGES == success && $NEEDED == false && $GATES == skipped ]]; then
+            echo "No path of the agent loop changed, so the gates were not needed."
+          else
+            echo "::error::The gates did not pass (changes: $CHANGES, gates: $GATES)."
+            exit 1
+          fi

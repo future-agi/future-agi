@@ -71,6 +71,21 @@ def effective_data_injection(
     return (template_config or {}).get("data_injection") or {}
 
 
+def reads_full_row(
+    template_config: Mapping[str, Any] | None, binding_config: Mapping[str, Any] | None
+) -> bool:
+    """Whether an evaluation on a dataset row also gets the whole row: switched on where
+    it is used, or else in the evaluator itself."""
+    binding = binding_config if isinstance(binding_config, Mapping) else {}
+    config = template_config if isinstance(template_config, Mapping) else {}
+    chosen = (
+        (binding.get("run_config") or {}).get("data_injection")
+        or binding.get("data_injection")
+        or config.get("data_injection")
+    )
+    return normalize(chosen)["full_row"]
+
+
 class HostedCallContext(dict):
     """The `call_context` the server builds for a hosted harness call. JSON from a request, a dataset row, a span
     or the SDK is a plain dict and never one of these, whatever keys it carries."""

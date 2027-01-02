@@ -61,6 +61,15 @@ services:
       FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
       FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
+      # Agent engine selection. Defaults preserve the legacy Python loop;
+      # engine paths stay empty until an engine checkout/image is supplied.
+      AGENT_ENGINE_CHAT: ${AGENT_ENGINE_CHAT:-python}
+      AGENT_ENGINE_EVAL: ${AGENT_ENGINE_EVAL:-python}
+      AGENT_ENGINE_ORGS: ${AGENT_ENGINE_ORGS:-}
+      AGENT_ENGINE_SECOND_LOOK: ${AGENT_ENGINE_SECOND_LOOK:-false}
+      OMEGA_ENGINE_NODE: ${OMEGA_ENGINE_NODE:-}
+      OMEGA_ENGINE_BUNDLE: ${OMEGA_ENGINE_BUNDLE:-}
+      OMEGA_ENGINE_MEMORY: ${OMEGA_ENGINE_MEMORY:-false}
       # The Django admin (/admin/, where staff start support sessions) stays
       # off unless set to true, and asks staff for an authenticator app code
       # when on. INSTALLATION.md, "The Django admin", says how to turn it on.

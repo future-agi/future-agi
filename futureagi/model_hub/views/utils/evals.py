@@ -17,7 +17,9 @@ from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     CodeEvalUserScriptError,
+    EvalWithoutResultError,
     MediaNotAccessibleError,
+    MissingRequiredInputError,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
@@ -60,6 +62,8 @@ from model_hub.utils.function_eval_params import inputs_kept_over_params
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
+    mapped_columns,
+    prepare_dataset_inputs,
     process_mapping,
 )
 from sdk.utils.helpers import (
@@ -99,6 +103,8 @@ except ImportError:
 # (the views show it as it is), so a failed run records that text.
 _SETUP_ERRORS: tuple[type[BaseException], ...] = (
     EvalConfigError,
+    EvalWithoutResultError,
+    MissingRequiredInputError,
     CodeEvalSetupError,
     UnavailableModelError,
     MissingProviderKeyError,
@@ -112,19 +118,7 @@ _SETUP_ERRORS: tuple[type[BaseException], ...] = (
     ),
 )
 
-# The agent evaluator refuses a mapping that lacks a required input with a
-# ValueError in exactly this shape. It names only the template's and the
-# mapping's keys, never their values, and says what to change, so a failed run
-# records it. Only a whole message of this shape counts, and every key in it
-# must be a plain identifier.
 _INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
-_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
-MISSING_INPUT_MESSAGE = re.compile(
-    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
-    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
-    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
-    r"in this evaluator's variable mapping\."
-)
 MISSING_KWARG_KEY_MESSAGE = re.compile(
     rf"Missing required key in kwargs:\s*({_INPUT_KEY})"
 )
@@ -155,8 +149,6 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return str(error)
     if isinstance(error, ValueError):
         msg = str(error)
-        if MISSING_INPUT_MESSAGE.fullmatch(msg):
-            return msg
         kwarg_match = MISSING_KWARG_KEY_MESSAGE.fullmatch(msg.strip())
         if kwarg_match:
             return f"Mapping is missing '{kwarg_match.group(1)}'"
@@ -622,6 +614,7 @@ def run_eval_func(
                     else {}
                 ),
                 bypass=kwargs.get("test", False),
+                mapped_keys=kwargs.get("mapped_keys") or (),
             )
 
         source_config = {
@@ -814,7 +807,12 @@ def run_eval_func(
         if _is_code_eval:
             from evaluations.engine.preprocessing import preprocess_inputs
 
-            _run_kwargs = preprocess_inputs(template.name, _run_kwargs)
+            _run_kwargs = preprocess_inputs(
+                template.name,
+                _run_kwargs,
+                evaluator=eval_instance,
+                organization_id=org.id if org else None,
+            )
 
         # Apply the shared empty-input rules so the playground (and
         # every other caller of run_eval_func — composite children,
@@ -830,6 +828,9 @@ def run_eval_func(
         if not agent_context_evidence and hasattr(eval_instance, "context_evidence"):
             # Set on this new instance only, as run_eval does.
             eval_instance.context_evidence = False
+        from model_hub.services.eval_criteria_prompt import bind_mapped_context
+
+        bind_mapped_context(template.config, _run_kwargs)
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
@@ -1354,6 +1355,10 @@ def process_eval_for_single_row(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
 
+        mapped_keys = mapped_columns(
+            {k: v for k, v in mappings.items() if k not in required_field}, dataset_id
+        )
+
         api_call_config = {
             "preview": True,
             "dataset_id": str(dataset_id),
@@ -1370,13 +1375,19 @@ def process_eval_for_single_row(
             eval_template=eval_template,
             org=preview_org,
             preview=True,
-            req_map={"required_field": required_field, "mapping": mapping},
+            # It adds to these two lists, which are also used below.
+            req_map={
+                "required_field": required_field,
+                "mapping": mapping,
+                "mapped_keys": mapped_keys,
+            },
         )
 
         eval_inputs = runner.map_fields(
             required_field,
             mapping,
             eval_template,
+            mapped_keys=mapped_keys,
             config=(
                 runtime_config if isinstance(runtime_config, dict) else data_config
             ),
@@ -1391,6 +1402,15 @@ def process_eval_for_single_row(
                 {k: v for k, v in runtime_config["params"].items() if k not in kept}
             )
 
+        eval_inputs = prepare_dataset_inputs(
+            row,
+            eval_inputs,
+            eval_template.config,
+            runtime_config or data_config,
+            template=eval_template,
+            evaluator=eval_instance,
+            organization_id=cred_org_id,
+        )
         eval_result = eval_instance.run(**eval_inputs)
 
         response = {
@@ -1554,6 +1574,22 @@ def _logged_playground_call_id(log_id, org) -> str | None:
     return str(call_id) if call_id else None
 
 
+def _keys_of_an_accepted_run(config) -> list[str]:
+    """The inputs that count as mapped when a logged run is repeated. What its log does
+    not name had no value then. But a row or a trace may have stood for it, and the
+    repeated run does not get that."""
+    from common.utils.data_injection import normalize
+
+    config = config or {}
+    flags = normalize(config.get("data_injection"))
+    if any(flags[flag] for flag in flags if flag != "variables_only") or re.search(
+        r"\{[{%][^{}]*\b(?:row|span|trace|session|call)\b",
+        str(config.get("rule_prompt") or ""),
+    ):
+        return []
+    return list(config.get("required_keys") or [])
+
+
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def run_eval_func_task(
     mappings,
@@ -1615,6 +1651,7 @@ def run_eval_func_task(
             input_data_types=input_data_types,
             usage_step=_eval_func_task_step(log_id, template_id, model),
             playground_call_id=playground_call_id,
+            mapped_keys=_keys_of_an_accepted_run(getattr(template, "config", None)),
         )
 
         logger.info(f"Evaluation for feedback completed for {log_id}")

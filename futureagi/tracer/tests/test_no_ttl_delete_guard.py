@@ -300,6 +300,17 @@ MUTATION_ALLOWLIST = {
         {_DROP_TABLE: 1},
         "ClickHouse scratch: drops the span-sampling context temporary table on exit",
     ),
+    # Test tooling: the agent benchmark seeds workspaces in a test database of its own
+    # and puts them back after every task. Nothing here runs in the product. Pending
+    # owner review.
+    "futureagi/ee/agent_bench/chat/changes.py": (
+        {_DELETE_FROM: 4, _TRUNCATE: 1},
+        "TEST TOOLING: undoes the changes of a benchmark task in its test database",
+    ),
+    "futureagi/ee/agent_bench/chat/store.py": (
+        {_ALTER_DELETE: 1, _TRUNCATE: 1},
+        "TEST TOOLING: removes the benchmark's rows from its test ClickHouse",
+    ),
 }
 
 # EE sources (the separate future-agi/ee repository, checked out at

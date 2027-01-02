@@ -158,6 +158,13 @@ while the API is only port-forwarded. */ -}}
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
       "ADMIN_ENABLED" (toString $v.config.adminEnabled)
       "ADMIN_REQUIRE_2FA" (toString $v.config.adminRequire2fa)
+      "AGENT_ENGINE_CHAT" (toString $v.config.agentEngineChat)
+      "AGENT_ENGINE_EVAL" (toString $v.config.agentEngineEval)
+      "AGENT_ENGINE_ORGS" (toString $v.config.agentEngineOrgs)
+      "AGENT_ENGINE_SECOND_LOOK" (toString $v.config.agentEngineSecondLook)
+      "OMEGA_ENGINE_NODE" (toString $v.config.omegaEngineNode)
+      "OMEGA_ENGINE_BUNDLE" (toString $v.config.omegaEngineBundle)
+      "OMEGA_ENGINE_MEMORY" (toString $v.config.omegaEngineMemory)
       "ALLOWED_HOSTS" $allowedHosts
       "BASE_URL" ($apiUrl | default "http://localhost:8000")
       "FRONTEND_URL" ($appUrl | default "http://localhost:3000")

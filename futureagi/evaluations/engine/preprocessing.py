@@ -22,6 +22,7 @@ from agentic_eval.core.embeddings.serving_client import (
     require_serving,
     serving_base_url,
 )
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
 
@@ -93,28 +94,49 @@ def _fetch_url_bytes(url):
         return None
 
 
-def _resolve_image_input(value):
-    """Bare-base64 form for sandbox eval bodies that do ``base64.b64decode(text)``.
-
-    Pass-through for None, existing file paths, and strings the sandbox can
-    already handle (already-base64, data URIs). For ``http(s)://`` URLs,
-    fetch via :func:`_fetch_url_bytes` and return as plain base64.
-
-    Any fetch failure returns the original value untouched so the eval
-    body produces its own "Cannot load image" rather than silently swallowing.
-    """
-    if value is None or value == "" or not isinstance(value, str):
+def _resolve_image_input(value, *, organization_id=None):
+    """Give the image sandbox bare base64. Failed reads never become file paths."""
+    if not isinstance(value, str):
         return value
     stripped = value.strip()
-    if not stripped or stripped.startswith("data:"):
-        return stripped if stripped.startswith("data:") else value
-    if not stripped.startswith(("http://", "https://")):
+    if stripped.lower().startswith("data:"):
+        header, _, payload = stripped.partition(",")
+        mime = header[5:].split(";", 1)[0].lower()
+        if (
+            not (mime.startswith("image/") and header.lower().endswith(";base64"))
+            or mime in _REJECTED_CONTENT_TYPES
+        ):
+            return value
+        # Keep failures nonempty so playground validation doesn't turn an
+        # unreadable image into a missing field before the body can report it.
+        payload = "".join(payload.split())
+        try:
+            base64.b64decode(payload, validate=True)
+        except ValueError:
+            return value
+        return payload or value
+    if not stripped.lower().startswith(("http://", "https://")):
         return value
-    fetched = _fetch_url_bytes(stripped)
-    if fetched is None:
-        return value
-    data, _ = fetched
-    return base64.b64encode(data).decode("ascii")
+
+    from agentic_eval.core.utils.functions import read_media_url
+    from tfc.utils.storage import names_own_storage
+
+    if names_own_storage(stripped):
+        try:
+            data, mime = read_media_url(
+                stripped, organization_id, headers={"User-Agent": _BROWSER_UA}
+            )
+        except Exception as exc:  # noqa: BLE001 - storage clients vary; never retry a refused read over HTTP
+            logger.warning("image_storage_read_failed", error_type=type(exc).__name__)
+            return value
+        if mime.split(";", 1)[0].strip().lower() in _REJECTED_CONTENT_TYPES:
+            return value
+    else:
+        fetched = _fetch_url_bytes(stripped)
+        if fetched is None:
+            return value
+        data, _ = fetched
+    return base64.b64encode(data).decode("ascii") if data else value
 
 
 def _resolve_image_input_as_data_uri(value):
@@ -249,18 +271,30 @@ def register_preprocessor(eval_name):
     return decorator
 
 
-def preprocess_inputs(eval_name, inputs):
+def preprocess_inputs(eval_name, inputs, *, organization_id=None, evaluator=None):
     """
     Run preprocessing for a specific eval if a preprocessor is registered.
     Returns the inputs dict with any additional computed fields.
     """
     preprocessor = PREPROCESSORS.get(eval_name)
+    if not preprocessor and evaluator is not None:
+        from evaluations.engine.instance import copied_builtin_name
+
+        preprocessor = PREPROCESSORS.get(copied_builtin_name(evaluator))
     if not preprocessor:
         return inputs
 
     try:
+        # Never authorize a storage read with an id from mapped eval inputs.
+        if preprocessor in (
+            _preprocess_image_properties,
+            _preprocess_image_pair,
+            _preprocess_dead_air_detection,
+            _preprocess_audio_signal_metrics,
+        ):
+            return preprocessor(inputs, organization_id=organization_id)
         return preprocessor(inputs)
-    except ServingUnavailableError:
+    except (ServingUnavailableError, CodeEvalSetupError):
         # Fail the eval with the reason, not a score computed without data.
         raise
     except Exception as e:
@@ -495,33 +529,71 @@ def _preprocess_fid(inputs):
 
 
 @register_preprocessor("image_properties")
-def _preprocess_image_properties(inputs):
-    """Resolve URL input to base64 for the image_properties eval."""
-    inputs["text"] = _resolve_image_input(inputs.get("text"))
+def _preprocess_image_properties(inputs, *, organization_id=None):
+    inputs["text"] = _resolve_image_input(
+        inputs.get("text"), organization_id=organization_id
+    )
     return inputs
 
 
 @register_preprocessor("psnr")
-def _preprocess_psnr(inputs):
-    """Resolve URL inputs to base64 for PSNR (output, expected)."""
-    inputs["output"] = _resolve_image_input(inputs.get("output"))
-    inputs["expected"] = _resolve_image_input(inputs.get("expected"))
-    return inputs
-
-
 @register_preprocessor("ssim")
-def _preprocess_ssim(inputs):
-    """Resolve URL inputs to base64 for SSIM (output, expected)."""
-    inputs["output"] = _resolve_image_input(inputs.get("output"))
-    inputs["expected"] = _resolve_image_input(inputs.get("expected"))
+def _preprocess_image_pair(inputs, *, organization_id=None):
+    for key in ("output", "expected"):
+        inputs[key] = _resolve_image_input(
+            inputs.get(key), organization_id=organization_id
+        )
     return inputs
+
+
+def _audio_for_analysis(inputs, error_key, organization_id):
+    """Load unpadded audio, checking the optional dependency before fetching it."""
+    from tfc.utils.lazy_extras import load_extra
+
+    audio_value = inputs.get("input_audio")
+    if audio_value is None or audio_value == "":
+        inputs[error_key] = "Missing input_audio"
+        return None
+
+    try:
+        from tfc.utils.storage import (
+            UPLOAD_BUCKET_NAME,
+            OwnStorageAudioRefused,
+            _ownerless_upload_key,
+            audio_bytes_from_url_or_base64,
+            is_unowned_recording_key,
+            names_own_storage,
+        )
+        from tfc.utils.storage_client import extract_object_key
+
+        librosa = load_extra("librosa", "audio")
+        loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+        url = audio_value.get("url") if isinstance(audio_value, dict) else audio_value
+        if isinstance(url, str) and names_own_storage(url.strip()):
+            key = extract_object_key(url.strip(), UPLOAD_BUCKET_NAME) or ""
+            # The loader treats an absent reader as unrestricted. Only legacy
+            # uploads and provider recordings with no owner may use that mode.
+            if not _ownerless_upload_key(key) and not is_unowned_recording_key(key):
+                if organization_id is None:
+                    raise OwnStorageAudioRefused("Audio requires an organization")
+                loader_kwargs["organization_id"] = organization_id
+        return librosa, audio_bytes_from_url_or_base64(audio_value, **loader_kwargs)
+    except ImportError as exc:
+        raise CodeEvalSetupError(
+            "This installation lacks the audio extra. Install it to run audio analysis."
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - storage and decoder boundary; redact the URL and fail the eval
+        reason = redact_media_error(exc, raw_url=audio_value)
+        logger.warning("audio_preprocess_load_failed", error=reason)
+        inputs[error_key] = f"Could not load audio: {reason}"
+        return None
 
 
 @register_preprocessor("dead_air_detection")
-def _preprocess_dead_air_detection(inputs):
+def _preprocess_dead_air_detection(inputs, *, organization_id=None):
     """Compute silence statistics on the backend so the sandbox stays audio-free.
 
-    librosa lives in the API image but is not in the sandbox allowlist, and
+    librosa is optional on the backend and not in the sandbox allowlist, and
     the sandbox has no network access — so we resolve the audio URL here,
     decode with librosa, and pass the derived numbers to the sandbox as
     ``_dead_air_*`` kwargs.
@@ -530,43 +602,12 @@ def _preprocess_dead_air_detection(inputs):
     pad short clips with synthetic silence to meet the STT min-duration, which
     would inflate the dead-air metric we're trying to measure.
     """
-    audio_value = inputs.get("input_audio")
-    if audio_value is None or audio_value == "":
-        inputs["_dead_air_error"] = "Missing input_audio"
-        return inputs
+    import io
 
-    try:
-        from tfc.utils.storage import audio_bytes_from_url_or_base64
-    except ImportError as e:
-        logger.warning("dead_air_preprocess_import_failed", error=str(e))
-        inputs["_dead_air_error"] = f"Audio loader unavailable: {e}"
+    recording = _audio_for_analysis(inputs, "_dead_air_error", organization_id)
+    if recording is None:
         return inputs
-
-    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
-    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
-    if org_id is not None:
-        loader_kwargs["organization_id"] = str(org_id)
-    try:
-        audio_bytes = audio_bytes_from_url_or_base64(
-            audio_value,
-            **loader_kwargs,
-        )
-    except Exception as e:
-        logger.warning(
-            "dead_air_preprocess_load_failed",
-            error=redact_media_error(e, raw_url=audio_value),
-        )
-        inputs["_dead_air_error"] = f"Could not load audio: {e}"
-        return inputs
-
-    try:
-        import io
-
-        import librosa
-    except ImportError as e:
-        logger.warning("dead_air_preprocess_librosa_missing", error=str(e))
-        inputs["_dead_air_error"] = f"Audio analysis unavailable: {e}"
-        return inputs
+    librosa, audio_bytes = recording
 
     try:
         silence_threshold = float(inputs.get("silence_threshold", 0.01))
@@ -636,37 +677,11 @@ def _preprocess_dead_air_detection(inputs):
 
 
 @register_preprocessor("audio_signal_metrics")
-def _preprocess_audio_signal_metrics(inputs):
-    audio_value = inputs.get("input_audio")
-    if audio_value is None or audio_value == "":
-        inputs["_audio_metrics_error"] = "Missing input_audio"
+def _preprocess_audio_signal_metrics(inputs, *, organization_id=None):
+    recording = _audio_for_analysis(inputs, "_audio_metrics_error", organization_id)
+    if recording is None:
         return inputs
-
-    try:
-        from tfc.utils.storage import audio_bytes_from_url_or_base64
-    except ImportError as exc:
-        logger.warning(
-            "audio_metrics_preprocess_import_failed", error=str(exc), exc_info=True
-        )
-        inputs["_audio_metrics_error"] = f"Audio loader unavailable: {exc}"
-        return inputs
-
-    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
-    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
-    if org_id is not None:
-        loader_kwargs["organization_id"] = str(org_id)
-    try:
-        audio_bytes = audio_bytes_from_url_or_base64(
-            audio_value,
-            **loader_kwargs,
-        )
-    except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
-        logger.warning(
-            "audio_metrics_preprocess_load_failed",
-            error=redact_media_error(exc, raw_url=audio_value),
-        )
-        inputs["_audio_metrics_error"] = f"Could not load audio: {exc}"
-        return inputs
+    _, audio_bytes = recording
 
     try:
         from evaluations.engine.audio_metrics import analyze_audio

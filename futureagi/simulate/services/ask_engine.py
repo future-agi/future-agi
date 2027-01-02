@@ -55,6 +55,7 @@ from evaluations.engine.refusals import input_too_large_refusal
 from model_hub.views.utils.evals import build_eval_instance, run_eval_func
 from simulate.ee_boundary import (
     agent_criteria_read_context,
+    agent_judge_is_v2,
     agent_message_too_large,
     decision_input_too_large,
     is_usage_limit,
@@ -2551,7 +2552,14 @@ def _grade(row) -> dict[str, Any]:
             "ask started, so it wasn't graded.",
             "evidence": evidence,
         }
-    if _too_large(question["model"] or "", effective, values, question["criteria"]):
+    if _too_large(
+        question["model"] or "",
+        effective,
+        values,
+        question["criteria"],
+        row.organization_id,
+        (question.get("runtime_config") or {}).get("run_config"),
+    ):
         return {"state": RESULT.UNMEASURED, "cause": "too_large", "evidence": evidence}
     organization = row.ask.organization
     # The row's id travels into the evaluator's log row, so a row closed as a dead
@@ -2817,14 +2825,30 @@ def _confidence(metadata: Any) -> float | None:
     return None
 
 
-def _too_large(model: str, template, values: Mapping[str, str], criteria: str) -> bool:
+def _too_large(
+    model: str,
+    template,
+    values: Mapping[str, str],
+    criteria: str,
+    organization_id: Any = None,
+    run_config: Mapping[str, Any] | None = None,
+) -> bool:
     """Whether the request the evaluator would build is over its limits. Built with
     that evaluator's own functions and limits, so nothing here copies a number; over
     the limit, it is never sent."""
-    if (template.config or {}).get("eval_type_id") == AGENT_EVALUATOR:
+    config = template.config or {}
+    if config.get("eval_type_id") == AGENT_EVALUATOR:
         # The template's own format, as the shared entry hands it to the evaluator.
+        template_format = config.get("template_format", "mustache")
+        if not agent_judge_is_v2(organization_id):
+            return agent_message_too_large(criteria, values, template_format)
         return agent_message_too_large(
-            criteria, values, (template.config or {}).get("template_format", "mustache")
+            criteria,
+            values,
+            template_format,
+            organization_id=organization_id,
+            model=model or config.get("model"),
+            agent_mode=(run_config or {}).get("agent_mode") or config.get("agent_mode"),
         )
     return decision_input_too_large(model, template, values)
 

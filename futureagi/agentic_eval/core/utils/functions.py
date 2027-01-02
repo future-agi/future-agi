@@ -13,13 +13,15 @@ from typing import Any
 from urllib.parse import urlparse
 
 import filetype
+import requests
 import structlog
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
-from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -94,8 +96,139 @@ def _sniff_url(url: str) -> tuple[int, bytes, str]:
     return response.status_code, content, content_type
 
 
-def classify_sniffed_media(content: bytes, header_type: str) -> str | None:
-    """Media type of a fetched URL from its leading bytes, else its Content-Type.
+# What a link leads to that is read and not looked at or listened to.
+_PAGE_TYPES = frozenset(
+    {
+        "application/json",
+        "application/ld+json",
+        "application/rss+xml",
+        "application/xhtml+xml",
+        "application/xml",
+    }
+)
+
+
+# A text that somebody keeps as a file, by the end of its address.
+_TEXT_FILE_ENDS = (".txt", ".csv", ".json", ".xml", ".md")
+
+
+class UnreadLink(str):
+    """The type of a link, or of a list with links, to what a judge is not given. For
+    everybody who asks what the value is, it is the "text" or "file" it reads.
+
+    ``is_file``: a film, a picture or a document is behind it, and not just a page.
+    """
+
+    is_file: bool
+
+    def __new__(cls, media_type: str, is_file: bool = False) -> "UnreadLink":
+        value = super().__new__(cls, media_type)
+        value.is_file = is_file
+        return value
+
+    def __reduce__(self) -> tuple[type["UnreadLink"], tuple[str, bool]]:
+        return type(self), (str(self), self.is_file)
+
+
+# The link itself is the value: an agent's source, a search result.
+_PAGE = UnreadLink("text", is_file=False)
+# Video is not an eval modality; the URL is kept as text.
+_FILM = UnreadLink("text", is_file=True)
+_DOCUMENT = UnreadLink("file", is_file=True)
+# Nobody knows what was behind it.
+_DEAD_LINK = UnreadLink("file", is_file=False)
+# A file whose host has no address: no judge gives a verdict on it.
+_LOST_FILE = UnreadLink("file", is_file=True)
+# A link whose host gave no answer. That can be over in a minute, so it ends no run.
+_NO_ANSWER = UnreadLink("text", is_file=True)
+
+
+def type_of_dead_link(value: str) -> UnreadLink:
+    """What a value is that begins with a link nobody could open. A verdict on the
+    address of a recording is no verdict on it. With other words behind the link it is
+    a text, but it can also be the name of a file without an end: the judge is told."""
+    from agentic_eval.core.utils.linked_files import is_link_to_a_file
+
+    return _DEAD_LINK if is_link_to_a_file(value) else _PAGE
+
+
+def type_of_unanswered_link(value: str, *, no_such_host: bool) -> UnreadLink:
+    """What a value is that begins with a link whose host did not answer: a timeout, a
+    refused connection, a name that nobody knows. Every judge is told so. A link that
+    names a file and whose host cannot be found ends the run."""
+    from agentic_eval.core.utils.linked_files import (
+        in_our_storage,
+        is_link_to_a_file,
+        names_a_file,
+    )
+
+    if not is_link_to_a_file(value):
+        return _PAGE
+    if no_such_host and (
+        in_our_storage(value) or any(map(names_a_file, (value, *value.split())))
+    ):
+        return _LOST_FILE
+    return _NO_ANSWER
+
+
+def ends_the_run(value: Any, media_type: Any) -> bool:
+    """Whether no judge may give a verdict on ``value``: a link to a file that cannot be
+    got. Where its host cannot be found, also in quotes and as a list of such links."""
+    if str(media_type).lower() != "file":
+        return False
+    return media_type is _LOST_FILE or (
+        isinstance(value, str) and value.startswith(("http://", "https://"))
+    )
+
+
+def _type_of_list(items: list, types: list, media_type: str) -> str:
+    """``media_type`` of a list that is not sent as media, marked when it holds links."""
+    unread = [
+        kind
+        for item, kind in zip(items, types, strict=True)
+        if isinstance(item, str)
+        and item.strip().lower().startswith(("http://", "https://"))
+        and (isinstance(kind, UnreadLink) or kind != "text")
+    ]
+    if not unread:
+        return media_type
+    # A type that is no mark is the picture or recording that the link leads to.
+    return UnreadLink(
+        media_type,
+        is_file=any(getattr(kind, "is_file", kind is not None) for kind in unread),
+    )
+
+
+def tells_of_unread_link(value: Any, media_type: Any) -> bool:
+    """Whether a judge must hear that it has only the address of what ``value`` leads
+    to. ``media_type`` is what ``detect_input_type`` says of it.
+
+    A single link to a page used to be refused. A list of such links never was, nor a
+    link with a blank in front or in quotes: those are judged as the text they are, and
+    only a file is worth a word.
+    """
+    return isinstance(media_type, UnreadLink) and (
+        media_type.is_file
+        or (isinstance(value, str) and value.startswith(("http://", "https://")))
+    )
+
+
+def _is_text_document(url: str, header_type: str) -> bool:
+    """Whether the text behind ``url`` is a document that somebody uploaded or named,
+    and not a page. A verdict on the address of a contract is no verdict on it. A
+    README.md that a site shows as a page is a page."""
+    from agentic_eval.core.utils.linked_files import in_our_storage
+
+    path = url.strip().split("?")[0].split("#")[0].lower()
+    return (path.endswith(_TEXT_FILE_ENDS) and "html" not in header_type) or (
+        in_our_storage(url.strip())
+    )
+
+
+def classify_sniffed_media(
+    content: bytes, header_type: str, url: str = ""
+) -> str | None:
+    """Media type of a fetched ``url`` from its leading bytes, else its Content-Type.
 
     ``header_type`` is the lower-cased Content-Type ("" when absent). Shared by
     ``detect_input_type`` and callers that sniff a URL they then keep.
@@ -109,10 +242,9 @@ def classify_sniffed_media(content: bytes, header_type: str) -> str | None:
         elif kind.mime.startswith("application/pdf"):
             return "pdf"
         elif kind.mime.startswith("video/"):
-            # Video is not an eval modality; retain the URL as text.
-            return "text"
+            return _FILM
         else:
-            return "file"
+            return _DOCUMENT
     elif header_type:
         if header_type.startswith("audio/"):
             return "audio"
@@ -121,9 +253,13 @@ def classify_sniffed_media(content: bytes, header_type: str) -> str | None:
         elif header_type.startswith("application/pdf"):
             return "pdf"
         elif header_type.startswith("video/"):
-            return "text"
+            return _FILM
+        elif header_type.split(";")[0].strip() in _PAGE_TYPES or (
+            header_type.startswith("text/")
+        ):
+            return _DOCUMENT if _is_text_document(url, header_type) else _PAGE
         else:
-            return "file"
+            return _DOCUMENT
     logger.info(" ----- KIND IS NONE ----- ")
     return None
 
@@ -705,7 +841,7 @@ def is_uuid(v) -> bool:
         return False
 
 
-def detect_input_type(input_item: Any) -> dict:
+def detect_input_type(input_item: Any, *, tells_judge: bool = False) -> dict:
     """
     Detect the type of input (text, image, audio, file) based on content.
 
@@ -715,6 +851,10 @@ def detect_input_type(input_item: Any) -> dict:
     Args:
         input_item: The input to analyze. Can be a single value, dict, or list.
                    For lists, detects if all items are of the same media type (e.g., all images).
+        tells_judge: The caller tells its judge of each link that could not be read
+                   (``tells_of_unread_link``) and asks ``ends_the_run``. For every
+                   other caller a link whose host does not answer is a text, and one
+                   whose host name cannot be resolved is a blocked link.
 
     Returns:
         dict: A dictionary with the same structure as input (if input is dict)
@@ -740,13 +880,22 @@ def detect_input_type(input_item: Any) -> dict:
                 try:
                     status_code, content, header_type = _sniff_url(item)
                 except SsrfBlocked as exc:
+                    if tells_judge and isinstance(exc, HostNotResolved):
+                        return type_of_unanswered_link(item, no_such_host=True)
                     logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
                     raise MediaNotAccessibleError(
                         "Media URL is not accessible (blocked by SSRF policy)"
                     ) from exc
+                except (requests.RequestException, ValueError, OSError) as exc:
+                    logger.warning(
+                        "detect_input_type_no_answer", error_type=type(exc).__name__
+                    )
+                    if not tells_judge:
+                        return "text"
+                    return type_of_unanswered_link(item, no_such_host=False)
                 if status_code not in _URL_SNIFF_OK_STATUSES:
-                    return "file"
-                return classify_sniffed_media(content, header_type)
+                    return type_of_dead_link(item)
+                return classify_sniffed_media(content, header_type, item)
                 # Handle string representation of dictionary
 
             if (
@@ -957,10 +1106,12 @@ def detect_input_type(input_item: Any) -> dict:
             for key, value in input_item.items():
                 # If the value is a nested dictionary, recursively process it
                 if isinstance(value, dict):
-                    result[key] = detect_input_type(value)
+                    result[key] = detect_input_type(value, tells_judge=tells_judge)
                 elif isinstance(value, list):
                     # Handle list values (e.g., multiple images in a column)
-                    result[key] = detect_input_type(value).get("type", "text")
+                    result[key] = detect_input_type(value, tells_judge=tells_judge).get(
+                        "type", "text"
+                    )
                 else:
                     result[key] = detect_single_item(value)
             return result
@@ -976,16 +1127,21 @@ def detect_input_type(input_item: Any) -> dict:
             # If all items are images, return 'images' (plural) to indicate multi-image
             if all(t == "image" for t in detected_types):
                 return {"type": "images"}
+            if all(t is _LOST_FILE for t in detected_types):
+                return {"type": _LOST_FILE}
             # If all items are the same type, return that type
             if len(set(detected_types)) == 1:
-                return {"type": detected_types[0]}
+                kind = detected_types[0]
+                if kind in ("text", "file"):
+                    kind = _type_of_list(input_item, detected_types, str(kind))
+                return {"type": kind}
             # Mixed types - default to text (caller should handle explicitly)
             logger.warning(
                 "detect_input_type_mixed_list",
                 detected_types=detected_types,
                 message="List contains mixed types, defaulting to text",
             )
-            return {"type": "text"}
+            return {"type": _type_of_list(input_item, detected_types, "text")}
         # Handle JSON array string (e.g., '["url1", "url2"]')
         elif isinstance(input_item, str):
             # Try to parse as JSON array
@@ -993,7 +1149,7 @@ def detect_input_type(input_item: Any) -> dict:
                 parsed = json.loads(input_item)
                 if isinstance(parsed, list) and len(parsed) > 0:
                     # Recursively detect type of the parsed list
-                    return detect_input_type(parsed)
+                    return detect_input_type(parsed, tells_judge=tells_judge)
             except (json.JSONDecodeError, TypeError):
                 pass
             # Not a JSON array, detect as single item

@@ -108,3 +108,38 @@ describe("EvalsTabView — the View span column", () => {
     expect(screen.getAllByText(/^pass ≥/)).toHaveLength(2);
   });
 });
+
+
+it("counts only verdicts and sends Falcon only finished failures", () => {
+  const onFix = vi.fn();
+  const pass = { id: "pass", eval_name: "Correct", passed: true, score: 40 };
+  const fail = { id: "fail", eval_name: "Tone", passed: false, score: 70 };
+  const running = { id: "running", eval_name: "Safety", status: "running", score: 0 };
+  const queued = { id: "pending", eval_name: "Style", status: "pending" };
+  render(
+    <EvalsTabView
+      evals={[pass, running, queued, fail]}
+      showFixWithFalcon
+      onFixWithFalcon={onFix}
+    />,
+  );
+  expect(screen.getByText("1/2 passed")).toBeInTheDocument();
+  expect(screen.getByText("2 in progress")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Fix with AI"));
+  expect(onFix).toHaveBeenCalledWith({
+    level: "span",
+    allEvals: [pass, fail],
+    failingEvals: [fail],
+  });
+});
+
+it("does not offer a fix or a pass rate while the only judge is running", () => {
+  render(
+    <EvalsTabView
+      evals={[{ id: "running", eval_name: "Safety", status: "running" }]}
+      showFixWithFalcon
+    />,
+  );
+  expect(screen.queryByText(/passed/)).toBeNull();
+  expect(screen.queryByText("Fix with AI")).toBeNull();
+});

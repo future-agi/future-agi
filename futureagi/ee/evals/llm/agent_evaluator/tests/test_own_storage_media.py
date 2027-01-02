@@ -275,7 +275,7 @@ def _judge_blocks(inputs):
     """The media the judge is sent for ``inputs``, found and read as in a run."""
     kept = {}
     urls, url_types, url_to_key = AgentEvaluator.detect_eval_media(
-        inputs, raise_on_unfetchable=True, kept_media=kept
+        inputs, raise_on_unfetchable=True, kept_media=kept, organization_id=ORG
     )
     return _build_openai_media_blocks(
         urls, url_types, url_to_key, kept_media=kept, organization_id=ORG
@@ -309,6 +309,43 @@ def test_the_judge_gets_generated_media_on_the_self_hosted_stack(storage, monkey
 
     assert blocks == [SPEECH_BLOCK, PNG_BLOCK]
     storage.open_pool.assert_not_called()
+
+
+# An image column of a dataset holds a link to an object without an ending.
+CELL = f"http://localhost:9005/{BUCKET}/images/{DATASET}/{CALL}"
+
+
+@pytest.mark.parametrize(
+    ("value", "pictures"),
+    [(CELL, 1), ([CELL, f"{CELL}2"], 2), (json.dumps([CELL, f"{CELL}2"]), 2)],
+    ids=["one", "list", "stored list"],
+)
+def test_the_judge_gets_an_image_column_of_the_self_hosted_stack(
+    storage, monkeypatch, value, pictures
+):
+    """Its link is refused by the URL guard, so nothing knew that it is a picture: the
+    judge was sent the link alone, and gave a verdict."""
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "minio")
+    storage.client.get_object.return_value.read.side_effect = [PNG, b""] * 9
+
+    assert _judge_blocks({"picture": value}) == [PNG_BLOCK] * pictures
+    storage.open_pool.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [CELL, [CELL]], ids=["one", "list"])
+def test_no_verdict_on_an_image_column_that_cannot_be_read(storage, monkeypatch, value):
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "minio")
+    storage.client.get_object.side_effect = OSError("the store is down")
+
+    with pytest.raises(MediaNotAccessibleError, match="for 'picture'"):
+        _judge_blocks({"picture": value})
+
+
+def test_the_recording_of_another_organization_is_refused_by_name(storage):
+    with pytest.raises(MediaNotAccessibleError, match="for 'call'"):
+        _judge_blocks({"call": OTHER_RECORDING.removesuffix(".mp3")})
+
+    storage.client.get_object.assert_not_called()
 
 
 # A list cell reaches the evaluator as a list or as its stored JSON text.

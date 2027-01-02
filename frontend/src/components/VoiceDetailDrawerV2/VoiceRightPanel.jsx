@@ -495,9 +495,7 @@ const VoiceRightPanel = ({
                   return;
                 }
                 const total = (allEvals || []).length;
-                const passCount = (allEvals || []).filter(
-                  (e) => e.score != null && e.score >= 50,
-                ).length;
+                const passCount = total - (failingEvals || []).length;
                 openFixWithFalcon({
                   level: "voice",
                   context: {

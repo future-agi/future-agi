@@ -3,6 +3,7 @@ import concurrent.futures
 import hashlib
 import inspect
 import json
+import re
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -27,7 +28,7 @@ from ee.falcon_ai.credentials import (
     FalconCredentialError,
     decrypt_falcon_token,
 )
-from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
+from ee.falcon_ai.models import CONNECTOR_CHANGED, TOOL_WARNING_PREFIX, ConnectorChanged
 from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
@@ -50,6 +51,19 @@ def _endpoint_for_log(url: str) -> str:
     return parsed._replace(
         netloc=parsed.netloc.rpartition("@")[2], params="", query="", fragment=""
     ).geturl()
+
+
+def _fallback_error(outside_the_protocol, last_error):
+    """Prefer the final endpoint's actionable failure over an earlier web page."""
+    if isinstance(last_error, httpx.TimeoutException) or (
+        isinstance(last_error, httpx.HTTPStatusError)
+        and (
+            last_error.response.status_code in (401, 403)
+            or last_error.response.status_code >= 500
+        )
+    ):
+        return last_error
+    return outside_the_protocol or last_error
 
 
 def _safe_endpoint_error(exc: Exception) -> Exception:
@@ -112,12 +126,31 @@ def _safe_telemetry_context(context, default=None):
             )
 
 
-def _mcp_request_error_message(error: BaseException) -> str:
+def _mcp_request_error_message(error: BaseException, connector) -> str:
     """User-facing error message for a failed MCP discovery/test call."""
     if isinstance(error, (SsrfBlocked, ConnectorAddressRefused)):
         return outbound.URL_NOT_ALLOWED
-    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
+    if isinstance(
+        error,
+        (outbound.ResponseTooLarge, outbound.ResponseEncoded, httpx.TimeoutException),
+    ):
         return outbound.failure_message(error)
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        if status == 401:
+            if getattr(connector, "auth_type", None) == "api_key":
+                return (
+                    "The connector rejected the API key. Check the key and try again."
+                )
+            if getattr(connector, "auth_type", None) == "bearer":
+                return "The connector rejected the API key or bearer token. Check it and try again."
+            return "Sign in to use this connector."
+        if status == 403:
+            return (
+                "The connector denied access. Check your credentials and permissions."
+            )
+        if 500 <= status < 600:
+            return f"The connector server returned an error (HTTP {status}). Try again later."
     return "MCP request failed"
 
 
@@ -234,6 +267,10 @@ NOT_A_CONNECTOR = (
 
 class NotAConnectorAnswer(ValueError):
     """A server answered, but not with an answer of the connector protocol."""
+
+
+class WebPageAnswer(NotAConnectorAnswer):
+    """An HTML page can temporarily replace a working connector."""
 
 
 def _connector_answer(data, request_id):
@@ -427,7 +464,15 @@ class MCPConnectorProxy:
         if "text/event-stream" in content_type:
             text = body.decode("utf-8", errors="replace")
             return self._parse_sse_lines(text.splitlines(), request_id)
-        return json.loads(body.decode("utf-8"))
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            media_type = content_type.partition(";")[0].strip().lower()
+            if media_type in {"text/html", "application/xhtml+xml"} or body.lstrip()[
+                :14
+            ].lower().startswith((b"<!doctype html", b"<html")):
+                raise WebPageAnswer("the server returned a web page") from None
+            raise
 
     def _parse_response(self, response, request_id=None):
         """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC."""
@@ -736,9 +781,8 @@ class MCPConnectorProxy:
         Uses cached sessions when available to skip re-initialization.
         Returns (url, data) tuple on success. After a fresh request the success
         line is logged only for an answer whose result carries the ``needs``
-        list. When no candidate succeeds, raises the failure of a candidate
-        that answered outside the connector protocol if one did, and the last
-        exception otherwise.
+        list. When no candidate succeeds, _fallback_error chooses the cause
+        to report or retry.
         """
         try:
             return self._post_with_fallback_attempt(
@@ -887,9 +931,7 @@ class MCPConnectorProxy:
             except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
             return connector.server_url, data
-        # A server that answered outside the connector protocol at one of the
-        # addresses is told as such when no address answered as a connector.
-        raise outside_the_protocol or last_error
+        raise _fallback_error(outside_the_protocol, last_error)
 
     @staticmethod
     def _legacy_sse_applies(connector, error):
@@ -1295,9 +1337,7 @@ class MCPConnectorProxy:
             finally:
                 cancelled.set()
             return connector.server_url, data
-        # A server that answered outside the connector protocol at one of the
-        # addresses is told as such when no address answered as a connector.
-        raise outside_the_protocol or last_error
+        raise _fallback_error(outside_the_protocol, last_error)
 
     MAX_TOOL_PAGES = 100
     MAX_PAGED_ITEMS = 1000
@@ -1340,14 +1380,42 @@ class MCPConnectorProxy:
         """
         return self._extract_list_page(data, "tools", cursors)
 
-    def _check_paged_items_count(self, items: list[Any], *, label: str) -> None:
-        if len(items) > self.MAX_PAGED_ITEMS:
+    def _append_page(self, items, page, label, skipped):
+        # Count everything advertised, even definitions we won't retain.
+        count = len(items) + len(page) + (len(skipped) if skipped is not None else 0)
+        if count > self.MAX_PAGED_ITEMS:
             raise ValueError(
                 f"MCP {label} list exceeds maximum item count "
-                f"({len(items)} > {self.MAX_PAGED_ITEMS})"
+                f"({count} > {self.MAX_PAGED_ITEMS})"
             )
+        if skipped is None:
+            items.extend(page)
+        else:
+            for tool in page:
+                if (
+                    len(json.dumps(tool, default=str).encode("utf-8"))
+                    > self._MAX_TOOL_SCHEMA_BYTES
+                ):
+                    # Show only a bounded identifier, never a remote description.
+                    name = tool.get("name") if isinstance(tool, dict) else None
+                    skipped.append(
+                        re.sub(r"[^a-zA-Z0-9_.-]", "_", name[:128])
+                        if isinstance(name, str) and name
+                        else "(unnamed)"
+                    )
+                else:
+                    items.append(tool)
+        self._validate_payload_items_size(items, label=label)
 
-    def _paged_list_sync(self, connector, headers, *, method: str, result_key: str):
+    def _paged_list_sync(
+        self,
+        connector,
+        headers,
+        *,
+        method: str,
+        result_key: str,
+        skipped: list[str] | None = None,
+    ):
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         cursors: set[str] = set()
@@ -1367,14 +1435,18 @@ class MCPConnectorProxy:
                 needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
-            items.extend(page)
-            self._check_paged_items_count(items, label=result_key)
-            self._validate_payload_items_size(items, label=result_key)
+            self._append_page(items, page, result_key, skipped)
             if cursor is None:
                 return items
 
     async def _paged_list_async(
-        self, connector, headers, *, method: str, result_key: str
+        self,
+        connector,
+        headers,
+        *,
+        method: str,
+        result_key: str,
+        skipped: list[str] | None = None,
     ):
         items: list[dict[str, Any]] = []
         cursor: str | None = None
@@ -1395,22 +1467,20 @@ class MCPConnectorProxy:
                 needs=result_key,
             )
             page, cursor = self._extract_list_page(data, result_key, cursors)
-            items.extend(page)
-            self._check_paged_items_count(items, label=result_key)
-            self._validate_payload_items_size(items, label=result_key)
+            self._append_page(items, page, result_key, skipped)
             if cursor is None:
                 return items
 
-    def _list_tools_sync(self, connector, headers):
+    def _list_tools_sync(self, connector, headers, skipped):
         """Every page of the server's tool catalog, following ``nextCursor``."""
         return self._paged_list_sync(
-            connector, headers, method="tools/list", result_key="tools"
+            connector, headers, method="tools/list", result_key="tools", skipped=skipped
         )
 
-    async def _list_tools(self, connector, headers):
+    async def _list_tools(self, connector, headers, skipped):
         """Async version of ``_list_tools_sync``."""
         return await self._paged_list_async(
-            connector, headers, method="tools/list", result_key="tools"
+            connector, headers, method="tools/list", result_key="tools", skipped=skipped
         )
 
     async def discover_tools(self, connector):
@@ -1424,16 +1494,13 @@ class MCPConnectorProxy:
         """
         try:
             headers = await self._async_build_headers(connector)
-            tools = await self._list_tools(connector, headers)
-
-            # Update connector with discovered tools
+            skipped: list[str] = []
+            tools = await self._list_tools(connector, headers, skipped)
             from channels.db import database_sync_to_async
 
-            saved = await database_sync_to_async(self._save_discovery)(connector, tools)
-            if saved is False:
-                return {"success": False, "error": CONNECTOR_CHANGED}
-
-            return {"success": True, "tools": tools, "count": len(tools)}
+            return await database_sync_to_async(self._finish_discovery)(
+                connector, tools, skipped
+            )
         except TokenRefreshTimeout:
             logger.warning("mcp_token_refresh_timeout", connector=connector.name)
             return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
@@ -1476,20 +1543,19 @@ class MCPConnectorProxy:
                 error_type=type(error).__name__,
                 error_class=type(error).__name__,
             )
-            msg = _mcp_request_error_message(error)
+            msg = _mcp_request_error_message(error, connector)
             from channels.db import database_sync_to_async
 
             await database_sync_to_async(self._save_error)(connector, msg)
             return {"success": False, "error": msg}
 
-    def discover_tools_sync(self, connector):
+    def discover_tools_sync(self, connector, *, keep_known_tools=False):
         """Synchronous version for REST API views."""
         try:
             headers = self._build_headers(connector)
-            tools = self._list_tools_sync(connector, headers)
-            if self._save_discovery(connector, tools) is False:
-                return {"success": False, "error": CONNECTOR_CHANGED}
-            return {"success": True, "tools": tools, "count": len(tools)}
+            skipped: list[str] = []
+            tools = self._list_tools_sync(connector, headers, skipped)
+            return self._finish_discovery(connector, tools, skipped)
         except ConnectorChanged:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
@@ -1521,8 +1587,20 @@ class MCPConnectorProxy:
                 error_type=type(error).__name__,
                 error_class=type(error).__name__,
             )
-            msg = _mcp_request_error_message(error)
-            self._save_error(connector, msg)
+            msg = _mcp_request_error_message(error, connector)
+            # A temporary discovery failure after OAuth renewal must not
+            # withdraw a previously verified catalog. Keep the error visible.
+            if keep_known_tools and (
+                isinstance(error, httpx.TransportError)
+                or (
+                    isinstance(error, httpx.HTTPStatusError)
+                    and error.response.status_code >= 500
+                )
+                or type(error) is ValueError
+            ):
+                save_connector(connector, {"last_error": msg[:500]}, discard_stale=True)
+            else:
+                self._save_error(connector, msg)
             return {"success": False, "error": msg}
 
     async def execute_tool(self, connector, tool_name, params, before_send=None):
@@ -1983,6 +2061,8 @@ class MCPConnectorProxy:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except OAuthReauthRequired as e:
             return {"success": False, "error": str(e)}
+        except WebPageAnswer:
+            return {"success": False, "error": NOT_A_CONNECTOR, "web_page": True}
         except NotAConnectorAnswer:
             return {"success": False, "error": NOT_A_CONNECTOR}
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
@@ -1991,7 +2071,10 @@ class MCPConnectorProxy:
                 connector_id=self._connector_log_id(connector),
                 error_type=type(error).__name__,
             )
-            return {"success": False, "error": _mcp_request_error_message(error)}
+            return {
+                "success": False,
+                "error": _mcp_request_error_message(error, connector),
+            }
 
     @staticmethod
     def _raise_on_rpc_error(data):
@@ -2162,7 +2245,7 @@ class MCPConnectorProxy:
             connector=connector.name,
             error="MCP request failed",
         )
-        return {"success": False, "error": _mcp_request_error_message(error)}
+        return {"success": False, "error": _mcp_request_error_message(error, connector)}
 
     async def list_resources(self, connector):
         """List available resources on an external MCP server."""
@@ -2450,7 +2533,24 @@ class MCPConnectorProxy:
             validated.append(tool)
         return validated
 
-    def _save_discovery(self, connector, tools):
+    def _finish_discovery(self, connector, tools, skipped):
+        warning = ""
+        if skipped:
+            warning = (
+                f"{TOOL_WARNING_PREFIX}{self._MAX_TOOL_SCHEMA_BYTES:,} bytes: "
+                + ", ".join(skipped[:3])
+                + (f" and {len(skipped) - 3} more" if len(skipped) > 3 else "")
+            )
+        if self._save_discovery(connector, tools, warning) is False:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        if warning and not tools:
+            return {"success": False, "error": warning}
+        result = {"success": True, "tools": tools, "count": len(tools)}
+        if warning:
+            result["discovery_warning"] = warning
+        return result
+
+    def _save_discovery(self, connector, tools, warning=""):
         """Save discovered tools to the connector model."""
         tools = self._validate_discovered_tools_catalog(tools)
         return save_connector(
@@ -2458,9 +2558,9 @@ class MCPConnectorProxy:
             {
                 "discovered_tools": tools,
                 "enabled_tool_names": [t.get("name", "") for t in tools],
-                "is_verified": True,
+                "is_verified": bool(tools) or not warning,
                 "last_discovery_at": timezone.now(),
-                "last_error": "",
+                "last_error": warning,
             },
         )
 

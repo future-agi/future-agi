@@ -248,6 +248,24 @@ def _validation_failure_logs(logs):
     ]
 
 
+def test_a_published_default_has_the_type_of_its_parameter():
+    """The generated clients do not compile otherwise: a text that is a list when it is
+    not sent."""
+    kinds = {"string": str, "integer": int, "boolean": bool, "array": list}
+
+    wrong = [
+        (path, parameter["name"], parameter["default"])
+        for path, methods in _swagger()["paths"].items()
+        for method in methods.values()
+        for parameter in (method.get("parameters", []) if type(method) is dict else [])
+        if parameter.get("default") is not None
+        and parameter.get("type") in kinds
+        and not isinstance(parameter["default"], kinds[parameter["type"]])
+    ]
+
+    assert wrong == []
+
+
 def _swagger():
     import json
 

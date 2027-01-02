@@ -3,9 +3,10 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import ForOrganizationAdmins
 
 
 class UpdateUserRoleInput(PydanticBaseModel):
@@ -167,7 +168,7 @@ def _apply_org_level(org, actor, target_user, org_level) -> dict:
 
 
 @register_tool
-class UpdateUserRoleTool(BaseTool):
+class UpdateUserRoleTool(ForOrganizationAdmins):
     name = "update_user_role"
     description = (
         "Changes a user's role at the organization or workspace level. "
@@ -175,26 +176,20 @@ class UpdateUserRoleTool(BaseTool):
     )
     category = "users"
     input_model = UpdateUserRoleInput
+    refused_to_others = (
+        "You do not have permission to update user roles. "
+        "Only Owner or Admin roles can change user roles."
+    )
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
-        from accounts.services.organization_access import is_organization_admin
-        from ai_tools.tools.users._membership import refuse_support_session
-
-        refused = refuse_support_session(context)
+        refused = self.refusal_to(context)
         if refused is not None:
             return refused
 
         org = context.organization
         actor = context.user
-
-        if not is_organization_admin(actor, org):
-            return ToolResult.error(
-                "You do not have permission to update user roles. "
-                "Only Owner or Admin roles can change user roles.",
-                error_code="PERMISSION_DENIED",
-            )
 
         try:
             with transaction.atomic():

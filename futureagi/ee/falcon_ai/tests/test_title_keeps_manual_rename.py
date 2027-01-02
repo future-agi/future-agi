@@ -82,3 +82,29 @@ def test_agent_without_pending_updates_keeps_a_renamed_title(
         assert title == GENERATED_TITLE
         assert _stored_title(conversation) == GENERATED_TITLE
         send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("answer", [ANSWER, ""])
+def test_the_request_for_a_title_ends_with_the_user(
+    answer, falcon_context, conversation
+):
+    """Claude and Gemini refuse a request that ends with the assistant's words, so no
+    chat got a title from them."""
+    conversation.title = DEFAULT_TITLE
+    _rename(conversation, DEFAULT_TITLE)
+    agent = AgentLoop(falcon_context, conversation)
+    asked = []
+
+    async def stream(messages, tools=None, max_retries=0):
+        asked.extend(messages)
+        yield {"choices": [{"delta": {"content": GENERATED_TITLE}}]}
+
+    agent.llm_client.stream_with_retry = stream
+    title = async_to_sync(agent._maybe_generate_title)("Hi", answer, AsyncMock())
+
+    assert title == GENERATED_TITLE
+    assert asked[-1]["role"] == "user"
+    # No provider takes an empty message.
+    assert all(message["content"] for message in asked)
+    if answer:
+        assert {"role": "assistant", "content": ANSWER} in asked

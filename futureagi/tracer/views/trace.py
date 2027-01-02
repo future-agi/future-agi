@@ -2921,12 +2921,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     query.get("test_execution_id") or query.get("call_execution_id")
                 ),
             )
+            # A search that was limited knows nothing of the other projects.
+            limits = ("project_id", "test_execution_id", "call_execution_id")
+            limited = any(query.get(limit) for limit in limits)
+            if for_agent(request) and not limited:
+                return self._gm.not_found(
+                    "Trace not found: no trace with this ID in this workspace. Asking "
+                    "again gives the same answer. search_traces gives the IDs; with the "
+                    "first characters only, filter it on trace_id, starts_with."
+                )
             return self._gm.not_found(
-                # The web text says "try again", which an agent would do.
-                "No trace with this ID in this workspace. search_traces gives the IDs; "
-                "with the first characters only, filter it on trace_id, starts_with."
-                if for_agent(request)
-                else f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
+                get_error_message(
+                    "TRACE_NOT_FOUND_HERE" if limited else "TRACE_NOT_FOUND"
+                )
             )
         except TraceDetailReadUnavailable as exc:
             recorded_result = _resolve_recorded_experiment_trace(request, trace_id)

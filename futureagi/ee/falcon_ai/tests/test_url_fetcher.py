@@ -10,7 +10,11 @@ import httpx
 import pytest
 import urllib3
 
-from ee.falcon_ai.url_fetcher import fetch_url_content, fetch_urls_from_message
+from ee.falcon_ai.url_fetcher import (
+    extract_urls,
+    fetch_url_content,
+    fetch_urls_from_message,
+)
 
 
 @pytest.fixture
@@ -364,3 +368,72 @@ def test_fetch_failure_log_omits_query_userinfo_and_raw_exception(monkeypatch):
     assert "tok654" not in serialized
     assert "pass-val" not in serialized
     assert "#frag" not in serialized
+
+
+@pytest.mark.parametrize(
+    ("message", "links"),
+    [
+        ("What is the headline here (https://a.example/page)?", ["/page"]),
+        ("Read [this page](https://a.example/page) please", ["/page"]),
+        ("[https://a.example/1](https://a.example/2).", ["/1", "/2"]),
+        ("Tell me the title in https://a.example/todos/1.", ["/todos/1"]),
+        ("Read https://a.example/todos/1, and say who wrote it", ["/todos/1"]),
+        ("https://a.example/1; https://a.example/2: both!", ["/1", "/2"]),
+        ("**https://a.example/page** and `https://a.example/b`", ["/page", "/b"]),
+        ("Is it https://a.example/page?", ["/page"]),
+        ("Wait for https://a.example/page...", ["/page"]),
+        ("{https://a.example/page}", ["/page"]),
+        ("「https://a.example/page」を読んで", ["/page"]),
+        ("https://a.example/page。", ["/page"]),
+        # Brackets, dots and signs that belong to the link stay.
+        ("https://a.example/wiki/Foo_(bar)", ["/wiki/Foo_(bar)"]),
+        ("(see https://a.example/wiki/Foo_(bar)).", ["/wiki/Foo_(bar)"]),
+        ("https://a.example/v1.2/a,b;c?x=[1]&y=2#top", ["/v1.2/a,b;c?x=[1]&y=2#top"]),
+        ("https://a.example/page/", ["/page/"]),
+        ("https://a.example/page https://a.example/page", ["/page"]),
+        # So do signs at its end that no emphasis opened.
+        ("https://a.example/a?sig=abcDEF_", ["/a?sig=abcDEF_"]),
+        ("Read https://a.example/id_ and my_notes", ["/id_"]),
+        ("What is https://a.example/~user~?", ["/~user~"]),
+        ("*One* https://a.example/all* two", ["/all*"]),
+        ("_https://a.example/page_ and ~~https://a.example/b~~", ["/page", "/b"]),
+        ("**Read https://a.example/page**.", ["/page"]),
+        # Pasted alone or in the brackets of Markdown, it is exactly this.
+        ("https://a.example/wiki/Yahoo!", ["/wiki/Yahoo!"]),
+        (" https://a.example/wiki/Washington,_D.C.\n", ["/wiki/Washington,_D.C."]),
+        ("See [DC](https://a.example/wiki/D.C.).", ["/wiki/D.C."]),
+        ("Is https://a.example/wiki/Yahoo! right", ["/wiki/Yahoo"]),
+    ],
+)
+def test_the_sentence_around_a_link_is_no_part_of_it(message, links):
+    assert extract_urls(message) == [f"https://a.example{link}" for link in links]
+
+
+def test_signs_without_a_link_are_none():
+    assert extract_urls("https://... (http://) [https://]") == []
+    assert extract_urls("Read http://[::1]:8000/x.") == ["http://[::1]:8000/x"]
+
+
+def test_many_links_in_one_word_take_no_time():
+    for word in ("https://)", "[https://a.example](https://a.example)", "https://a("):
+        assert len(extract_urls(word * 20_000)) <= 1
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "(https://a.example/page)",
+        "[this](https://a.example/page).",
+        "https://a.example/page,",
+    ],
+)
+def test_a_link_in_a_sentence_is_fetched(url_network, message):
+    assert "Fetched page text" in fetch_urls_from_message(message)
+
+
+@pytest.mark.parametrize(
+    "message", ["(http://127.0.0.1/page)", "http://10.0.0.5/page."]
+)
+def test_a_private_address_in_a_sentence_is_still_refused(url_network, message):
+    assert "could not be fetched" in fetch_urls_from_message(message)
+    assert url_network.requests == []

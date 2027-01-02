@@ -7,6 +7,7 @@ for the full rationale and rules matrix.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
@@ -21,6 +22,25 @@ class MissingEvalInputError(EvalConfigError):
     def __init__(self, message: str, *, fields: tuple[str, ...] | list[str] = ()):
         super().__init__(message)
         self.fields = tuple(fields)
+
+
+class NotGivenInput(str):
+    """An input that nobody sent or mapped.
+
+    Evaluators read it as the empty text they always got for it. Only LLM and v2 agent
+    judges ask (``was_given``): an agent that said nothing is judged, an answer
+    that was forgotten is not.
+    """
+
+    __slots__ = ()
+
+
+NOT_GIVEN = NotGivenInput()
+
+
+def was_given(values: Mapping[str, Any], key: str) -> bool:
+    """Whether the caller sent or mapped ``key``, with or without content."""
+    return key in values and not isinstance(values[key], NotGivenInput)
 
 
 def validate_eval_configuration(eval_id: str, evaluator) -> None:
@@ -169,7 +189,7 @@ def validate_eval_inputs(
         normalized = dict(values)
         for k in declared_keys:
             if k not in normalized:
-                normalized[k] = ""
+                normalized[k] = NOT_GIVEN
 
         warning = None
         if empty:

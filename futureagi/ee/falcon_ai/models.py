@@ -9,6 +9,7 @@ from tfc.utils.base_model import BaseModel
 
 logger = structlog.get_logger(__name__)
 
+TOOL_WARNING_PREFIX = "Skipped tools with definitions larger than "
 CONNECTOR_CHANGED = "The connector was changed while this was running. Try again."
 
 
@@ -153,6 +154,9 @@ class Message(BaseModel):
     files = models.JSONField(
         default=list, blank=True
     )  # [{id, name, size, content_type, url}]
+    # Runtime metadata is intentionally not exposed through MessageSerializer.
+    # It records v2 engine and memory choices for internal diagnostics only.
+    run_info = models.JSONField(null=True, blank=True)
     feedback = models.CharField(max_length=20, blank=True, default="")
     token_count = models.PositiveIntegerField(default=0)
     input_tokens = models.PositiveIntegerField(default=0)
@@ -257,7 +261,9 @@ class FalconMemory(BaseModel):
         unique_together = [("workspace", "key")]
 
     @classmethod
-    def save_value(cls, *, organization, workspace, key, value, source, user):
+    def save_value(
+        cls, *, organization, workspace, key, value, source, user, **options
+    ):
         from ee.falcon_ai.tools.context.memory_access import save_memory_value
 
         return save_memory_value(
@@ -268,6 +274,7 @@ class FalconMemory(BaseModel):
             value=value,
             source=source,
             user=user,
+            **options,
         )
 
     def __str__(self):
@@ -412,6 +419,13 @@ class MCPConnector(BaseModel):
             self.auth_header_value = ""
             cleared.append("auth_header_value")
         return cleared
+
+    @property
+    def discovery_warning(self):
+        # The existing discovery status column also carries partial results.
+        if self.is_verified and self.last_error.startswith(TOOL_WARNING_PREFIX):
+            return self.last_error
+        return ""
 
     def reset_verification(self) -> list[str]:
         """Forget what was learned from the current server.

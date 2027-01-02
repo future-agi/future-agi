@@ -14,6 +14,7 @@ import {
 } from "./store/falconSubmission";
 import useFalconSocket from "./hooks/useFalconSocket";
 import useFalconCatalog from "./hooks/useFalconCatalog";
+import useConfirmationAnswer from "./hooks/useConfirmationAnswer";
 import { useFalconContext } from "./hooks/useFalconContext";
 import {
   checkStreamStatus,
@@ -28,6 +29,7 @@ import SkillPicker from "./components/SkillPicker";
 import CustomizePanel from "./components/CustomizePanel";
 import { Helmet } from "react-helmet-async";
 import { chatTabTitle } from "./chatTabTitle";
+import { chatTitle } from "./helpers/chatTitle";
 
 // A chat deleted elsewhere, or kept in another workspace, answers "not found".
 const CHAT_UNAVAILABLE =
@@ -56,8 +58,16 @@ export default function FalconAIFullPage() {
   // empty, because a reset closes the sidebar.
   const resetGeneration = useFalconStore((s) => s.resetGeneration);
 
-  const { sendChat, sendStop, sendFeedback, sendReconnect } = useFalconSocket();
+  const {
+    sendChat,
+    sendAgain,
+    sendAnswer,
+    sendStop,
+    sendFeedback,
+    sendReconnect,
+  } = useFalconSocket({ keepUnsent: true });
   const context = useFalconContext();
+  const handleAnswer = useConfirmationAnswer(sendAnswer, context);
 
   const loadSkillsAndConnectors = useFalconCatalog();
 
@@ -73,20 +83,20 @@ export default function FalconAIFullPage() {
       const isSelectionCurrent = setCurrentConversation(urlConversationId);
       const isRequestCurrent = captureFalconRequest({ conversation: true });
       const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
-      checkStreamStatus(urlConversationId)
-        .then((s) => {
-          if (!isCurrent()) return;
-          // Only a reply that is still being generated locks the composer;
-          // setCurrentConversation already initialized idle state, so never
-          // overwrite an active reply the user started before status returned.
-          if (s?.result?.stream_status !== "running") return;
-          if (useFalconStore.getState().isStreaming) return;
-          setStreaming(true, null);
-          sendReconnect(urlConversationId);
-        })
+      const status = checkStreamStatus(urlConversationId)
+        .then((s) => s?.result?.stream_status)
         .catch(() => {
           // Non-critical: the chat stays idle.
         });
+      const followReply = () => {
+        // setCurrentConversation already initialized idle state, so never
+        // overwrite an active reply the user started before status returned.
+        if (!isCurrent() || useFalconStore.getState().isStreaming) return;
+        setStreaming(true, null);
+        sendReconnect(urlConversationId);
+      };
+      // Only a reply that is still being generated locks the composer.
+      status.then((s) => s === "running" && followReply());
       getConversation(urlConversationId)
         .then((data) => {
           // A recovery or user navigation may have invalidated this load.
@@ -99,7 +109,13 @@ export default function FalconAIFullPage() {
             completion_card: m.completion_card || null,
             created_at: m.created_at,
           }));
-          useFalconStore.getState().setMessages(messages);
+          useFalconStore
+            .getState()
+            .setMessages(messages, conv.open_confirmation);
+          // A cancelled reply that was not saved: the server may have stopped
+          // in it, and says so only to a page that asks for the reply.
+          if (messages[messages.length - 1]?.role === "user")
+            status.then((s) => s === "cancelled" && followReply());
         })
         .catch((error) => {
           // Not found: the link points to a deleted chat (or one in another
@@ -137,11 +153,9 @@ export default function FalconAIFullPage() {
 
       if (!convId) {
         try {
-          const resp = await createConversation(
-            text.slice(0, 50),
-            context.page,
-            { submissionId },
-          );
+          const resp = await createConversation(chatTitle(text), context.page, {
+            submissionId,
+          });
           if (
             !isCurrent() ||
             useFalconStore.getState().pendingDraft?.id !== submissionId
@@ -157,7 +171,7 @@ export default function FalconAIFullPage() {
           store.setConversations([
             {
               id: convId,
-              title: newConv.title || text.slice(0, 50),
+              title: newConv.title || chatTitle(text),
               created_at: new Date().toISOString(),
             },
             ...(store.conversations || []),
@@ -280,7 +294,7 @@ export default function FalconAIFullPage() {
               </IconButton>
             )}
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <FalconAIHeader mode="fullpage" />
+              <FalconAIHeader mode="fullpage" onResume={sendReconnect} />
             </Box>
           </Box>
           <Box
@@ -294,6 +308,8 @@ export default function FalconAIFullPage() {
             <MessageList
               onQuickAction={handleQuickAction}
               onFeedback={sendFeedback}
+              onAnswer={handleAnswer}
+              onSendAgain={sendAgain}
             />
             {messages.length === 0 && (
               <Box sx={{ maxWidth: 600, mx: "auto", width: "100%", pb: 2 }}>

@@ -400,7 +400,12 @@ def run_eval(request: EvalRequest) -> EvalResult:
     # 3.5. Preprocess inputs (e.g., compute embeddings for CLIP/FID)
     from evaluations.engine.preprocessing import preprocess_inputs
 
-    run_params = preprocess_inputs(eval_template.name, run_params)
+    run_params = preprocess_inputs(
+        eval_template.name,
+        run_params,
+        evaluator=eval_instance,
+        organization_id=request.organization_id,
+    )
 
     # 4. Execute. Caller context chooses an explicit entry point; it never
     # becomes a mapped input or an override on a reusable evaluator instance.
@@ -411,6 +416,9 @@ def run_eval(request: EvalRequest) -> EvalResult:
     ):
         eval_instance.context_evidence = False
     start_time = time.time()
+    from model_hub.services.eval_criteria_prompt import bind_mapped_context
+
+    bind_mapped_context(eval_template.config, run_params)
     with protect_deadline_scope(request.protect_deadline):
         if eval_type_id == "AgentEvaluator" and request.protect_runtime:
             raw_result = eval_instance.run_protect_runtime(run_params)

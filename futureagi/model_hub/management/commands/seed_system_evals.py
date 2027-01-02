@@ -83,7 +83,14 @@ logger = structlog.get_logger(__name__)
 # 63: answer_similarity's PhoneticSimilarity comparator uses standard Soundex
 #     (vowels separate repeated codes: Tymczak -> T522, Honeyman -> H555).
 # 64: count repeated actions in order-independent trajectory_match scores.
-SYSTEM_EVALS_VERSION = 64
+# 65: read uploaded and inline images; report unreadable images as errors.
+# 66: return errors when audio, METEOR or an external API cannot run.
+# 67: require the search terms, pattern and bounds for five text checks.
+# 68: average relevance over every document in eval_ranking.
+# 69: validate legacy text settings at execution, including forbidden keywords.
+# 70: read image properties from the header without requiring pixel data.
+# 71: keep API client rejections distinct from unavailable evaluators.
+SYSTEM_EVALS_VERSION = 71
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
