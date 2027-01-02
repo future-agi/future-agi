@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   INPUT_SYNONYMS,
   RUN_ON_ROWS_MAX_IDS,
+  inferDatasetInputColumn,
   inputColumnFor,
   parseRunOnRows,
   runOnRowsHref,
@@ -99,5 +100,51 @@ describe("inputColumnFor (D24)", () => {
       "query",
       "prompt",
     ]);
+  });
+});
+
+describe("inferDatasetInputColumn", () => {
+  it("excludes reference/expected roles even when named like an input synonym", () => {
+    for (const role of [
+      "expected",
+      "output",
+      "answer",
+      "label",
+      "target",
+      "ground_truth",
+      "reference",
+      "gold",
+      "expected_output",
+    ]) {
+      expect(
+        inferDatasetInputColumn([{ name: "prompt", role }]),
+      ).toBeNull();
+    }
+    expect(
+      inferDatasetInputColumn([
+        { name: "conversation", data_type: "json", role: "expected" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("prefers explicit input role, else picks the first non-excluded synonym", () => {
+    expect(
+      inferDatasetInputColumn([
+        { name: "prompt", role: "expected" },
+        { name: "question", role: "" },
+      ]),
+    ).toBe("question");
+    expect(
+      inferDatasetInputColumn([
+        { name: "question" },
+        { name: "prompt_text", role: "input" },
+      ]),
+    ).toBe("prompt_text");
+    expect(
+      inferDatasetInputColumn([
+        { name: "prompt", role: "expected" },
+        { name: "prompt_text" },
+      ]),
+    ).toBeNull();
   });
 });

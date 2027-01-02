@@ -165,3 +165,25 @@ export function inputColumnFor(
   }
   return null;
 }
+
+const EXCLUDED_INPUT_ROLE =
+  /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+
+/**
+ * Pick the default dataset input column for experiment run-source snippets:
+ * explicit `role: "input"` first, else an input-synonym column while excluding
+ * reference/expected roles.
+ * @param {Array<string|{name?: string, role?: string, data_type?: string}>} columns
+ * @returns {string|null}
+ */
+export function inferDatasetInputColumn(columns) {
+  const list = columns ?? [];
+  return (
+    list.find((c) => nameOf(c) && norm(c?.role) === "input")?.name ??
+    inputColumnFor(
+      "input",
+      list.filter((c) => !EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim())),
+    )?.column ??
+    null
+  );
+}
