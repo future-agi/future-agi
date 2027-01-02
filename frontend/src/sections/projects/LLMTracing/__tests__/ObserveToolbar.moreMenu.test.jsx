@@ -4,6 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
+  fireEvent,
   renderWithRouter,
   screen,
   waitFor,
@@ -156,10 +157,11 @@ describe("Observe toolbar on a phone (390 px)", () => {
     expect(onAddEvals).toHaveBeenCalledTimes(1);
   });
 
-  it("turns Bookmarked on and off from the More sheet and shows it checked", async () => {
+  it("checks Bookmarked and disables Add evaluators in More", async () => {
     const user = userEvent.setup();
     const onToggleBookmarked = vi.fn();
-    renderToolbar({ onToggleBookmarked });
+    const onAddEvals = vi.fn();
+    renderToolbar({ onToggleBookmarked, onAddEvals });
 
     await user.click(screen.getByRole("button", { name: "More view actions" }));
     const sheet = await screen.findByRole("dialog", {
@@ -183,6 +185,11 @@ describe("Observe toolbar on a phone (390 px)", () => {
         await screen.findByRole("dialog", { name: "Trace list options" }),
       ).getByRole("checkbox", { name: "Bookmarked" }),
     ).toHaveAttribute("aria-checked", "true");
+    const add = screen.getByRole("button", { name: /Add evaluators/ });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveTextContent("Turn off Bookmarked to add evaluators");
+    fireEvent.click(add);
+    expect(onAddEvals).not.toHaveBeenCalled();
   });
 
   // As the desktop Evaluate menu, with Topics on: Sort into topics opens

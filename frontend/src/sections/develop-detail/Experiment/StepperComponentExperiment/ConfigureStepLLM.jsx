@@ -325,7 +325,8 @@ const EnhancedConfigureStepLLM = ({
           e?.name,
       )
       .filter(Boolean),
-    experimentId: reserved.experimentId,
+    experimentId: ctx.experimentId ?? reserved.experimentId,
+    rowIds: ctx.rowIds,
     runName: experimentName || undefined,
   };
   const pickerDataset = {

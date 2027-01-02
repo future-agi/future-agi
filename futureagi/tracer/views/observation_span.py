@@ -73,6 +73,7 @@ from model_hub.services.annotation_label_archive import (
     LabelInUseError,
     archive_label,
 )
+from model_hub.services.score_projects import score_project_write
 from model_hub.utils.eval_list import derive_output_type
 from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
@@ -244,9 +245,6 @@ from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_filter_values,
 )
 from tracer.services.current_tags import current_tag_names
-from tracer.services.derived_metrics.pg_response_hooks import (
-    cooperative_pg_response_writer,
-)
 from tracer.services.eval_tasks.recalculate import (
     HANDED_TO_TASK,
     KEPT,
@@ -6734,9 +6732,24 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         tracer_project_id_for_source,
                     )
 
-                    # One transaction per label, so a label that fails takes
-                    # back none of the ones before it.
-                    with cooperative_pg_response_writer(), transaction.atomic():
+                    tracer_project_id = tracer_project_id_for_source(
+                        "observation_span", observation_span
+                    )
+                    span_trace_id = span_source_trace_id(
+                        "observation_span", observation_span
+                    )
+                    # Keep each label independent. Recheck the span's project
+                    # before resolving or locking its default queue item.
+                    with score_project_write(
+                        "observation_span",
+                        [tracer_project_id],
+                        organization.pk,
+                        workspace=getattr(request, "workspace", None),
+                    ) as using:
+                        if using is None:
+                            return self._gm.bad_request(
+                                "The source project is no longer available."
+                            )
                         try:
                             default_item = _resolve_and_hold_queue_item(
                                 None,
@@ -6777,12 +6790,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 label_id=str(annotation_label.pk),
                             )
                             continue
-                        tracer_project_id = tracer_project_id_for_source(
-                            "observation_span", observation_span
-                        )
-                        span_trace_id = span_source_trace_id(
-                            "observation_span", observation_span
-                        )
                         # The answer this one replaces may belong to no item yet.
                         attach_unlinked_scores(
                             default_item,
@@ -6790,7 +6797,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             project_id=tracer_project_id,
                             annotator_id=request.user.pk,
                         )
-                        score, _ = Score.no_workspace_objects.update_or_create(
+                        scores = Score.no_workspace_objects.using(using)
+                        score, _ = scores.update_or_create(
                             observation_span_id=observation_span.pk,
                             label_id=annotation_label.pk,
                             annotator_id=request.user.pk,

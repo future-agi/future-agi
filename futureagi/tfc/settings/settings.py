@@ -933,6 +933,11 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # Shared gateway budget for Protect and Protect Flash, in seconds. The
 # evaluator falls back to 20 unless this is a positive, finite number.
 PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
+# Total budget for the legacy SDK eval endpoint, including template lookup.
+# Leave time for the response before the proxy closes the request.
+SDK_EVAL_REQUEST_TIMEOUT_SECONDS = os.environ.get(
+    "SDK_EVAL_REQUEST_TIMEOUT_SECONDS", "240"
+)
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")

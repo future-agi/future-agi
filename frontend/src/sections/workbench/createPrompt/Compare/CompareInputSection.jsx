@@ -22,6 +22,7 @@ import PromptLabel from "../VersionHistory/LabelDropdown/PromptLabel";
 import VersionStyle from "../promptActions/VersionStyle";
 import PromptSection from "../Playground/PromptSection";
 import { usePromptWorkbenchContext } from "../WorkbenchContext";
+import { RunButtonTooltip } from "../promptActions/RunPromptButton";
 import StopGeneratingButton from "../promptActions/StopGeneratingButton";
 import { changeVersion, checkIfAudioModelHasAudioContent } from "../common";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
@@ -67,6 +68,7 @@ const CompareInputSection = ({
     promptGeneratingStatus,
     setLoadingStatusByIndex,
     isAddingDraft,
+    variableDraftIds,
     getStreamingIds,
     setStreamingIdForVersion,
     pushStoppedIds,
@@ -165,7 +167,8 @@ const CompareInputSection = ({
   );
 
   let buttonTooltip = null;
-  if (isAddingDraft) {
+  // saveAndRun waits for the drafts started by committing a variable.
+  if (isAddingDraft && !variableDraftIds?.length) {
     buttonTooltip = "Creating new version...";
   } else if (!modelConfig?.[index]?.model) {
     buttonTooltip = "Select a model to Run Prompt";
@@ -316,11 +319,7 @@ const CompareInputSection = ({
             </StopGeneratingButton>
           </ShowComponent>
           <ShowComponent condition={!isGenerating}>
-            <CustomTooltip
-              show={Boolean(buttonTooltip)}
-              title={buttonTooltip}
-              arrow
-            >
+            <RunButtonTooltip title={buttonTooltip}>
               <Button
                 variant="outlined"
                 color="primary"
@@ -380,7 +379,7 @@ const CompareInputSection = ({
               >
                 Run
               </Button>
-            </CustomTooltip>
+            </RunButtonTooltip>
           </ShowComponent>
 
           <IconButton

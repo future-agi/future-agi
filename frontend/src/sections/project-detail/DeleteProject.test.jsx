@@ -18,7 +18,7 @@ const renderDialog = (props) =>
   );
 
 describe("DeleteProject", () => {
-  it("names the project and says what is removed", () => {
+  it("names the project and says what is removed now and what later", () => {
     renderDialog({ projectName: "Checkout bot" });
 
     expect(
@@ -28,9 +28,10 @@ describe("DeleteProject", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "All traces, spans, evaluations, and scores in this project will be permanently removed.",
+        "The project and its settings are removed right away. Cleanup of its traces, spans, evaluations, and scores continues in the background.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/permanently/i)).not.toBeInTheDocument();
   });
 
   it("asks about this project while the name is not loaded", () => {

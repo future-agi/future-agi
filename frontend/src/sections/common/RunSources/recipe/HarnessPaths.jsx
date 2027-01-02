@@ -2,13 +2,11 @@
 // G3 B). dataset integration FE-0: the Live connection tab is removed (its command does
 // not exist); only `Run on your machine` remains, and the Agent harness
 // card that reaches it is absent from the picker until FE-1.
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  ButtonBase,
-  Collapse,
   Stack,
   Typography,
 } from "@mui/material";
@@ -17,6 +15,18 @@ import CustomTooltip from "src/components/tooltip";
 import { VOCAB } from "src/sections/common/vocab";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import { notify } from "src/sections/common/ux/toast";
+import {
+  SDK_CREDENTIALS_LINE,
+  sdkInstallInfo,
+  sdkShortInstall,
+} from "src/sections/develop-detail/Experiment/sdkRunner";
+import CliSdkPanel, { Hint, WayToggle } from "../CliSdkPanel";
+import {
+  harnessShortGapsLine,
+  harnessShortSpec,
+  shortHarnessAgentFile,
+} from "../snippets/harnessAgent";
+import { shortWayFor, shortWayGapsLine } from "../snippets/sdkShort";
 import {
   HARNESS_FILE,
   harnessScript,
@@ -32,7 +42,7 @@ export const LIVE_CONNECTION = "Live connection";
 /** The line under the tab (options-truth L2 N2). */
 export function pathTabSubs({ entry } = {}) {
   return {
-    upload: `You run ${HARNESS_FILE}; it uploads each try`,
+    upload: `Run ${entry?.name ?? "the harness"} with the CLI, SDK, short script or notebook`,
     connect: null,
     name: entry?.name ?? null,
   };
@@ -174,9 +184,51 @@ StepBlock.propTypes = {
 
 export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
   const [wrap] = useCodeWrap();
-  const [open, setOpen] = useState(false);
+  const panelIds = useMemo(() => {
+    const tries = ids?.run?.trials ?? ids?.tries;
+    const rowIds = ids?.rowIds?.length ? ids.rowIds : undefined;
+    const runId = ids?.runId ?? ids?.run?.runId;
+    return { ...ids, tries, rowIds, runId };
+  }, [ids]);
+  const planRows = panelIds.rowIds?.length ? panelIds.rowIds : ids?.run?.rows;
+  const defaultWay =
+    shortWayFor({ lang: "python", tries: panelIds.tries, rowIds: planRows }) ===
+    "cli"
+      ? "cli"
+      : "sdk";
+  const [pickedWay, setPickedWay] = useState(null);
+  const way = pickedWay ?? defaultWay;
   const live = false;
   const key = recordKeyOf(entry, { mode: "local", form });
+  const harnessSpec = useMemo(
+    () => harnessShortSpec({ entry, recipe }),
+    [entry, recipe],
+  );
+  const shortAgent = useMemo(
+    () =>
+      shortHarnessAgentFile({
+        entry,
+        recipe,
+        inputColumn: panelIds?.inputColumn,
+      }),
+    [entry, recipe, panelIds?.inputColumn],
+  );
+  const gaps = useMemo(() => {
+    const parts = [
+      harnessShortGapsLine({ entry, recipe }),
+      shortWayGapsLine({
+        way,
+        tries: panelIds.tries,
+        limits: ids?.run?.limits,
+        params: ids?.run?.params,
+        sandbox: Boolean(ids?.run?.noSandbox),
+      }),
+      ids?.run?.rows?.length && !panelIds.rowIds?.length
+        ? "Picked rows apply only with the standalone script below."
+        : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(" ") : null;
+  }, [entry, recipe, way, panelIds.tries, panelIds.rowIds, ids?.run]);
   const list = harnessSteps({
     entry,
     form: "upload",
@@ -201,37 +253,16 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
       <PathTabsBar form={form} onForm={onForm} entry={entry} kind="harness" />
       {live ? null : (
         <>
-          <Stack direction="row" alignItems="center" gap={1}>
-            <ButtonBase
-              onClick={() => setOpen((v) => !v)}
-              aria-expanded={open}
-              data-testid="get-the-script"
-              sx={{
-                gap: 0.5,
-                px: 0.5,
-                py: 0.25,
-                borderRadius: 0.5,
-                typography: "s1",
-                fontWeight: "fontWeightSemiBold",
-              }}
-            >
-              <Iconify
-                icon={
-                  open
-                    ? "solar:alt-arrow-down-linear"
-                    : "solar:alt-arrow-right-linear"
-                }
-                width={16}
-              />
-              Get the script
-            </ButtonBase>
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              noWrap
-              sx={{ flex: 1, minWidth: 0 }}
-            >
-              {`Runs ${entry?.name ?? "the CLI"} once per row in a fresh folder and records `}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            gap={1}
+            flexWrap="wrap"
+          >
+            <WayToggle way={way} onWay={setPickedWay} testId="harness-paths" />
+            <Typography typography="s2" color="text.secondary" noWrap>
+              {"Standalone runner records "}
               <CustomTooltip
                 show
                 title={RECORD_SENTENCES[key]}
@@ -241,24 +272,39 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
                 <span data-testid="upload-capture">{RECORD_WORDS[key]}</span>
               </CustomTooltip>
             </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={copyAll}
-              startIcon={<Iconify icon="solar:copy-linear" width={13} />}
-              data-testid="copy-harness-script"
-              sx={{ typography: "s2", flexShrink: 0 }}
-            >
-              Copy complete script
-            </Button>
           </Stack>
-          <Collapse in={open} unmountOnExit>
+          <CliSdkPanel
+            way={way}
+            ids={panelIds}
+            lang="python"
+            langs={["python"]}
+            install={sdkShortInstall(sdkInstallInfo())}
+            credentials={SDK_CREDENTIALS_LINE}
+            testId="harness-paths"
+            harness={harnessSpec}
+            harnessAgent={shortAgent}
+            standaloneLabel={`Need the standalone harness runner (${HARNESS_FILE})?`}
+          >
             <Stack spacing={1.25} sx={{ pl: 1 }}>
-              {list.map((s) => (
-                <StepBlock key={s.id ?? s.n} step={s} wrap={wrap} />
-              ))}
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={Boolean(harnessSpec.invalidCommand)}
+                onClick={copyAll}
+                startIcon={<Iconify icon="solar:copy-linear" width={13} />}
+                data-testid="copy-harness-script"
+                sx={{ typography: "s2", alignSelf: "flex-start" }}
+              >
+                Copy complete script
+              </Button>
+              {harnessSpec.invalidCommand
+                ? null
+                : list.map((s) => (
+                    <StepBlock key={s.id ?? s.n} step={s} wrap={wrap} />
+                  ))}
             </Stack>
-          </Collapse>
+          </CliSdkPanel>
+          {gaps ? <Hint testId="harness-short-gaps">{gaps}</Hint> : null}
         </>
       )}
     </Stack>

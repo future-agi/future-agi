@@ -15,9 +15,11 @@ import ProductSwitcher from "../ProductSwitcher";
 import {
   PRODUCT,
   readLastProduct,
+  rememberHostPath,
   resetHostPathForTests,
   writeLastProduct,
 } from "../products";
+import { capabilitiesAnswer } from "./rollout-answer";
 import { ensureWebStorage } from "./test-providers";
 
 const capState = vi.hoisted(() => ({
@@ -109,6 +111,53 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     ]);
   });
 
+  it.each([
+    { path: "/dashboard/console/chat", flag: "1", last: "/dashboard/observe" },
+    { path: "/dashboard/console", flag: "0", last: null },
+  ])(
+    "returns to Future AGI from $path without Console access",
+    async ({ path, flag, last }) => {
+      window.__FUTURE_AGI_CONFIG__.VITE_OMEGA_CONSOLE = flag;
+      capState.data = capabilitiesAnswer({ admitted: [] });
+      capState.isLoading = false;
+      if (last) rememberHostPath(last, "user-1");
+      writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+      const location = renderSwitcher(path);
+
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Switch product (current: Future AGI)",
+        }),
+      );
+      expect(screen.queryByText("Omega Console")).toBeNull();
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: /Future AGI/ }),
+      );
+
+      expect(location.pathname).toBe(last ?? "/dashboard/develop");
+      expect(readLastProduct("user-1")).toBe(PRODUCT.FUTURE_AGI);
+    },
+  );
+
+  it.each([
+    ["/dashboard/observe", /Future AGI/],
+    ["/dashboard/gateway/providers", /AI Gateway/],
+    ["/dashboard/console/chat", /Omega Console/],
+  ])(
+    "stays on %s when reselecting the current product",
+    async (path, name) => {
+      capState.data = capabilitiesAnswer({ admitted: ["console"] });
+      capState.isLoading = false;
+      const location = renderSwitcher(path);
+
+      await userEvent.click(screen.getByTestId("omega-product-switcher"));
+      await userEvent.click(screen.getByRole("menuitem", { name }));
+
+      expect(location.pathname).toBe(path);
+      expect(readLastProduct("user-1")).toBeNull();
+    },
+  );
+
   it("lists Omega Console and navigates cleanly without prematurely persisting Omega Console on click", async () => {
     writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     Object.assign(capState, {
@@ -123,6 +172,11 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     // Omega Console is persisted only once OmegaConsoleLayout confirms the
     // embedded frame is connected for an allowed user.
     expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
+
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Future AGI/ }));
+    expect(location.pathname).toBe("/dashboard/develop");
+    expect(readLastProduct("user-1")).toBe(PRODUCT.FUTURE_AGI);
   });
 
   it("remembers AI Gateway and Future AGI on switcher click", async () => {

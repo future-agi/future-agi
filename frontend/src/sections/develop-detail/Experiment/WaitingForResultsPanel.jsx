@@ -29,6 +29,7 @@ import RunLedgerLine from "./RunLedgerLine";
 import SourceLogo from "src/sections/common/RunSources/SourceLogo";
 import { catalogEntry } from "src/sections/common/RunSources/catalog";
 import { npmPackages } from "src/sections/common/RunSources/snippets/typescript";
+import { pickFallbackInputColumn } from "src/sections/common/RunSources/runOnRows";
 import { rowColumnsOf } from "src/sections/common/RunSources/snippets/runLocal";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import { useRunExperimentStore } from "../states";
@@ -210,8 +211,10 @@ const UploadResults = ({ ids }) => (
 UploadResults.propTypes = { ids: PropTypes.object.isRequired };
 
 /**
- * A harness run on the user's machine: its runner (the ids are inside), the
- * command that starts this run, and the upload of results made another way.
+ * An existing waiting harness run on the user's machine: retains the pinned-plan
+ * runner (`run_harness_and_upload.py`) because it validates planned example IDs,
+ * pinned row inputs, and recipe controls before executing, plus `fagi experiments
+ * upload` when results were produced separately.
  */
 const HarnessRun = ({ entry, ids, recipe, command }) => {
   const steps = useMemo(
@@ -223,7 +226,7 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
     <Stack spacing={0.75}>
       <CodeLine text={command} testId="run-command-line" copy="Copy command" />
       <Hint testId="run-command-about">
-        {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
+        {`Download ${HARNESS_FILE}, then run this command in its folder. It validates this run's pinned rows and recipe, runs ${entry.name} on every planned try, and uploads the results.`}
       </Hint>
       <Button
         size="small"
@@ -309,13 +312,15 @@ const R4RunWaiting = ({
     if (r4.arrival?.finished) markIn(r4.arrival);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const inputColumn =
+    launched.inputColumn ?? pickFallbackInputColumn(launched.sample?.columns);
   const ids = {
     datasetId,
     datasetName: launched.datasetName,
     experimentId,
     runId: run.run_id,
     runLabel: run.label,
-    inputColumn: launched.inputColumn,
+    inputColumn,
     tries: launched.trials,
     agentName: r4.agentName,
     keys: launched.keys,
@@ -327,7 +332,7 @@ const R4RunWaiting = ({
     datasetId,
     datasetName: launched.datasetName,
     experimentId,
-    inputColumn: launched.inputColumn,
+    inputColumn,
   });
   const runCfg = r4.config ?? run.config ?? {};
   // L5 (I6): the run's own flags (tries, at a time, cap, time limit,
@@ -529,9 +534,12 @@ StandaloneRun.propTypes = {
 // the prototype activity/ledger or invalidate the launch-held run catalogue.
 const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
   const entry = catalogEntry(r4.entryId);
+  const inputColumn =
+    launched.inputColumn ?? pickFallbackInputColumn(launched.sample?.columns);
   const wait = waitingOf(run, r4, {
     datasetId,
     experimentId: launched.experimentId,
+    inputColumn,
   });
   const lang = wait?.scriptLang ?? r4.lang ?? entry?.languages?.[0] ?? "python";
   // The short script is Python's own SDK install (or a staging build's pinned
@@ -546,7 +554,7 @@ const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
     experimentId: launched.experimentId,
     runId: run.run_id,
     runLabel: run.label,
-    inputColumn: launched.inputColumn,
+    inputColumn,
     tries: (r4.config ?? run.config)?.limits?.tries ?? run.trials,
     rowIds: run.row_ids,
   });

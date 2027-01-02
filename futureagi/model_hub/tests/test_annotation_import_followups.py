@@ -357,18 +357,18 @@ class TestImportAtomicBatch:
         client = jwt_workspace_client(annotator, organization, workspace)
         url = _import_url(queue.id, item.id)
 
-        original_upsert = Score.no_workspace_objects.update_or_create
+        # The write names its database, so it goes through the queryset.
+        score_rows = type(Score.no_workspace_objects.all())
+        original_upsert = score_rows.update_or_create
         calls = {"count": 0}
 
-        def fail_on_second(*args, **kwargs):
+        def fail_on_second(rows, *args, **kwargs):
             calls["count"] += 1
             if calls["count"] == 2:
                 raise DatabaseError("simulated write failure")
-            return original_upsert(*args, **kwargs)
+            return original_upsert(rows, *args, **kwargs)
 
-        with patch.object(
-            Score.no_workspace_objects, "update_or_create", side_effect=fail_on_second
-        ):
+        with patch.object(score_rows, "update_or_create", fail_on_second):
             with pytest.raises(DatabaseError, match="simulated write failure"):
                 client.post(
                     url,

@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
@@ -13,11 +14,13 @@ from tfc.capabilities import service as capabilities_service
 from tfc.capabilities import testing as capability_testing
 from tfc.constants.roles import OrganizationRoles
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+from tfc.utils.error_codes import get_error_message
 from tracer.models.observability_provider import (
     ObservabilityProvider,
     ProviderChoices,
 )
 from tracer.models.project import Project
+from tracer.views.observability_provider import ObservabilityProviderViewSet
 
 PROVIDERS_PATH = "/tracer/observability-provider/"
 
@@ -166,6 +169,77 @@ def test_observability_provider_create_uses_active_non_default_workspace(
     assert project.workspace_id == other_workspace.id
 
 
+def _assert_provider_not_found(client, provider_id):
+    path = f"{PROVIDERS_PATH}{provider_id}/"
+    with patch("tracer.views.observability_provider.logger") as logger:
+        for response in (
+            client.get(path),
+            client.put(path, {"enabled": False}, format="json"),
+            client.patch(path, {"enabled": False}, format="json"),
+            client.delete(path),
+        ):
+            assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+            body = response.json()
+            assert body["code"] == "not_found"
+            assert body["detail"] == "Observability provider not found."
+        logger.exception.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_provider_detail_only_returns_live_providers(auth_client, observe_project):
+    provider = _poller(observe_project)
+    response = auth_client.get(f"{PROVIDERS_PATH}{provider.pk}/")
+    assert response.status_code == status.HTTP_200_OK
+    assert result(response)["id"] == str(provider.pk)
+
+    _assert_provider_not_found(auth_client, uuid.uuid4())
+    provider.delete()
+    _assert_provider_not_found(auth_client, provider.pk)
+
+
+@pytest.mark.django_db
+def test_provider_disappears_during_update(auth_client, observe_project):
+    provider = _poller(observe_project)
+    with (
+        patch.object(
+            ObservabilityProviderViewSet,
+            "perform_update",
+            side_effect=ObservabilityProvider.DoesNotExist,
+        ) as perform_update,
+        patch("tracer.views.observability_provider.logger") as logger,
+    ):
+        response = _turn_off(auth_client, provider)
+
+    perform_update.assert_called_once()
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["code"] == "not_found"
+    logger.exception.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "method, error_code",
+    [
+        ("get", "OBSERVABILITY_PROVIDER_NOT_FOUND"),
+        ("put", "FAILED_TO_UPDATE_OBSERVABILITY_PROVIDER"),
+        ("patch", "FAILED_TO_UPDATE_OBSERVABILITY_PROVIDER"),
+        ("delete", "FAILED_TO_DELETE_OBSERVABILITY_PROVIDER"),
+    ],
+)
+def test_unexpected_provider_lookup_error_is_logged(auth_client, method, error_code):
+    with (
+        patch.object(
+            ObservabilityProviderViewSet, "get_object", side_effect=RuntimeError
+        ),
+        patch("tracer.views.observability_provider.logger") as logger,
+    ):
+        response = getattr(auth_client, method)(f"{PROVIDERS_PATH}{uuid.uuid4()}/")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == get_error_message(error_code)
+    logger.exception.assert_called_once()
+
+
 @pytest.mark.django_db
 def test_observability_provider_routes_hide_out_of_scope_rows(
     auth_client,
@@ -239,23 +313,8 @@ def test_observability_provider_routes_hide_out_of_scope_rows(
         assert filtered_list_response.status_code == status.HTTP_200_OK
         assert result(filtered_list_response)["providers"] == []
 
-        detail_response = auth_client.get(f"{PROVIDERS_PATH}{provider.id}/")
-        assert detail_response.status_code == status.HTTP_400_BAD_REQUEST
-
-        patch_response = auth_client.patch(
-            f"{PROVIDERS_PATH}{provider.id}/",
-            data={"enabled": False},
-            format="json",
-        )
-        assert patch_response.status_code == status.HTTP_400_BAD_REQUEST
-
-        delete_response = auth_client.delete(f"{PROVIDERS_PATH}{provider.id}/")
-        assert delete_response.status_code == status.HTTP_400_BAD_REQUEST
-
-    other_workspace_provider.refresh_from_db()
-    other_org_provider.refresh_from_db()
-    assert other_workspace_provider.deleted is False
-    assert other_org_provider.deleted is False
+        _assert_provider_not_found(auth_client, provider.pk)
+        assert _stored(provider) == (True, False)
 
 
 MANAGED = "An environment manages this agent; change it from there"

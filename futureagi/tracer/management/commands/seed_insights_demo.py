@@ -4500,7 +4500,8 @@ def _create_project(
 def replace_project(spec: ProjectSpec, project: Project, workspace, user) -> Project:
     """Retires a seeded project as the app's own project delete does (a soft
     delete, so its name is free and no view lists it) and creates its next
-    copy. The retired copy's ClickHouse rows stay where they are."""
+    copy. The retired copy's ClickHouse rows are marked deleted later
+    (``tracer.services.project_retirement``)."""
     from tracer.services.project_deletion import soft_delete_projects
 
     soft_delete_projects(

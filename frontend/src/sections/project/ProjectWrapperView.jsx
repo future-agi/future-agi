@@ -458,8 +458,11 @@ const ProjectWrapperView = () => {
                   </Box>
                 )}
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-                  All traces, spans, evaluations, and scores in the selected{" "}
-                  {deleteTarget.projects.length === 1 ? "project" : "projects"} will be permanently removed.
+                  {deleteTarget.projects.length === 1
+                    ? "The project and its settings are removed right away. Cleanup of its"
+                    : "The projects and their settings are removed right away. Cleanup of their"}{" "}
+                  traces, spans, evaluations, and scores continues in the
+                  background.
                 </Typography>
               </Box>
             }

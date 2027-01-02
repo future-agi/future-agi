@@ -17,6 +17,10 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.services.scope_selection import explicit_scope_id
+from agentic_eval.core.llm.protect_deadline import (
+    ProtectDeadline,
+    positive_timeout_seconds,
+)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from analytics.utils import (
@@ -104,6 +108,13 @@ logger = structlog.get_logger(__name__)
 # Upper bound on eval_ids in one POST /sdk/api/v1/eval/ request. Each eval runs
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
+
+
+def _eval_request_timeout_seconds() -> float:
+    # Keep headroom below the proxy timeout even for an oversized override.
+    seconds = positive_timeout_seconds("SDK_EVAL_REQUEST_TIMEOUT_SECONDS", 240.0)
+    return min(seconds, 270.0)
+
 
 # Optional upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
 # Off by default: released SDKs send a whole batch in one synchronous request and
@@ -324,6 +335,7 @@ class StandaloneEvalView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
+            request_deadline = time.monotonic() + _eval_request_timeout_seconds()
             sdk_uuid = str(uuid.uuid4())
             unprocessed_inputs = request.validated_data.get("inputs", [])
             if not unprocessed_inputs:
@@ -418,9 +430,10 @@ class StandaloneEvalView(APIView):
                     )
 
             output_entries = [{"evaluations": []}]
-            # Any eval that raises fails the whole request (500, no partial
-            # result), so an errored guardrail is never reported as passing.
+            # A guardrail needs every verdict. Never return an incomplete list.
             for eval_id, eval_config in requested_evals:
+                if time.monotonic() >= request_deadline:
+                    raise UpstreamUnavailableError("Evaluation request timed out")
                 properties = get_mixpanel_properties(
                     user=request.user,
                     count=1,
@@ -439,6 +452,7 @@ class StandaloneEvalView(APIView):
                     sdk_uuid,
                     workspace=request.workspace,
                     eval_template=templates[eval_id],
+                    deadline=ProtectDeadline.for_check(request_deadline),
                     # The same on every attempt of one gateway check.
                     guardrail_check_id=(getattr(request, "headers", None) or {}).get(
                         "X-Guardrail-Check-Id"
@@ -455,6 +469,9 @@ class StandaloneEvalView(APIView):
                     MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
                 )
 
+            # A local check may finish late without raising a gateway timeout.
+            if time.monotonic() >= request_deadline:
+                raise UpstreamUnavailableError("Evaluation request timed out")
             logger.info("Successfully completed all evaluations")
             return self._gm.success_response(output_entries)
 
@@ -462,8 +479,7 @@ class StandaloneEvalView(APIView):
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except UpstreamUnavailableError:
-            # The model gateway could not be reached (connection, timeout or
-            # 5xx after retries): retryable, not a server bug.
+            # An exhausted request budget and a gateway outage are both retryable.
             logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
             return self._gm.custom_error_response(
                 503,

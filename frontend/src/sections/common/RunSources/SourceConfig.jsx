@@ -1124,6 +1124,8 @@ export default function SourceConfig({
               runLabel,
               runId: reserved?.runId,
               token: undefined,
+              tries: limits.tries,
+              rowIds: scopeRowIds,
               // the form's flags reach the CI run line (C1, C3)
               run: ids.run,
             }}

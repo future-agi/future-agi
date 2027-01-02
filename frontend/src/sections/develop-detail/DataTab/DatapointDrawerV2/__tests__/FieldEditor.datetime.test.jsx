@@ -2,11 +2,13 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import FieldEditor from "../FieldEditor";
 import { validateEdit } from "../editValue";
 import { writeCellClassic } from "../../Versions/classicWrites";
 
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("@monaco-editor/react", () => ({ Editor: () => null }));
 vi.mock("src/sections/common/RowPanel/ShortcutSheet", () => ({
@@ -84,6 +86,87 @@ describe("J09-W2-003 datetime row edits", () => {
       column_id: "time-1",
       new_value: "2026-11-09 12:30:00",
     });
+  });
+
+  function openSavedDate() {
+    const onApply = vi.fn();
+    const onCancel = vi.fn();
+    const { container } = render(
+      <FieldEditor
+        dataType="datetime"
+        value="2026-11-09 12:30:45"
+        onApply={onApply}
+        onCancel={onCancel}
+      />,
+    );
+    const input = container.querySelector('input[type="datetime-local"]');
+    expect(input.value).toContain("2026-11-09T12:30:45");
+    return { input, onApply, onCancel };
+  }
+
+  function removeMonth(input) {
+    // jsdom cannot delete a single part of a native datetime picker.
+    const validity = vi
+      .spyOn(input, "validity", "get")
+      .mockReturnValue({ badInput: true, valid: false });
+    fireEvent.input(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    return validity;
+  }
+
+  it.each(["button", "keyboard"])(
+    "keeps a partial date unsaved on %s Apply and accepts a correction",
+    (trigger) => {
+      const { input, onApply, onCancel } = openSavedDate();
+      const validity = removeMonth(input);
+      const apply = screen.getByRole("button", { name: /Apply/ });
+      if (trigger === "button") fireEvent.click(apply);
+      else fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+
+      expect(onApply).not.toHaveBeenCalled();
+      expect(onCancel).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).toHaveBeenCalledExactlyOnceWith(
+        "Incomplete or invalid date. The previous value was kept.",
+        { variant: "warning" },
+      );
+
+      validity.mockRestore();
+      fireEvent.change(input, { target: { value: "2026-12-09T12:30" } });
+      fireEvent.click(apply);
+      expect(onApply).toHaveBeenCalledExactlyOnceWith("2026-12-09 12:30:00");
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("warns instead of applying an unsupported year", () => {
+    const { input, onApply } = openSavedDate();
+    const value = "12345-03-04T15:45:30";
+    fireEvent.change(input, { target: { value } });
+    expect(input.value).toContain(value);
+    fireEvent.click(screen.getByRole("button", { name: /Apply/ }));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledExactlyOnceWith(
+      "Incomplete or invalid date. The previous value was kept.",
+      { variant: "warning" },
+    );
+  });
+
+  it("cancels a partial date silently on Escape in the row drawer", () => {
+    const { input, onApply, onCancel } = openSavedDate();
+    removeMonth(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("applies an intentional clear from the row drawer", () => {
+    const { input, onApply } = openSavedDate();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.validity.badInput).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Apply/ }));
+    expect(onApply).toHaveBeenCalledExactlyOnceWith("");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("D13 reopens and reapplies the stored value without shifting time", () => {
