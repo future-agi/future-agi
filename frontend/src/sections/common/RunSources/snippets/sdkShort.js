@@ -34,7 +34,7 @@ export const CLI_SIGN_IN_LINE =
 export const CLI_TARGET_LINE =
   "target is your Python function: it gets one row as a dictionary and returns the answer. The futureagi package must be installed in the same Python environment.";
 export const CLI_RESULTS_LINE =
-  "results.jsonl holds one JSON object per line: row_id (the dataset row's id) and output or error. It may also carry trial_number, latency_ms, cost and trace_id.";
+  'results.jsonl holds one JSON object per line: row_id (the dataset row\'s id) and output, or status: "failed" with error. It may also carry trial_number, latency_ms, cost and trace_id.';
 
 const SDK_DEFAULT_API = "https://api.futureagi.com";
 const APP_DEFAULT_URL = "https://app.futureagi.com";
@@ -129,7 +129,8 @@ export function cliSignIn(p = {}) {
  *   upload       results you already have
  */
 export function cliCommands(p = {}) {
-  const { datasetId, experimentId, runId, runLabel, evals } = shortIds(p);
+  const { datasetId, experimentId, runId, runLabel, evals, baseUrl } =
+    shortIds(p);
   const dataset = datasetId ? shellArg(datasetId) : "DATASET_ID";
   const inExperiment = experimentId
     ? ["--experiment-id", shellArg(experimentId)]
@@ -147,9 +148,13 @@ export function cliCommands(p = {}) {
     local: ["fagi eval run", ...where, target].join(" "),
     localPython: runId
       ? null
-      : ["python -m fi.experiments run", target, ...where, "--upload"].join(
-          " ",
-        ),
+      : [
+          ...(baseUrl ? [`FI_BASE_URL=${shellArg(baseUrl)}`] : []),
+          "python -m fi.experiments run",
+          target,
+          ...where,
+          "--upload",
+        ].join(" "),
     platform: [
       "fagi experiments run",
       "--dataset",
@@ -273,7 +278,7 @@ export function pyHarnessRunAgent(harness, fnName = "run_agent") {
           '        cmd = [p.replace("{task}", task).replace("{traj}", traj) for p in COMMAND]',
           "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
           "        if proc.returncode != 0:",
-          '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+          '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
           '        with open(traj, encoding="utf-8") as f:',
           "            data = json.load(f) or {}",
           '        info = data.get("info") or {}',
@@ -292,7 +297,7 @@ export function pyHarnessRunAgent(harness, fnName = "run_agent") {
             '        cmd = [p.replace("{task}", task) for p in COMMAND]',
             "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
             "        if proc.returncode != 0:",
-            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+            '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
             '        with open(traj, encoding="utf-8") as f:',
             "            events = json.load(f)",
             "        if not isinstance(events, list):",
@@ -322,7 +327,7 @@ export function pyHarnessRunAgent(harness, fnName = "run_agent") {
             '        cmd = [p.replace("{task}", task) for p in COMMAND]',
             "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
             "        if proc.returncode != 0:",
-            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+            '            raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[-300:] or f"exit code {proc.returncode}")',
             "        answer = proc.stdout.strip()",
           ];
   return [
@@ -332,12 +337,12 @@ export function pyHarnessRunAgent(harness, fnName = "run_agent") {
     "        if path != root and not path.startswith(root + os.sep):",
     "            return True",
     "        rel = os.path.relpath(path, root)",
-    '        return any(p == ".git" or p == ".env" or p.startswith(".env.") for p in rel.split(os.sep) if p not in ("", "."))',
+    '        return any(p == ".git" or p.startswith(".env") for p in rel.split(os.sep) if p not in ("", "."))',
     "    def _ignore(folder, names):",
     "        skip = []",
     "        for n in names:",
     "            p = os.path.join(folder, n)",
-    '            if n == ".git" or n == ".env" or n.startswith(".env."):',
+    '            if n == ".git" or n.startswith(".env"):',
     "                skip.append(n)",
     "            elif os.path.islink(p):",
     "                if not os.path.exists(p) or os.path.isdir(p) or _excluded(os.path.realpath(p)):",

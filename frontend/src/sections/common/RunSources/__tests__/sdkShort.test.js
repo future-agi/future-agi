@@ -15,6 +15,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  CLI_RESULTS_LINE,
   cliCommands,
   cliSignIn,
   codeLit,
@@ -25,6 +26,7 @@ import {
 } from "../snippets/sdkShort";
 import { HARNESSES } from "../catalogEntries";
 import {
+  harnessAgentFile,
   harnessShortGapsLine,
   harnessShortSpec,
   shortHarnessAgentFile,
@@ -469,7 +471,9 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         entry,
         inputColumn: IDS.inputColumn,
       });
-      expect(lines(agent).length).toBeLessThanOrEqual(60);
+      expect(lines(agent).length).toBeLessThanOrEqual(
+        harness.outputMode === "stdout" ? 65 : 90,
+      );
       expect(agent).toContain("def target(row):");
       expect(agent).toContain("def _copy_workdir(src, dst):");
       expect(agent).toContain('tempfile.TemporaryDirectory(prefix="harness-")');
@@ -479,7 +483,9 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       expect(agentRes.status).toBe(0);
 
       const script = shortScript({ ...IDS, harness });
-      expect(lines(script.code).length).toBeLessThanOrEqual(80);
+      expect(lines(script.code).length).toBeLessThanOrEqual(
+        harness.outputMode === "stdout" ? 85 : 110,
+      );
       expect(script.code).toContain("from fi.platform import Client");
       expect(script.code).toContain("subprocess.run(");
       expect(script.code).toContain("def _copy_workdir(src, dst):");
@@ -515,6 +521,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     expect(mini.argv).not.toContain("-c");
     expect(mini.argv).toContain("-o");
     expect(mini.argv).toContain("{traj}");
+    expect(mini.env.MSWEA_CONFIGURED).toBe("true");
     expect(mini.outputMode).toBe("mini_traj");
     expect(
       harnessScript({
@@ -522,6 +529,13 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         ids: IDS,
       }),
     ).not.toContain("agent.step_limit=");
+
+    // Non-default API base URL prefixes FI_BASE_URL on python -m fi.experiments run.
+    expect(
+      cliCommands({ ...IDS, baseUrl: "https://dev.api.futureagi.com" })
+        .localPython,
+    ).toMatch(/^FI_BASE_URL=https:\/\/dev\.api\.futureagi\.com python -m /);
+    expect(CLI_RESULTS_LINE).toContain('status: "failed"');
 
     const openhands = harnessShortSpec({
       entry: HARNESSES.find((e) => e.id === "openhands"),
@@ -598,6 +612,13 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     expect(badQuoteCustom.invalidCommand).toBe(true);
     expect(badQuoteCustom.invalidReason).toMatch(/Unterminated/i);
 
+    const emptyQuotedExec = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "custom_command"),
+      recipe: { harness: "custom_command", command: '"" --task {task}' },
+    });
+    expect(emptyQuotedExec.invalidCommand).toBe(true);
+    expect(emptyQuotedExec.invalidReason).toMatch(/executable/i);
+
     // Picked rowIds stay enforced even before a runId is reserved.
     expect(
       shortScript({ ...IDS, rowIds: ["r1", "r2"], harness: custom }).code,
@@ -631,6 +652,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       writeFileSync(outsideFile, "TOP_SECRET");
       writeFileSync(join(repoDir, "marker.txt"), "original");
       writeFileSync(join(repoDir, ".env"), "FI_API_KEY=leaked_from_dotenv\n");
+      writeFileSync(join(repoDir, ".envrc"), "export SECRET_RC=1\n");
       writeFileSync(join(repoDir, "sub", ".env.local"), "SECRET=1\n");
       mkdirSync(join(repoDir, ".git"), { recursive: true });
       writeFileSync(join(repoDir, ".git", "config"), "[core]\n");
@@ -638,6 +660,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       symlinkSync(join(repoDir, "marker.txt"), join(repoDir, "inrepo_link.txt"));
       symlinkSync(join(repoDir, "does_not_exist"), join(repoDir, "broken_link"));
       symlinkSync(join(repoDir, ".env"), join(repoDir, "env_alias.txt"));
+      symlinkSync(join(repoDir, ".envrc"), join(repoDir, "envrc_alias.txt"));
       symlinkSync(
         join(repoDir, "sub", ".env.local"),
         join(repoDir, "sub_env_alias.txt"),
@@ -659,10 +682,10 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
             "import os, pathlib, sys",
             "pathlib.Path('marker.txt').write_text('mutated')",
             "pathlib.Path('inrepo_link.txt').write_text('mutated_via_link')",
-            "bad = [p for p in ('.env', 'sub/.env.local', '.git', 'escape_link.txt', 'broken_link', 'env_alias.txt', 'sub_env_alias.txt', 'git_cfg_alias.txt') if os.path.lexists(p)]",
+            "bad = [p for p in ('.env', '.envrc', 'sub/.env.local', '.git', 'escape_link.txt', 'broken_link', 'env_alias.txt', 'envrc_alias.txt', 'sub_env_alias.txt', 'git_cfg_alias.txt') if os.path.lexists(p)]",
             "leaked = [k for k in os.environ if k.startswith('FI_')]",
             "print(f'HARNESS:{sys.argv[1]}:bad={len(bad)}:leaked={len(leaked)}')",
-          ].join("; "),
+          ].join("\n"),
           "{task}",
         ],
         env: {},
@@ -718,7 +741,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
           "else: payload = {'info': {'exit_status': None, 'submission': ''}}",
           "open(sys.argv[1], 'w').write(json.dumps(payload))",
           "print('noisy transcript stdout')",
-        ].join("; "),
+        ].join("\n"),
         "{traj}",
         "{task}",
       ],
@@ -764,7 +787,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
           "else: events = [{'source': 'agent', 'action': 'message', 'args': {'content': 'Never finished'}}]",
           "open(os.environ['SAVE_TRAJECTORY_PATH'], 'w').write(json.dumps(events))",
           "print('noisy openhands runtime logs')",
-        ].join("; "),
+        ].join("\n"),
         "{task}",
       ],
       env: { RUNTIME: "local", MAX_ITERATIONS: "40" },
@@ -791,8 +814,8 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     ]);
   });
 
-  it("records an error when a harness subprocess finishes with empty stdout", () => {
-    const harness = {
+  it("surfaces stdout error text when a harness exits non-zero with empty stderr, and fails on empty stdout", () => {
+    const emptyHarness = {
       id: "custom_command",
       name: "Custom command",
       custom: true,
@@ -802,11 +825,47 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       outputMode: "stdout",
       timeoutS: 30,
     };
-    const out = runScript(
-      shortScript({ ...IDS, runId: RUN, rowIds: ["r1"], harness }),
-    );
-    expect(out.items).toEqual([
+    expect(
+      runScript(
+        shortScript({ ...IDS, runId: RUN, rowIds: ["r1"], harness: emptyHarness }),
+      ).items,
+    ).toEqual([
       { row_id: "r1", error: "RuntimeError('finished without an answer')" },
     ]);
+
+    const stdoutErrHarness = {
+      ...emptyHarness,
+      argv: [
+        "python3",
+        "-c",
+        "import sys; print('Invalid API key'); sys.exit(1)",
+        "{task}",
+      ],
+    };
+    expect(
+      runScript(
+        shortScript({
+          ...IDS,
+          runId: RUN,
+          rowIds: ["r1"],
+          harness: stdoutErrHarness,
+        }),
+      ).items,
+    ).toEqual([{ row_id: "r1", error: "RuntimeError('Invalid API key')" }]);
+
+    // Standalone harness parsers also validate OpenHands terminal state and mini marker-only submit.
+    const standaloneOh = harnessAgentFile({
+      entry: HARNESSES.find((e) => e.id === "openhands"),
+      inputColumn: IDS.inputColumn,
+    });
+    expect(standaloneOh).toContain("OpenHands ended in state");
+    expect(standaloneOh).toContain("OpenHands did not finish");
+    const standaloneMini = harnessAgentFile({
+      entry: HARNESSES.find((e) => e.id === "mini_swe_agent"),
+      inputColumn: IDS.inputColumn,
+    });
+    expect(standaloneMini).not.toContain("agent.step_limit=");
+    expect(standaloneMini).toContain('MSWEA_CONFIGURED": "true"');
+    expect(standaloneMini).toContain('if not submission and status == "Submitted":');
   });
 });

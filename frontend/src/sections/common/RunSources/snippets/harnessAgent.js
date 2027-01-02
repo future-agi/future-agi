@@ -207,6 +207,12 @@ export function harnessShortSpec({ entry, recipe } = {}) {
     } else {
       try {
         rawArgv = tokenizeCommand(rawCmd);
+        if (!rawArgv.length || !String(rawArgv[0]).trim()) {
+          invalidCommand = true;
+          invalidReason =
+            "Enter a valid executable command before copying or downloading.";
+          rawArgv = ["your-agent", "--task", "{task}"];
+        }
       } catch (err) {
         invalidCommand = true;
         invalidReason = err?.message || "Invalid command quoting.";
@@ -286,9 +292,7 @@ export function harnessShortGapsLine({ entry, recipe } = {}) {
     gaps.push("cost cap");
   if (
     hasRecipe &&
-    ["codex_cli", "gemini_cli", "mini_swe_agent", "custom_command"].includes(
-      id,
-    ) &&
+    ["codex_cli", "gemini_cli", "custom_command"].includes(id) &&
     Number(r.budget?.max_turns) > 0
   )
     gaps.push("max turns");
@@ -476,8 +480,10 @@ def run_cli(task, folder):
     for reader in readers:
         reader.join(timeout=5)
     if error is None and proc.returncode != 0:
-        tail_of_errors = "".join(errs).strip()[-300:]
-        error = f"exit code {proc.returncode}: {tail_of_errors}"
+        tail_of_errors = "".join(errs).strip()[-300:] or " ".join(
+            l for _, l in lines[-5:] if l.strip()
+        ).strip()[-300:]
+        error = f"exit code {proc.returncode}: {tail_of_errors}" if tail_of_errors else f"exit code {proc.returncode}"
     return lines, error
 
 

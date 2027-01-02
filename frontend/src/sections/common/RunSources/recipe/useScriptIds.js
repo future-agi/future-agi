@@ -4,6 +4,23 @@
 import { useReservedIds } from "src/sections/develop-detail/Experiment/reservedIds";
 
 const letterOf = (label) => String(label ?? "").replace(/^#\d+/, "") || "A";
+const EXPECTED_COL =
+  /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+const INPUT_HINT_COL =
+  /(prompt|input|question|query|task|instruction|message|text)/i;
+
+const fallbackInputColumn = (columns) => {
+  const list = (columns ?? []).filter((c) => c?.name);
+  return (
+    list.find((c) => String(c?.role ?? "").toLowerCase() === "input")?.name ??
+    list.find(
+      (c) => INPUT_HINT_COL.test(c.name) && !EXPECTED_COL.test(c.name),
+    )?.name ??
+    list.find((c) => !EXPECTED_COL.test(c.name))?.name ??
+    list[0]?.name ??
+    "input"
+  );
+};
 
 export default function useScriptIds(
   dataset,
@@ -19,11 +36,7 @@ export default function useScriptIds(
     runId: ids.runId ?? reserved?.runIds?.[letterOf(ids.runLabel)] ?? null,
     runLabel: ids.runLabel,
     inputColumn:
-      dataset?.inputColumn ??
-      dataset?.sample?.columns?.find(
-        (c) => String(c?.role ?? "").toLowerCase() === "input",
-      )?.name ??
-      "input",
+      dataset?.inputColumn ?? fallbackInputColumn(dataset?.sample?.columns),
     tries: ids.tries ?? ids.run?.trials ?? dataset?.trials,
     rowIds: ids.rowIds?.length ? ids.rowIds : undefined,
     keys: dataset?.keys,

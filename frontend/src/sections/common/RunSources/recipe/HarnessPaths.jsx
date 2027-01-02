@@ -289,6 +289,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               <Button
                 size="small"
                 variant="outlined"
+                disabled={Boolean(harnessSpec.invalidCommand)}
                 onClick={copyAll}
                 startIcon={<Iconify icon="solar:copy-linear" width={13} />}
                 data-testid="copy-harness-script"
@@ -296,9 +297,11 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               >
                 Copy complete script
               </Button>
-              {list.map((s) => (
-                <StepBlock key={s.id ?? s.n} step={s} wrap={wrap} />
-              ))}
+              {harnessSpec.invalidCommand
+                ? null
+                : list.map((s) => (
+                    <StepBlock key={s.id ?? s.n} step={s} wrap={wrap} />
+                  ))}
             </Stack>
           </CliSdkPanel>
           {gaps ? <Hint testId="harness-short-gaps">{gaps}</Hint> : null}

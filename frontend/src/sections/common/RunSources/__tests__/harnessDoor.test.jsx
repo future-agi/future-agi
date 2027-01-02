@@ -198,7 +198,7 @@ describe("Agent harness", () => {
         form="upload"
         onForm={() => {}}
         ids={{ datasetId: "ds-1", datasetName: "Tickets" }}
-        recipe={{ harness: "custom_command", command: "   " }}
+        recipe={{ harness: "custom_command", command: '"" --task {task}' }}
       />,
     );
     expect(
@@ -209,5 +209,43 @@ describe("Agent harness", () => {
     expect(
       screen.getByTestId("harness-paths-download-notebook"),
     ).toBeDisabled();
+    fireEvent.click(screen.getByTestId("harness-paths-standalone-toggle"));
+    expect(screen.getByTestId("copy-harness-script")).toBeDisabled();
+  });
+
+  it("picks custom input column like prompt_text instead of inventing input", () => {
+    window.history.replaceState({}, "", "/dashboard/develop/ds-1");
+    render(
+      <SourcePicker
+        {...props}
+        sdkContext={{
+          dataset: {
+            id: "ds-1",
+            name: "Tickets",
+            sample: {
+              columns: [
+                { name: "ticket_ref" },
+                { name: "prompt_text" },
+                { name: "expected_output" },
+              ],
+              rows: [],
+            },
+          },
+          experimentId: "exp-existing",
+          rowIds: ["r1", "r2"],
+          runName: "My custom exp",
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("source-card-harness"));
+    fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
+    expect(
+      screen.getByTestId("sdk-door-way-sdk").getAttribute("aria-pressed"),
+    ).toBe("true");
+    const sdk = screen.getByTestId("sdk-door-script").textContent;
+    expect(sdk).toContain('INPUT_COLUMN = "prompt_text"');
+    expect(sdk).toContain('EXPERIMENT_ID = "exp-existing"');
+    expect(sdk).toContain('ROW_IDS = ["r1", "r2"]');
+    expect(sdk).toContain('RUN_LABEL = "My custom exp"');
   });
 });
