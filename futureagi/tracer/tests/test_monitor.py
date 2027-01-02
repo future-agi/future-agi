@@ -827,6 +827,88 @@ class TestUserAlertMonitorListAPI:
         data = get_result(response)
         assert "table" in data or "metadata" in data
 
+    def test_list_monitors_names_no_project_of_another_workspace(
+        self, auth_client, organization, user, observe_project, user_alert_monitor
+    ):
+        """A rule from before rules had a workspace stands in the default one."""
+        from accounts.models.workspace import Workspace
+
+        other = Workspace.objects.create(
+            name="Secret",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        hidden = Project.no_workspace_objects.create(
+            name="Acquisition of Globex",
+            organization=organization,
+            workspace=other,
+            model_type=observe_project.model_type,
+            trace_type="observe",
+        )
+        UserAlertMonitor.no_workspace_objects.filter(pk=user_alert_monitor.pk).update(
+            workspace=None, project=hidden
+        )
+        UserAlertMonitorLog.objects.create(
+            alert=UserAlertMonitor.no_workspace_objects.get(pk=user_alert_monitor.pk),
+            message=(
+                "Metric 'Slow (p95) 'answers'' for Project 'Acquisition of Globex'"
+                "(5.00) breached the critical threshold (greater_than 1.0)."
+            ),
+            link=f"https://app.example.com/dashboard/observe/{hidden.pk}/",
+            type="critical",
+        )
+        for tool, rows in (
+            ("list_alert_rules", "table"),
+            ("list_fired_alerts", "results"),
+        ):
+            answer = auth_client.post(
+                "/mcp/internal/tool-call/",
+                {"tool_name": tool, "params": {}},
+                format="json",
+            )
+            assert answer.status_code == status.HTTP_200_OK, answer.content
+            [row] = answer.data["result"]["data"][rows]
+            assert row["project_id"] is None and row["project_name"] is None, tool
+            assert "Globex" not in answer.content.decode()
+            assert str(hidden.pk) not in answer.content.decode()
+        assert row["message"] == (
+            "Metric 'Slow (p95) 'answers'' (5.00) breached the critical threshold "
+            "(greater_than 1.0)."
+        )
+        assert row["link"] is None
+
+    @pytest.mark.parametrize(
+        ("message", "said"),
+        [
+            (
+                "Metric 'm' for project 'Plan (B) 'x'' (5.00) is outside its expected "
+                "range (1.00 to 2.00; mean 1.50 over the last 9 hours).",
+                "Metric 'm' (5.00) is outside its expected range (1.00 to 2.00; mean "
+                "1.50 over the last 9 hours).",
+            ),
+            (
+                "Metric 'Latency for project 'Europe' (p95)' for Project 'Plan (B)'"
+                "(5.00) breached the critical threshold (greater_than 1.0).",
+                "Metric 'Latency for project 'Europe' (p95)' (5.00) breached the "
+                "critical threshold (greater_than 1.0).",
+            ),
+            ("Plan (B) 'x' is slow", "The alert fired."),
+        ],
+    )
+    def test_an_alert_text_loses_only_the_project(self, message, said):
+        from types import SimpleNamespace
+
+        from tracer.serializers.monitor import AgentAlertLogSerializer
+
+        name = "Latency for project 'Europe' (p95)"
+        rule = SimpleNamespace(project_id=uuid.uuid4(), name=name)
+        log = SimpleNamespace(alert=rule, message=message, project_is_shown=False)
+        assert AgentAlertLogSerializer().get_message(log) == said
+        log.project_is_shown = True
+        assert AgentAlertLogSerializer().get_message(log) == message
+
     def test_list_monitors_empty(self, auth_client, observe_project):
         """List returns empty when no monitors exist."""
         UserAlertMonitor.objects.filter(project=observe_project).delete()

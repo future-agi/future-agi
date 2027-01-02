@@ -198,13 +198,14 @@ def _monitor_list_status(monitor) -> str:
     return "triggered" if monitor.has_unresolved_logs else "healthy"
 
 
-def _agent_monitor_row(monitor, row) -> dict:
+def _agent_monitor_row(monitor, row, shown_projects) -> dict:
     """One rule for an agent: what it watches, where, and at which threshold."""
+    project_id = monitor.project_id
     return {
         "id": row["id"],
         "name": row["name"],
-        "project_id": monitor.project_id,
-        "project_name": monitor.project.name if monitor.project else None,
+        "project_id": project_id if project_id in shown_projects else None,
+        "project_name": shown_projects.get(project_id),
         # The value the metric_type filter takes, and the name people see.
         "metric_type": monitor.metric_type,
         "metric_name": row["metric_name"],
@@ -793,12 +794,18 @@ class UserAlertMonitorView(
             monitor_objs = list(queryset)
             serializer = self.get_serializer(monitor_objs, many=True)
             monitors = serializer.data
+            # A rule from before rules had a workspace can be on a project of another one.
+            shown_projects = dict(
+                self._visible_observe_projects()
+                .filter(id__in={monitor.project_id for monitor in monitor_objs})
+                .values_list("id", "name")
+            )
             if for_agent(request):
                 return self._gm.success_response(
                     {
                         "column_config": [],
                         "table": [
-                            _agent_monitor_row(monitor, row)
+                            _agent_monitor_row(monitor, row, shown_projects)
                             for monitor, row in zip(monitor_objs, monitors, strict=True)
                         ],
                         "metadata": {
@@ -1503,7 +1510,17 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             )
         )
         if for_agent(self.request):
-            queryset = queryset.select_related("alert__project")
+            # An alert of a rule without a workspace can be on a project of another one.
+            shown = Project.no_workspace_objects.filter(
+                self._alert_workspace_scope_q(),
+                id=OuterRef("alert__project_id"),
+                organization=organization,
+                trace_type="observe",
+                deleted=False,
+            )
+            queryset = queryset.select_related("alert__project").annotate(
+                project_is_shown=Exists(shown)
+            )
         return queryset
 
     @validated_request(
