@@ -1,3 +1,4 @@
+import { act } from "@testing-library/react";
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
@@ -537,10 +538,15 @@ describe("MCPGuardrailsTab", () => {
       },
     };
     const rendered = renderTab({ config: currentConfig });
+    let pendingSave = null;
 
-    // Simulate useMCPFirewallPatch awaiting invalidateQueries: config prop updates
-    // to the newly saved snapshot BEFORE the caller's onSuccess callback fires.
     mockFirewallPatchMutate.mockImplementation(({ patch }, { onSuccess }) => {
+      pendingSave = { patch, onSuccess };
+    });
+
+    const flushSaveWithRefetchBeforeOnSuccess = async () => {
+      const { patch, onSuccess } = pendingSave;
+      pendingSave = null;
       const nextMcp = {
         ...currentConfig.mcp,
         ...(patch.flow_control ? { flow_control: patch.flow_control } : {}),
@@ -564,6 +570,7 @@ describe("MCPGuardrailsTab", () => {
         version: currentConfig.version + 1,
         mcp: nextMcp,
       };
+      // 1. Config refetches and renders while save is still resolving.
       rendered.rerender(
         <MCPGuardrailsTab
           config={currentConfig}
@@ -571,13 +578,17 @@ describe("MCPGuardrailsTab", () => {
           gatewayId="default"
         />,
       );
-      onSuccess({ version: currentConfig.version, gateway_synced: true });
-    });
+      // 2. Caller onSuccess resolves afterwards.
+      await act(async () => {
+        onSuccess({ version: currentConfig.version, gateway_synced: true });
+      });
+    };
 
-    // 1. Switch Enforce -> Shadow and save (refetch happens BEFORE onSuccess).
+    // 1. Switch Enforce -> Shadow and save (refetch renders BEFORE onSuccess).
     const flowMode = screen.getByRole("group", { name: "Flow control mode" });
     await user.click(within(flowMode).getByRole("button", { name: "Shadow" }));
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    await flushSaveWithRefetchBeforeOnSuccess();
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(1);
     expect(mockFirewallPatchMutate.mock.calls[0][0]).toEqual({
@@ -599,6 +610,7 @@ describe("MCPGuardrailsTab", () => {
     const saveBtn = screen.getByRole("button", { name: "Save guardrails" });
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
+    await flushSaveWithRefetchBeforeOnSuccess();
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(2);
     expect(mockFirewallPatchMutate.mock.calls[1][0]).toEqual({
@@ -612,6 +624,7 @@ describe("MCPGuardrailsTab", () => {
     // 3. Turn default_tier ON -> Save (refetch before onSuccess) -> immediately turn OFF -> Save sends default_tier: null!
     await user.click(screen.getByLabelText("Enable default risk tiers"));
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    await flushSaveWithRefetchBeforeOnSuccess();
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(3);
     expect(mockFirewallPatchMutate.mock.calls[2][0].patch.policy.default_tier).toEqual({
@@ -626,6 +639,7 @@ describe("MCPGuardrailsTab", () => {
       screen.getByRole("button", { name: "Save guardrails" }),
     ).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    await flushSaveWithRefetchBeforeOnSuccess();
 
     expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(4);
     expect(mockFirewallPatchMutate.mock.calls[3][0]).toEqual({
@@ -699,5 +713,143 @@ describe("MCPGuardrailsTab", () => {
       screen.getByText(/The saved version is shown now/i),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Validate tool outputs")).not.toBeChecked();
+
+    // R4 P2-3: once synced, starting to redo the edit clears the resolved 409 banner
+    // (never flipping back to "Reload the latest version").
+    mockReset.mockImplementationOnce(() => {
+      mockMutationState = {};
+    });
+    await user.click(screen.getByLabelText("Validate tool outputs"));
+    expect(mockReset).toHaveBeenCalled();
+    rerender(
+      <MCPGuardrailsTab
+        config={{
+          ...storedConfig,
+          version: 8,
+          mcp: {
+            guardrails: {
+              ...storedConfig.mcp.guardrails,
+              validate_inputs: true,
+              validate_outputs: false,
+            },
+          },
+        }}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+        onReload={onReload}
+      />,
+    );
+    expect(
+      screen.queryByText(/Reload the latest version/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Validate tool outputs")).toBeChecked();
+  });
+
+  it("replaces legacy mcp.guardrails baseline wholesale when removing a tool_rate_limits key (R4 P1)", async () => {
+    const user = userEvent.setup();
+    const initialConfig = {
+      version: 5,
+      mcp: {
+        guardrails: {
+          enabled: true,
+          blocked_tools: [],
+          allowed_servers: [],
+          validate_inputs: false,
+          validate_outputs: false,
+          tool_rate_limits: { shell: 5, email: 10 },
+        },
+      },
+    };
+    mockMutate.mockImplementation((_vars, { onSuccess }) => onSuccess());
+
+    renderTab({ config: initialConfig });
+
+    // Remove "shell" rate limit and save.
+    await user.click(
+      screen.getByRole("button", { name: "Remove rate limit for shell" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    expect(mockMutate.mock.calls[0][0].config.tool_rate_limits).toEqual({
+      email: 10,
+    });
+    // Form MUST immediately become clean (removed key not stuck in baseline).
+    expect(
+      screen.getByRole("button", { name: "Save guardrails" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByText(/You have unsaved changes/i),
+    ).not.toBeInTheDocument();
+
+    // Edit "email" rate limit and save again -> base MUST NOT include removed "shell".
+    await user.type(screen.getByLabelText("Tool name"), "email");
+    await user.type(screen.getByLabelText("Max/min"), "20");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+
+    expect(mockMutate).toHaveBeenCalledTimes(2);
+    expect(mockMutate.mock.calls[1][0].base.tool_rate_limits).toEqual({
+      email: 10,
+    });
+    expect(mockMutate.mock.calls[1][0].config.tool_rate_limits).toEqual({
+      email: 20,
+    });
+  });
+
+  it("keeps reload banner visible and retains savedVersion if a newer remote version arrives before onSuccess (R4 P2-2)", async () => {
+    const user = userEvent.setup();
+    const initialConfig = {
+      version: 5,
+      mcp: {
+        flow_control: { mode: "shadow", on_egress_after_taint: "approve" },
+      },
+    };
+    const rendered = renderTab({ config: initialConfig });
+    let resolveSave = null;
+
+    mockFirewallPatchMutate.mockImplementationOnce((_vars, { onSuccess }) => {
+      resolveSave = onSuccess;
+    });
+
+    const flowMode = screen.getByRole("group", { name: "Flow control mode" });
+    await user.click(within(flowMode).getByRole("button", { name: "Enforce" }));
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+
+    // Another admin lands version 7 while our save (writing v6) is awaiting invalidation.
+    rendered.rerender(
+      <MCPGuardrailsTab
+        config={{
+          version: 7,
+          mcp: {
+            flow_control: { mode: "off", on_egress_after_taint: "deny" },
+          },
+        }}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+      />,
+    );
+
+    // Our save resolves with savedVersion=6 (< latest v7).
+    await act(async () => {
+      resolveSave({ version: 6, gateway_synced: true });
+    });
+
+    // Reload banner stays visible so the concurrent v7 edit is not hidden,
+    // and our saved state ("Enforce") is not silently replaced.
+    expect(screen.getByText(/Settings changed remotely/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Flow control mode" })).getByRole(
+        "button",
+        { name: "Enforce" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // A subsequent save without reloading still sends savedVersion=6 (triggering 409, not overwriting v7).
+    mockFirewallPatchMutate.mockImplementationOnce(() => {});
+    await user.click(within(flowMode).getByRole("button", { name: "Shadow" }));
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    expect(mockFirewallPatchMutate).toHaveBeenCalledTimes(2);
+    expect(mockFirewallPatchMutate.mock.calls[1][0].expectedVersion).toBe(6);
   });
 });

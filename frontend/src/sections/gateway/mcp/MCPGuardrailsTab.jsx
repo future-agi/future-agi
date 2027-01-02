@@ -111,8 +111,10 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
 
   const guardrailsDirtyRef = useRef(guardrailsChanged);
   const firewallDirtyRef = useRef(firewallChanged);
+  const remoteChangedRef = useRef(remoteChanged);
   guardrailsDirtyRef.current = guardrailsChanged;
   firewallDirtyRef.current = firewallChanged;
+  remoteChangedRef.current = remoteChanged;
 
   const latestMcpConfigRef = useRef(mcpConfig);
   const latestConfigVersionRef = useRef(config?.version);
@@ -160,7 +162,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
       return;
     }
 
-    if (guardrailsDirtyRef.current) {
+    if (guardrailsDirtyRef.current || remoteChangedRef.current) {
       setRemoteChanged(true);
       return;
     }
@@ -191,7 +193,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
       return;
     }
 
-    if (firewallDirtyRef.current) {
+    if (firewallDirtyRef.current || remoteChangedRef.current) {
       setRemoteChanged(true);
       return;
     }
@@ -235,9 +237,18 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     [firewallForm.scanning.resultsTokens],
   );
 
+  // P2-3: once a 409 conflict has synced and the admin starts redoing their edit,
+  // clear the resolved conflict banner instead of flipping back to "Reload latest".
+  const clearSyncedLegacyConflict = () => {
+    if (legacyConflictSynced) {
+      updateMutation.reset?.();
+      setLegacyConflictSynced(false);
+    }
+  };
+
   const handleToggle = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.checked }));
-    setLegacyConflictSynced(false);
+    clearSyncedLegacyConflict();
     setSyncNotice("");
   };
 
@@ -256,7 +267,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     }));
     setNewRateTool("");
     setNewRateLimit("");
-    setLegacyConflictSynced(false);
+    clearSyncedLegacyConflict();
     setSyncNotice("");
   };
 
@@ -266,7 +277,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
       delete updated[tool];
       return { ...prev, toolRateLimits: updated };
     });
-    setLegacyConflictSynced(false);
+    clearSyncedLegacyConflict();
     setSyncNotice("");
   };
 
@@ -327,9 +338,11 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     // Preserve legacy update-mcp-guardrails path when only legacy guardrails changed.
     if (guardrailsChanged && !firewallChanged) {
       const guardrailConfig = buildGuardrailsPayload(form);
-      const nextGuardrailsBaseline = applyMcpMergePatch(baselineGuardrailsMcp, {
+      // Legacy update-mcp-guardrails replaces mcp.guardrails wholesale (not RFC 7386 merge patch).
+      const nextGuardrailsBaseline = {
+        ...baselineGuardrailsMcp,
         guardrails: guardrailConfig,
-      });
+      };
       const expectedGuardrailsDigest = computeGuardrailsDigest(
         nextGuardrailsBaseline,
       );
@@ -411,37 +424,64 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
         onSuccess: (result) => {
           inFlightSaveRef.current = null;
 
+          const savedVersion = Number.isInteger(result?.version)
+            ? result.version
+            : Number.isInteger(result?.result?.version)
+              ? result.result.version
+              : null;
+          const latestVersion = Number.isInteger(latestConfigVersionRef.current)
+            ? latestConfigVersionRef.current
+            : null;
+          const hasNewerRemoteVersion =
+            savedVersion !== null &&
+            latestVersion !== null &&
+            latestVersion > savedVersion;
+
           // Advance local baselines immediately even when react-query refetched
           // config while the save was still resolving (prevents stuck pre-save baselines).
+          // If a newer remote version (> savedVersion) already arrived, keep our saved
+          // baseline + savedVersion and leave the reload banner visible so a concurrent
+          // admin edit is never silently overwritten without a 409 (R4 P2-2).
           const firewallRefreshed =
+            !hasNewerRemoteVersion &&
             latestFirewallDigestRef.current === expectedFirewallDigest;
           const committedFirewall = firewallRefreshed
             ? latestMcpConfigRef.current
             : nextFirewallBaseline;
-          lastSavedFirewallDigestRef.current = firewallRefreshed
-            ? null
-            : expectedFirewallDigest;
+          lastSavedFirewallDigestRef.current =
+            firewallRefreshed || hasNewerRemoteVersion
+              ? null
+              : expectedFirewallDigest;
           prevFirewallDigestRef.current = latestFirewallDigestRef.current;
           setBaselineFirewallMcp(committedFirewall);
 
           if (nextGuardrailsBaseline) {
             const guardrailsRefreshed =
+              !hasNewerRemoteVersion &&
               latestGuardrailsDigestRef.current === expectedGuardrailsDigest;
             const committedGuardrails = guardrailsRefreshed
               ? latestMcpConfigRef.current
               : nextGuardrailsBaseline;
-            lastSavedGuardrailsDigestRef.current = guardrailsRefreshed
-              ? null
-              : expectedGuardrailsDigest;
+            lastSavedGuardrailsDigestRef.current =
+              guardrailsRefreshed || hasNewerRemoteVersion
+                ? null
+                : expectedGuardrailsDigest;
             prevGuardrailsDigestRef.current = latestGuardrailsDigestRef.current;
             setBaselineGuardrailsMcp(committedGuardrails);
           }
 
-          setRemoteChanged(false);
-          if (Number.isInteger(result?.version)) {
-            setBaselineVersion(result.version);
-          } else if (Number.isInteger(latestConfigVersionRef.current)) {
-            setBaselineVersion(latestConfigVersionRef.current);
+          if (hasNewerRemoteVersion) {
+            remoteChangedRef.current = true;
+            setRemoteChanged(true);
+            setBaselineVersion(savedVersion);
+          } else {
+            remoteChangedRef.current = false;
+            setRemoteChanged(false);
+            if (savedVersion !== null) {
+              setBaselineVersion(savedVersion);
+            } else if (latestVersion !== null) {
+              setBaselineVersion(latestVersion);
+            }
           }
 
           if (result?.gateway_synced === false) {
@@ -657,6 +697,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.blockedTools}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, blockedTools: newValue }));
+              clearSyncedLegacyConflict();
               setSyncNotice("");
             }}
             disabled={locked}
@@ -698,6 +739,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
+              clearSyncedLegacyConflict();
               setSyncNotice("");
             }}
             disabled={locked}
