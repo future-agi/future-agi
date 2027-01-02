@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import ThinkingLevelPill from "../ThinkingLevelPill";
+import { REASONING_EFFORT_SET } from "../index";
 import {
   resolveModelReasoningCapabilities,
   sanitizeReasoningEffort,
@@ -283,4 +284,28 @@ describe("ThinkingLevelPill — stale unsupported value reset (P2-4)", () => {
     await user.click(screen.getByTestId("thinking-level-option-auto"));
     expect(onChange).toHaveBeenCalledWith(null);
   });
+
+  it("exports REASONING_EFFORT_SET from model-picker barrel (P1-1) and renders menu option descriptions (P2-1)", async () => {
+    expect(REASONING_EFFORT_SET).toBeInstanceOf(Set);
+    expect(REASONING_EFFORT_SET.has("high")).toBe(true);
+    expect(REASONING_EFFORT_SET.has("max")).toBe(true);
+
+    const user = userEvent.setup();
+    render(
+      <ThinkingLevelPill
+        value={null}
+        onChange={vi.fn()}
+        levels={["low", "medium", "high"]}
+        supportsReasoning
+      />,
+    );
+    await user.click(screen.getByTestId("thinking-level-pill"));
+    expect(
+      screen.getByText("Use the model's default reasoning behavior"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Deeper reasoning for harder tasks"),
+    ).toBeInTheDocument();
+  });
+
 });

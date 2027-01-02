@@ -490,12 +490,13 @@ const ShowModelDropdown = forwardRef(
 
     useEffect(() => {
       autoFillCountRef.current = 0;
-    }, [open, effectiveSearch, effectiveProvider]);
+    }, [open, debouncedSearch, effectiveProvider]);
 
     useEffect(() => {
       if (
         !open ||
         currentStep !== MODEL_DROPDOWN_STEPS.MODELS ||
+        isSearchPending ||
         !hasNextPage ||
         !fetchNextPage ||
         isFetchingNextPage ||
@@ -520,12 +521,13 @@ const ShowModelDropdown = forwardRef(
     }, [
       open,
       currentStep,
+      isSearchPending,
       hasNextPage,
       fetchNextPage,
       isFetchingNextPage,
       isLoadingModelList,
       groupedRows.length,
-      effectiveSearch,
+      debouncedSearch,
       effectiveProvider,
     ]);
 

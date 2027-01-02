@@ -17,7 +17,7 @@ export const REASONING_EFFORT_LEVELS = Object.freeze([
   "max",
 ]);
 
-const REASONING_EFFORT_SET = new Set(REASONING_EFFORT_LEVELS);
+export const REASONING_EFFORT_SET = new Set(REASONING_EFFORT_LEVELS);
 
 export const REASONING_LEVEL_META = Object.freeze({
   auto: {

@@ -244,7 +244,7 @@ export default function ThinkingLevelPill({
                 color: "text.tertiary",
               }}
             >
-              {REASONING_LEVEL_META.auto.hint}
+              {(REASONING_LEVEL_META.auto.description || REASONING_LEVEL_META.auto.hint)}
             </Typography>
           </Box>
           {normalizedValue === null && (
@@ -296,7 +296,7 @@ export default function ThinkingLevelPill({
                     color: "text.tertiary",
                   }}
                 >
-                  {meta.hint}
+                  {(meta.description || meta.hint)}
                 </Typography>
               </Box>
               {active && (
